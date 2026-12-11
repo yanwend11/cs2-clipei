@@ -148,7 +148,11 @@ func decodeVTex(data []byte) (pngBytes []byte, width, height int, err error) {
 				}
 				compressedMips = make([]int, n)
 				for m := 0; m < n; m++ {
-					compressedMips[m] = int(int32(le.Uint32(d[arrayAt+4*m:])))
+					v := int(int32(le.Uint32(d[arrayAt+4*m:])))
+					if v < 0 || v > len(data) {
+						return nil, 0, 0, fmt.Errorf("vtex: tamanho de mip comprimido fora da faixa (%d)", v)
+					}
+					compressedMips[m] = v
 				}
 			}
 		}

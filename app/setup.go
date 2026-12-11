@@ -64,8 +64,14 @@ var pinnedFFmpeg = pinnedTool{
 
 func hlaeExe() string  { return filepath.Join(toolsDir(), "hlae", pinnedHLAE.ExeRel) }
 func hlaeHook() string { return filepath.Join(toolsDir(), "hlae", "x64", "AfxHookSource2.dll") }
+
+// CS2CLIPEI_FFMPEG/CS2CLIPEI_FFPROBE: override avançado documentado
+// no LEIA-ME; só é honrado se apontar para um arquivo existente.
+// Quem controla o ambiente do processo já controla a sessão do
+// usuário, mas o override nunca deve apontar para algo inexistente
+// e furar silenciosamente o caminho hash-conferido do setup.
 func ffmpegExe() string {
-	if v := os.Getenv("CS2CLIPEI_FFMPEG"); v != "" {
+	if v := os.Getenv("CS2CLIPEI_FFMPEG"); v != "" && fileExists(v) {
 		return v
 	}
 	return filepath.Join(toolsDir(), "ffmpeg", pinnedFFmpeg.ExeRel)
@@ -74,7 +80,7 @@ func ffmpegExe() string {
 // ffprobeExe sits next to ffmpeg.exe in the gyan.dev essentials build;
 // used to validate muxed/concatenated outputs (duration + audio stream).
 func ffprobeExe() string {
-	if v := os.Getenv("CS2CLIPEI_FFPROBE"); v != "" {
+	if v := os.Getenv("CS2CLIPEI_FFPROBE"); v != "" && fileExists(v) {
 		return v
 	}
 	name := "ffprobe"
@@ -188,6 +194,30 @@ var (
 	downloadRetryBackoff      = 2 * time.Second
 )
 
+// Tetos de tamanho (auditoria 2026-12-11, achado 1): generosos para
+// o uso real (FFmpeg zip ~114 MB, demo ~250 MB), mas um arquivo
+// malicioso/gigante não enche o disco. Vars para testes encolherem.
+var (
+	maxToolArchiveBytes    int64 = 512 << 20 // zip de ferramenta baixado
+	maxExtractEntryBytes   int64 = 1 << 30   // por entrada do zip
+	maxExtractTotalBytes   int64 = 2 << 30   // soma das entradas
+	maxDemoBytes           int64 = 2 << 30   // demo descompactada
+	maxFaceitDownloadBytes int64 = 2 << 30   // URL assinada baixada
+)
+
+// copyLimited copia no máximo max bytes; exceder é erro claro, não
+// truncamento silencioso.
+func copyLimited(dst io.Writer, src io.Reader, max int64, what string) (int64, error) {
+	n, err := io.Copy(dst, io.LimitReader(src, max+1))
+	if err != nil {
+		return n, err
+	}
+	if n > max {
+		return n, fmt.Errorf("%s excede o limite de %d MB; arquivo descartado", what, max>>20)
+	}
+	return n, nil
+}
+
 // downloadAndExtract downloads the pinned archive (retrying across the
 // tool's URLs), verifies the SHA-256, and only then extracts. A partial
 // or corrupt download is discarded and never installed.
@@ -269,8 +299,10 @@ func downloadOnce(t pinnedTool, url, dest string, attempt int, logf func(string)
 		}
 	}()
 	h := sha256.New()
-	_, copyErr := io.Copy(io.MultiWriter(tmp, h), pr)
-	tmp.Close()
+	_, copyErr := copyLimited(io.MultiWriter(tmp, h), pr, maxToolArchiveBytes, "download da ferramenta")
+	if cerr := tmp.Close(); copyErr == nil {
+		copyErr = cerr
+	}
 	pr.emitFinal()
 	if copyErr != nil {
 		if ctx.Err() != nil {
@@ -374,6 +406,7 @@ func extractZip(zipPath, dest, stripPrefix string) error {
 	}
 	defer r.Close()
 	cleanDest := filepath.Clean(dest)
+	var extractedTotal int64
 	for _, f := range r.File {
 		name := f.Name
 		if stripPrefix != "" {
@@ -407,11 +440,17 @@ func extractZip(zipPath, dest, stripPrefix string) error {
 			rc.Close()
 			return err
 		}
-		_, err = io.Copy(out, rc)
+		n, err := copyLimited(out, rc, maxExtractEntryBytes, "entrada do zip "+f.Name)
 		rc.Close()
-		out.Close()
+		if cerr := out.Close(); err == nil {
+			err = cerr
+		}
 		if err != nil {
 			return err
+		}
+		extractedTotal += n
+		if extractedTotal > maxExtractTotalBytes {
+			return fmt.Errorf("zip extraído excede o limite de %d MB; instalação descartada", maxExtractTotalBytes>>20)
 		}
 	}
 	return nil
@@ -444,14 +483,6 @@ func parseLibraryFolders(vdf string) []string {
 		out = append(out, strings.ReplaceAll(m[1], `\\`, `\`))
 	}
 	return out
-}
-
-func cs2InLibrary(lib string) string {
-	p := filepath.Join(lib, "steamapps", "common", "Counter-Strike Global Offensive", "game", "bin", "win64", "cs2.exe")
-	if fileExists(p) {
-		return p
-	}
-	return ""
 }
 
 // copyTree copies every file under src over dest, creating folders

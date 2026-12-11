@@ -28,6 +28,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -802,7 +803,7 @@ func extractDemo(src, matchID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := io.Copy(out, reader); err != nil {
+	if _, err := copyLimited(out, reader, maxDemoBytes, "demo descompactada"); err != nil {
 		out.Close()
 		_ = os.Remove(tmp)
 		return "", fmt.Errorf("falha ao descompactar: %w", err)
@@ -887,7 +888,15 @@ func (a *App) DownloadFaceitURL(rawURL, matchID string) error {
 			emit("error", err.Error(), 0)
 			return
 		}
-		resp, err := http.DefaultClient.Do(req)
+		// Cliente próprio (não DefaultClient): timeouts de conexão/
+		// header + watchdog de inatividade abaixo, como no download
+		// de ferramentas. Sem timeout total: demo grande em conexão
+		// lenta pode demorar, desde que esteja andando.
+		transport := &http.Transport{
+			ResponseHeaderTimeout: 30 * time.Second,
+			TLSHandshakeTimeout:   15 * time.Second,
+		}
+		resp, err := (&http.Client{Transport: transport}).Do(req)
 		if err != nil {
 			emit("error", "Download falhou (a URL assinada expira rápido — copie de novo): "+err.Error(), 0)
 			return
@@ -913,13 +922,39 @@ func (a *App) DownloadFaceitURL(rawURL, matchID string) error {
 			emit("error", err.Error(), 0)
 			return
 		}
+		if resp.ContentLength > maxFaceitDownloadBytes {
+			out.Close()
+			_ = os.Remove(tmp)
+			emit("error", fmt.Sprintf("Arquivo maior que o limite de %d MB; download descartado.", maxFaceitDownloadBytes>>20), 0)
+			return
+		}
 		total := resp.ContentLength
 		var done int64
+		var lastActivity atomic.Int64
+		lastActivity.Store(time.Now().UnixNano())
+		stopWatchdog := make(chan struct{})
+		defer close(stopWatchdog)
+		go func() {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-stopWatchdog:
+					return
+				case now := <-ticker.C:
+					if now.Sub(time.Unix(0, lastActivity.Load())) > downloadInactivityTimeout {
+						cancel()
+						return
+					}
+				}
+			}
+		}()
 		buf := make([]byte, 256<<10)
 		lastEmit := time.Now()
 		for {
 			n, rerr := resp.Body.Read(buf)
 			if n > 0 {
+				lastActivity.Store(time.Now().UnixNano())
 				if _, werr := out.Write(buf[:n]); werr != nil {
 					out.Close()
 					_ = os.Remove(tmp)
@@ -927,6 +962,12 @@ func (a *App) DownloadFaceitURL(rawURL, matchID string) error {
 					return
 				}
 				done += int64(n)
+				if done > maxFaceitDownloadBytes {
+					out.Close()
+					_ = os.Remove(tmp)
+					emit("error", fmt.Sprintf("Download excedeu o limite de %d MB; arquivo descartado.", maxFaceitDownloadBytes>>20), 0)
+					return
+				}
 				if time.Since(lastEmit) > 300*time.Millisecond {
 					lastEmit = time.Now()
 					pct := 0.0
@@ -943,16 +984,24 @@ func (a *App) DownloadFaceitURL(rawURL, matchID string) error {
 				out.Close()
 				_ = os.Remove(tmp)
 				if ctx.Err() != nil {
-					emit("error", "Download cancelado.", 0)
+					emit("error", "Download cancelado ou parado (timeout de inatividade).", 0)
 				} else {
 					emit("error", "Download interrompido: "+rerr.Error(), 0)
 				}
 				return
 			}
 		}
-		out.Close()
+		if err := out.Close(); err != nil {
+			_ = os.Remove(tmp)
+			emit("error", "Falha ao fechar o arquivo baixado: "+err.Error(), 0)
+			return
+		}
 		final := strings.TrimSuffix(tmp, ".part")
-		_ = os.Rename(tmp, final)
+		if err := os.Rename(tmp, final); err != nil {
+			_ = os.Remove(tmp)
+			emit("error", "Falha ao preparar a demo baixada: "+err.Error(), 0)
+			return
+		}
 		a.importFaceitFile(final, matchID)
 	}()
 	return nil

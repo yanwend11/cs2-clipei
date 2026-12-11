@@ -5,6 +5,36 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.19.2] - 2026-12-11
+
+### Corrigido
+
+- **Auditoria de código (gosec, govulncheck, staticcheck, gitleaks,
+  cargo-audit)**: nenhum achado crítico/alto; os reais foram
+  corrigidos. Downloads e descompressões agora têm teto de tamanho
+  generoso (ferramenta 512 MB, entrada de zip 1 GB, total extraído
+  2 GB, demo e URL assinada da FACEIT 2 GB) — arquivo malicioso ou
+  gigante não enche mais o disco, e exceder o limite é erro claro.
+- **Download da URL assinada da FACEIT** saiu do cliente HTTP padrão
+  sem timeout: agora tem timeouts de conexão/header e watchdog de
+  inatividade (30s sem dados cancela), como o download de
+  ferramentas.
+- **Erro ao fechar arquivo não passa mais despercebido** antes de
+  renomear a demo baixada ou considerar a ferramenta instalada
+  (disco cheio gerava arquivo truncado tratado como válido).
+- **Guarda de faixa** no tamanho de mip comprimido ao decodificar
+  textura do jogo (arquivo corrompido não gera tamanho negativo).
+- **Overrides de ambiente** `CS2CLIPEI_FFMPEG`/`CS2CLIPEI_FFPROBE`/
+  `CS2CLIPEI_FONT` só são honrados se apontarem para arquivo
+  existente, e estão documentados no LEIA-ME.
+- Removidas 3 funções mortas apontadas pelo staticcheck.
+
+### Adicionado
+
+- **CI no GitHub Actions**: a cada push, `go vet`/`go test` (Linux
+  e Windows), staticcheck, govulncheck e gitleaks rodam
+  automaticamente no repositório.
+
 ## [0.19.1] - 2026-12-11
 
 ### Corrigido

@@ -142,11 +142,6 @@ func (a *vpkArchive) read(path string) ([]byte, error) {
 	return append(out, buf...), nil
 }
 
-func (a *vpkArchive) has(path string) bool {
-	_, ok := a.entries[strings.ToLower(path)]
-	return ok
-}
-
 type vpkReader struct {
 	b   []byte
 	pos int

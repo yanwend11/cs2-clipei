@@ -160,7 +160,8 @@ func filterPathEscape(p string) string {
 }
 
 // findEditFont procura uma fonte bold do sistema para o drawtext.
-// CS2CLIPEI_FONT força um caminho (testes/uso avançado). "" = nenhuma
+// CS2CLIPEI_FONT força um caminho existente (uso avançado
+// documentado no LEIA-ME; auditoria 2026-12-11). "" = nenhuma
 // encontrada; quem chama decide (erro claro, clip original intacto).
 func findEditFont() string {
 	if v := os.Getenv("CS2CLIPEI_FONT"); v != "" {

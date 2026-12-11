@@ -509,3 +509,18 @@ func TestCompressedMipZstdWithOffset(t *testing.T) {
 		t.Fatalf("zstd: %v", p)
 	}
 }
+
+// Auditoria 2026-12-11: tamanho de mip comprimido fora da faixa
+// (negativo via int32) deve ser rejeitado, não virar slice estranho.
+func TestCompressedMipSizeOutOfRange(t *testing.T) {
+	extraPayload := make([]byte, 12+4)
+	le := binary.LittleEndian
+	le.PutUint32(extraPayload[0:], 1)
+	le.PutUint32(extraPayload[4:], 8)
+	le.PutUint32(extraPayload[8:], 1)
+	le.PutUint32(extraPayload[12:], 0xFFFFFFFF) // -1 em int32
+	if _, _, _, err := decodeVTex(buildVTex(vtexRGBA8888, 4, 4, 1,
+		[]extra{{extraCompressed, extraPayload}}, []byte{1, 2, 3, 4})); err == nil {
+		t.Error("mip com tamanho negativo deveria ser rejeitado")
+	}
+}
