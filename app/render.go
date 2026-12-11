@@ -86,7 +86,9 @@ func hudCommands(s Settings) []string {
 		} else {
 			cmds = append(cmds, "spec_show_xray 0")
 		}
-		return cmds
+		// Efeitos visuais valem nos dois modos; nenhum mexe no
+		// estado de HUD/CVars que o fork salva/restaura.
+		return append(cmds, visualCommands(s)...)
 	}
 	cmds := []string{"mirv_cvar_unlock_sv_cheats", "sv_cheats 1"}
 	// Spectator-only elements off in every preset: none of this is
@@ -153,7 +155,7 @@ func hudCommands(s Settings) []string {
 		cmds = append(cmds, "spec_show_xray 0")
 	}
 	cmds = append(cmds, "mirv_endofmatch 1")
-	return cmds
+	return append(cmds, visualCommands(s)...)
 }
 
 // encoderPreset is the FFmpeg video-encoder fragment for the settings.
@@ -166,7 +168,11 @@ func encoderPreset(s Settings) string {
 	// so an identity lanczos scale only burned encode time on every
 	// frame (recording is frame-by-frame; encode speed IS demo
 	// speed). Keep just the pixel-format conversion.
-	scale := "-vf format=yuv420p"
+	vf := "format=yuv420p"
+	if g := colorGradeFilter(s); g != "" {
+		vf = g + "," + vf
+	}
+	scale := "-vf " + vf
 	switch s.Encoder {
 	case "nvenc":
 		return fmt.Sprintf("%s -c:v h264_nvenc -preset p5 -rc vbr -cq %d -b:v 0", scale, crf)
@@ -997,6 +1003,7 @@ func concatArgs(listPath, output string, s Settings, streamCopy bool) []string {
 	if streamCopy {
 		args = append(args, "-c", "copy")
 	} else {
+		s.ColorGrade = "" // clips já saíram com a cor aplicada
 		args = append(args, strings.Fields(encoderPreset(s))...)
 		args = append(args, "-r", strconv.Itoa(s.FPS), "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2")
 	}
@@ -1288,6 +1295,9 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		a.jobLog(job, fmt.Sprintf("Clip %d/%d na sessão única: round %d, %.1fs, %dx%d@%d (%s), qualidade %s, encoder %s, HUD %s. Estimado ~%.0f MB.",
 			i+1, len(plan.Sequences), seq.Round, secs, s.Width, s.Height, s.FPS, s.DisplayMode, s.Quality, s.Encoder, s.HudPreset, estimateMB(s, secs)))
 		a.jobLog(job, "Comandos de HUD aplicados: "+strings.Join(hudCommands(s), "; "))
+		if vs := visualSummary(s); vs != "" {
+			a.jobLog(job, "Efeitos visuais ativos: "+vs)
+		}
 		if req.PlayerEntityID <= 0 {
 			a.jobLog(job, "Aviso: demo sem entityId; reimporte a demo para travar a câmera no jogador.")
 		}

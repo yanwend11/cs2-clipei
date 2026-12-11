@@ -1,0 +1,95 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+// Tudo desligado (padrão): nenhum comando visual, encode sem filtro.
+func TestVisualDefaultsOff(t *testing.T) {
+	s := normalizeSettings(Settings{})
+	if cmds := visualCommands(s); len(cmds) != 0 {
+		t.Fatalf("visualCommands padrão = %v, want vazio", cmds)
+	}
+	if g := colorGradeFilter(s); g != "" {
+		t.Fatalf("colorGradeFilter padrão = %q, want vazio", g)
+	}
+	if !strings.Contains(encoderPreset(s), "-vf format=yuv420p") {
+		t.Fatalf("encoderPreset padrão mudou: %s", encoderPreset(s))
+	}
+	cfg := buildBatchRenderCfg("C:/demos/x.dem", "player", "76561198000000000", 6,
+		"cs2clipei-record/batch-1", mirvPovSeqs(), s)
+	for _, bad := range []string{"mirv_fov", "mirv_viewmodel", "mirv_deathmsg colors",
+		"mirv_colors", "r_dof_override", "fog_override", "view_punch_decay", "eq="} {
+		if strings.Contains(cfg, bad) {
+			t.Fatalf("cfg padrão contém %q", bad)
+		}
+	}
+}
+
+// Efeitos ligados: comandos presentes, antes do playdemo e
+// reaplicados na preparação (antes do record), nos dois modos.
+func TestVisualCommandsBothModes(t *testing.T) {
+	base := Settings{Fov: 100, Viewmodel: "compacto",
+		KillfeedColorT: "red", KillfeedColorCT: "blue",
+		ElementColors: "vermelho-azul", Dof: "suave", Fog: "azul",
+		CameraCleanup: true, ColorGrade: "vivido"}
+	for _, mirv := range []bool{false, true} {
+		s := base
+		s.MirvPov = mirv
+		s = normalizeSettings(s)
+		cfg := buildBatchRenderCfg("C:/demos/x.dem", "player", "76561198000000000", 6,
+			"cs2clipei-record/batch-1", mirvPovSeqs(), s)
+		for _, want := range []string{
+			"mirv_fov handleZoom enabled 1", "mirv_fov 100",
+			"mirv_viewmodel enabled 1", "mirv_viewmodel set 2.5 0 -2 68 *",
+			"mirv_deathmsg colors t red", "mirv_deathmsg colors ct blue",
+			"mirv_colors smokes t red", "mirv_colors trails ct blue",
+			"mirv_colors glow t red", "mirv_colors teamid ct blue",
+			"r_dof_override 1", "fog_override_color 70 110 170",
+			"view_punch_decay 999", "eq=saturation=1.35",
+		} {
+			if !strings.Contains(cfg, want) {
+				t.Fatalf("mirv=%v cfg sem %q", mirv, want)
+			}
+		}
+		if strings.Index(cfg, "mirv_colors smokes") > strings.Index(cfg, "playdemo") {
+			t.Fatalf("mirv=%v cores precisam estar ativas antes do playdemo (criação da entidade)", mirv)
+		}
+		if strings.Count(cfg, "mirv_fov 100") < 2 {
+			t.Fatalf("mirv=%v efeito precisa reaplicar na preparação do clip", mirv)
+		}
+		// Nenhuma linha de cfg acima do limite seguro do console.
+		for _, line := range strings.Split(cfg, "\n") {
+			if len(line) > 500 {
+				t.Fatalf("mirv=%v linha de cfg com %d chars: %s", mirv, len(line), line)
+			}
+		}
+	}
+}
+
+// Valores inválidos em settings viram desligado, nunca comando torto.
+func TestVisualNormalizeRejectsGarbage(t *testing.T) {
+	s := normalizeSettings(Settings{Fov: 999, Viewmodel: "x; quit",
+		KillfeedColorT: "roxo", ElementColors: "neon", Dof: "max",
+		Fog: "tempestade", ColorGrade: "sepia; rm"})
+	if s.Fov != 0 || s.Viewmodel != "" || s.KillfeedColorT != "" ||
+		s.ElementColors != "" || s.Dof != "" || s.Fog != "" || s.ColorGrade != "" {
+		t.Fatalf("normalize não limpou lixo: %+v", s)
+	}
+	if cmds := visualCommands(s); len(cmds) != 0 {
+		t.Fatalf("visualCommands com lixo = %v", cmds)
+	}
+}
+
+// Grade entra no encode uma vez; concat re-encode não aplica de novo.
+func TestColorGradeEncode(t *testing.T) {
+	s := normalizeSettings(Settings{ColorGrade: "cinema"})
+	if !strings.Contains(encoderPreset(s), "-vf eq=saturation=0.85") {
+		t.Fatalf("encoderPreset sem grade: %s", encoderPreset(s))
+	}
+	args := strings.Join(concatArgs("list.txt", "out.mp4", s, false), " ")
+	if strings.Contains(args, "eq=") {
+		t.Fatalf("concat re-encode aplicaria a cor duas vezes: %s", args)
+	}
+}

@@ -466,6 +466,94 @@ export default function App() {
               })}>Salvar vídeo/HUD</button>
             </section>
 
+
+            <section className="card">
+              <h2>Efeitos visuais</h2>
+              <div className="nums">
+                <label className="field">FOV da câmera
+                  <select value={state.settings.fov || 0}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, fov: Number(e.target.value) } }))}>
+                    <option value={0}>Padrão do jogo (90)</option>
+                    {[80, 90, 100, 103, 110, 120].map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </label>
+                <label className="field">Viewmodel (arma na tela)
+                  <select value={state.settings.viewmodel || ''}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, viewmodel: e.target.value } }))}>
+                    <option value="">Padrão (o do jogador)</option>
+                    <option value="compacto">Compacto — menor, no canto</option>
+                    <option value="classico">Clássico — maior, central</option>
+                    <option value="oculto">Oculto — sem arma na tela</option>
+                  </select>
+                </label>
+                <label className="field">Cor do killfeed — Terrorista
+                  <select value={state.settings.killfeedColorT || ''}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, killfeedColorT: e.target.value } }))}>
+                    <option value="">Padrão do jogo</option>
+                    {[['red','Vermelho'],['yellow','Amarelo'],['magenta','Magenta'],['white','Branco'],['green','Verde'],['cyan','Ciano'],['blue','Azul'],['black','Preto']].map(([v,l]) => <option key={v} value={v}>{l}</option>)}
+                  </select>
+                </label>
+                <label className="field">Cor do killfeed — CT
+                  <select value={state.settings.killfeedColorCT || ''}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, killfeedColorCT: e.target.value } }))}>
+                    <option value="">Padrão do jogo</option>
+                    {[['blue','Azul'],['cyan','Ciano'],['white','Branco'],['green','Verde'],['red','Vermelho'],['yellow','Amarelo'],['magenta','Magenta'],['black','Preto']].map(([v,l]) => <option key={v} value={v}>{l}</option>)}
+                  </select>
+                </label>
+                <label className="field">Cores de smoke / trails / x-ray
+                  <select value={state.settings.elementColors || ''}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, elementColors: e.target.value } }))}>
+                    <option value="">Padrão do jogo</option>
+                    <option value="vermelho-azul">T vermelho × CT azul</option>
+                    <option value="laranja-ciano">T amarelo × CT ciano</option>
+                    <option value="magenta-verde">T magenta × CT verde</option>
+                    <option value="branco-branco">Tudo branco</option>
+                  </select>
+                </label>
+                <label className="field">Profundidade de campo (DOF)
+                  <select value={state.settings.dof || ''}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, dof: e.target.value } }))}>
+                    <option value="">Desligado</option>
+                    <option value="suave">Suave — fundo longe desfocado</option>
+                    <option value="forte">Forte — desfoque mais perto</option>
+                  </select>
+                </label>
+                <label className="field">Fog / clima do mapa
+                  <select value={state.settings.fog || ''}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, fog: e.target.value } }))}>
+                    <option value="">Padrão do mapa</option>
+                    <option value="claro">Névoa clara</option>
+                    <option value="escuro">Névoa escura</option>
+                    <option value="azul">Tint azul</option>
+                    <option value="quente">Tint quente</option>
+                  </select>
+                </label>
+                <label className="field">Limpeza de câmera
+                  <select value={state.settings.cameraCleanup ? '1' : '0'}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, cameraCleanup: e.target.value === '1' } }))}>
+                    <option value="0">Desligado (igual ao jogo)</option>
+                    <option value="1">Ligado — sem soco da câmera/balanço da arma</option>
+                  </select>
+                </label>
+                <label className="field">Correção de cor do vídeo
+                  <select value={state.settings.colorGrade || ''}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, colorGrade: e.target.value } }))}>
+                    <option value="">Sem correção</option>
+                    <option value="vivido">Vívido</option>
+                    <option value="cinema">Cinema</option>
+                    <option value="frio">Frio</option>
+                    <option value="quente">Quente</option>
+                    <option value="pb">Preto e branco</option>
+                  </select>
+                </label>
+              </div>
+              <p className="muted">Tudo desligado por padrão — com tudo no padrão, a gravação é idêntica à de antes. Os efeitos valem com ou sem o mirv_pov. Cores de smoke/trails só pegam em granadas lançadas depois que o clip começa. A correção de cor é aplicada no vídeo inteiro, incluindo a HUD. Salve para aplicar.</p>
+              <button className="primary" onClick={() => run('save', async () => {
+                const s = await api.saveSettings(state.settings)
+                setState((prev) => ({ ...prev, settings: s }))
+              })}>Salvar efeitos</button>
+            </section>
+
             <section className="card">
               <h2>Clips e saída</h2>
               <label className="field">Pasta de saída

@@ -80,6 +80,17 @@ type Settings struct {
 	// jogador no áudio gravado). Invertido para o padrão (campo
 	// ausente em settings antigos) ser voz do time ligada.
 	MirvPovVoiceOff bool `json:"mirvPovVoiceOff"`
+	// Efeitos visuais (v0.4.0), tudo desligado/padrão por default:
+	// campo vazio/zero = comando nenhum, cfg e encode idênticos.
+	Fov             int    `json:"fov"`             // 0 = padrão do jogo; senão graus (mirv_fov)
+	Viewmodel       string `json:"viewmodel"`       // ""|compacto|classico|oculto
+	KillfeedColorT  string `json:"killfeedColorT"`  // "" ou cor nomeada (mirv_deathmsg colors)
+	KillfeedColorCT string `json:"killfeedColorCT"` // idem
+	ElementColors   string `json:"elementColors"`   // preset smoke/trails/glow/teamid
+	Dof             string `json:"dof"`             // ""|suave|forte
+	Fog             string `json:"fog"`             // preset de fog/tint
+	CameraCleanup   bool   `json:"cameraCleanup"`   // view_punch_decay + sem bob novo
+	ColorGrade      string `json:"colorGrade"`      // preset FFmpeg eq no encode
 }
 
 type ToolStatus struct {

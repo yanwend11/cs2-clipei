@@ -134,5 +134,37 @@ func normalizeSettings(s Settings) Settings {
 	default:
 		s.Encoder = d.Encoder
 	}
+	// Efeitos visuais: valor fora da lista vira desligado (nunca
+	// extrapolar comando a partir de settings editado à mão).
+	if s.Fov < 60 || s.Fov > 130 {
+		s.Fov = 0
+	}
+	switch s.Viewmodel {
+	case "", "compacto", "classico", "oculto":
+	default:
+		s.Viewmodel = ""
+	}
+	if !namedColors[s.KillfeedColorT] {
+		s.KillfeedColorT = ""
+	}
+	if !namedColors[s.KillfeedColorCT] {
+		s.KillfeedColorCT = ""
+	}
+	if _, ok := elementColorPresets[s.ElementColors]; !ok {
+		s.ElementColors = ""
+	}
+	switch s.Dof {
+	case "", "suave", "forte":
+	default:
+		s.Dof = ""
+	}
+	if _, ok := fogPresets[s.Fog]; !ok {
+		s.Fog = ""
+	}
+	switch s.ColorGrade {
+	case "", "vivido", "cinema", "frio", "quente", "pb":
+	default:
+		s.ColorGrade = ""
+	}
 	return s
 }

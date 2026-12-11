@@ -5,6 +5,34 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.4.0] - 2026-12-11
+
+### Adicionado
+
+- **Pacote visual (Efeitos visuais)** — nova seção em Configurações,
+  tudo desligado/padrão por default (desligado = cfg e encode
+  idênticos aos de antes, travado por teste), valendo nos dois modos
+  (HLAE oficial e mirv_pov). Sintaxes validadas na wiki oficial do
+  HLAE e na lista de convars do CS2:
+  - **FOV da câmera** via `mirv_fov` com `handleZoom` (zoom da mira
+    preservado);
+  - **Viewmodel** compacto/clássico via `mirv_viewmodel set`, ou
+    oculto via `r_drawviewmodel 0`;
+  - **Cores do killfeed** T/CT via `mirv_deathmsg colors`;
+  - **Cores de smoke/trails/glow/teamid** por time via
+    `mirv_colors` — comandos ativos antes do `playdemo` e
+    reaplicados na preparação de cada clip (smoke/trails só valem
+    na criação da entidade; glow/teamid atualizam no spec lock);
+  - **DOF** suave/forte via `r_dof_override_*`;
+  - **Fog/tint** via `fog_override_*`;
+  - **Limpeza de câmera** (`view_punch_decay 999`, `cl_usenewbob 0`);
+  - **Correção de cor** no encode via FFmpeg `eq`/`colorbalance`
+    (vívido, cinema, frio, quente, preto e branco) — atinge o
+    vídeo inteiro, HUD incluída (limitação da v1); o concat não
+    aplica a cor duas vezes.
+  Valores inválidos em settings viram desligado. Efeitos ativos são
+  registrados no `job.log`. Regressões em `app/visual_test.go`.
+
 ## [0.3.1] - 2026-12-11
 
 ### Corrigido
