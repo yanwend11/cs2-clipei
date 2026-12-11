@@ -5,6 +5,33 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.14.0] - 2026-12-11
+
+### Adicionado
+
+- **Edição automática v1** (Configurações → Edição automática,
+  tudo desligado por padrão; desligado, nenhum FFmpeg extra roda e
+  o pipeline é idêntico ao de antes, travado por teste).
+  Pós-produção com o FFmpeg do setup sobre cada clip individual já
+  gerado (não sobre o vídeo único), gerando arquivo **adicional**
+  ao lado do original — `-vertical.mp4` ou `-editado.mp4` — sem
+  tocar no clip original nem no concat; falha na edição só avisa
+  no `job.log` e o original é entregue. Inclui: vertical 9:16
+  1080×1920 com crop central ou fundo desfocado (picker visual);
+  preset "Pronto para postar" (vertical blur + textos de kill);
+  textos de kill do jogador escolhido sincronizados pelos ticks
+  do clip ("Jogador eliminou Vítima com AK-47 — headshot", caixa
+  escura/laranja do app, via `drawtext`+textfile com
+  `expansion=none` — nick/canal nunca viram sintaxe de filtro);
+  intro/outro curtos com nome do jogador/canal configurável
+  (fonte bold do sistema); música de fundo de arquivo do usuário
+  com volume configurável e ducking via `sidechaincompress` sob
+  o áudio do jogo (ou volume fixo), em loop com fade, só sob o
+  clip; e barra de progresso opcional. Encoder configurado com
+  fallback x264; `job.log` registra o que foi aplicado. Validado
+  com FFmpeg real em teste sintético (dimensões/duração/áudio via
+  ffprobe). Fora da v1: HyperFrames, upload para plataformas.
+
 ## [0.13.0] - 2026-12-11
 
 ### Adicionado

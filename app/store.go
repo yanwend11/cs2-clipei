@@ -78,6 +78,7 @@ func defaultSettings() Settings {
 		HudPreset: "pov", Killfeed: true, Xray: false,
 		Width: 1920, Height: 1080, FPS: 60, Quality: "equilibrada", Encoder: "x264", DisplayMode: "fullscreen",
 		Concat: true, InputOverlayX: 85, InputOverlayY: 85,
+		EditCardSec: 1.2, EditMusicVolume: 18,
 	}
 }
 
@@ -271,5 +272,32 @@ func normalizeSettings(s Settings) Settings {
 		slots = append(slots, sl)
 	}
 	s.SkinSlots = slots
+	// Edição automática: valor fora da lista vira desligado.
+	switch s.EditVertical {
+	case "", "crop", "blur":
+	default:
+		s.EditVertical = ""
+	}
+	if len(s.EditTitle) > 80 {
+		s.EditTitle = s.EditTitle[:80]
+	}
+	if s.EditCardSec <= 0 {
+		s.EditCardSec = d.EditCardSec
+	}
+	if s.EditCardSec < 0.6 {
+		s.EditCardSec = 0.6
+	}
+	if s.EditCardSec > 3 {
+		s.EditCardSec = 3
+	}
+	if len(s.EditMusicPath) > 1024 {
+		s.EditMusicPath = ""
+	}
+	if s.EditMusicVolume <= 0 {
+		s.EditMusicVolume = d.EditMusicVolume
+	}
+	if s.EditMusicVolume > 100 {
+		s.EditMusicVolume = 100
+	}
 	return s
 }

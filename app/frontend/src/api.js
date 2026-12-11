@@ -118,6 +118,11 @@ export async function cancelFaceitDownload() {
   if (isDesktop()) await backend().CancelFaceitDownload()
 }
 
+export async function chooseMusicFile() {
+  if (!isDesktop()) return ''
+  return backend().ChooseMusicFile()
+}
+
 export async function cancelRender(jobId) {
   if (isDesktop()) await backend().CancelRender(jobId)
 }

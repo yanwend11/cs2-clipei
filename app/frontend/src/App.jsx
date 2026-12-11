@@ -1133,6 +1133,91 @@ export default function App() {
             </section>
 
             <section className="card">
+              <h2>🎬 Edição automática</h2>
+              <div className="row between">
+                <span className="muted small-text">Arquivo extra pronto para postar, sem mexer no clip original.</span>
+                <button className="small" onClick={() => setSettings({ editVertical: 'blur', editKillTexts: true })}>✨ Pronto para postar</button>
+              </div>
+              <div className="field">Formato vertical 9:16 (TikTok / Reels / Shorts)
+                <div className="edit-vertical-picker">
+                  {[['', 'Desligado', 'edit-thumb-off'], ['crop', 'Crop central', 'edit-thumb-crop'], ['blur', 'Fundo desfocado', 'edit-thumb-blur']].map(([v, label, cls]) => (
+                    <button key={v || 'off'} type="button"
+                      className={`edit-thumb ${cls}${(state.settings.editVertical || '') === v ? ' active' : ''}`}
+                      onClick={() => setSettings({ editVertical: v })}>
+                      <span className="edit-thumb-frame"><span className="edit-thumb-inner" /></span>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="nums">
+                <label className="field">Textos de kill no vídeo
+                  <select value={state.settings.editKillTexts ? '1' : '0'}
+                    onChange={(e) => setSettings({ editKillTexts: e.target.value === '1' })}>
+                    <option value="0">Desligado</option>
+                    <option value="1">Ligado — quem eliminou quem, no momento da kill</option>
+                  </select>
+                </label>
+                <label className="field">Intro
+                  <select value={state.settings.editIntro ? '1' : '0'}
+                    onChange={(e) => setSettings({ editIntro: e.target.value === '1' })}>
+                    <option value="0">Desligada</option>
+                    <option value="1">Ligada — cartão inicial com seu nome/canal</option>
+                  </select>
+                </label>
+                <label className="field">Outro
+                  <select value={state.settings.editOutro ? '1' : '0'}
+                    onChange={(e) => setSettings({ editOutro: e.target.value === '1' })}>
+                    <option value="0">Desligada</option>
+                    <option value="1">Ligada — cartão final com seu nome/canal</option>
+                  </select>
+                </label>
+                <label className="field">Nome do jogador / canal (intro e outro)
+                  <input type="text" maxLength={80} placeholder="Vazio = nome do jogador da demo"
+                    value={state.settings.editTitle || ''}
+                    onChange={(e) => setSettings({ editTitle: e.target.value })} />
+                </label>
+                <label className="field">Barra de progresso do clip
+                  <select value={state.settings.editProgressBar ? '1' : '0'}
+                    onChange={(e) => setSettings({ editProgressBar: e.target.value === '1' })}>
+                    <option value="0">Desligada</option>
+                    <option value="1">Ligada — barrinha laranja na base</option>
+                  </select>
+                </label>
+              </div>
+              <label className="field">Música de fundo
+                <div className="row">
+                  <input readOnly placeholder="Nenhuma (clique em Escolher…)"
+                    value={state.settings.editMusicPath || ''} />
+                  <button className="ghost" onClick={() => run('music', async () => {
+                    const path = await api.chooseMusicFile()
+                    if (path) setSettings({ editMusicPath: path })
+                  })}>Escolher…</button>
+                  {state.settings.editMusicPath && (
+                    <button className="ghost" onClick={() => setSettings({ editMusicPath: '' })}>Remover</button>
+                  )}
+                </div>
+              </label>
+              <div className="nums">
+                <label className="field">Volume da música ({state.settings.editMusicVolume ?? 18}%)
+                  <input type="range" min="1" max="100" value={state.settings.editMusicVolume ?? 18}
+                    onChange={(e) => setSettings({ editMusicVolume: Number(e.target.value) })} />
+                </label>
+                <label className="field">Ducking (abaixar sob o som do jogo)
+                  <select value={state.settings.editMusicDucking ? '1' : '0'}
+                    onChange={(e) => setSettings({ editMusicDucking: e.target.value === '1' })}>
+                    <option value="0">Desligado — volume fixo</option>
+                    <option value="1">Ligado — música abaixa nos tiros/voz</option>
+                  </select>
+                </label>
+              </div>
+              <Details>
+                <p className="muted">Tudo desligado por padrão. Ligado, cada clip renderizado ganha um arquivo adicional ao lado do original — <code>-vertical.mp4</code> (1080×1920) ou <code>-editado.mp4</code> — com o que você ligou aqui; o clip original e o vídeo único continuam iguais. “Pronto para postar” liga vertical com fundo desfocado + textos de kill de uma vez. A música toca só sob o clip (intro/outro em silêncio), repete se for curta e usa só arquivos seus — confira os direitos antes de postar. Se a edição falhar, o clip original é entregue igual e o aviso fica no log do job. Salve para aplicar.</p>
+              </Details>
+              <button className="primary" onClick={saveSettings}>Salvar edição</button>
+            </section>
+
+            <section className="card">
               <h2>🎨 Skins na demo</h2>
               <div className="row between">
                 <label className="inline-field">

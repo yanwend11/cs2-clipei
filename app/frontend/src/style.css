@@ -233,3 +233,13 @@ h3 { margin: 20px 0 10px; font-size: 14px; text-transform: uppercase; letter-spa
 .moment-round{display:flex;gap:8px;align-items:center;background:none;border:none;color:inherit;cursor:pointer;padding:6px 4px 0;text-align:left}
 .moment-round.active strong{color:#ff7a1a}
 .assist{color:#98a2b8;font-size:.88em;white-space:nowrap}
+
+/* Edição automática (v0.14.0): picker visual do vertical 9:16 */
+.edit-vertical-picker{display:flex;gap:10px;flex-wrap:wrap}
+.edit-thumb{display:flex;flex-direction:column;align-items:center;gap:7px;background:var(--panel2);border:1px solid var(--line);color:var(--muted);border-radius:12px;padding:10px 14px;font-size:12.5px;font-weight:600}
+.edit-thumb.active{border-color:var(--accent);color:#fff;box-shadow:0 0 0 1px var(--accent) inset}
+.edit-thumb-frame{display:flex;align-items:center;justify-content:center;width:38px;height:64px;border-radius:6px;background:#0a0c11;border:1px solid var(--line);overflow:hidden}
+.edit-thumb-inner{display:block;width:100%;height:38%;background:linear-gradient(160deg,#3a4767,#232b40)}
+.edit-thumb-crop .edit-thumb-inner{height:100%;width:56%}
+.edit-thumb-blur .edit-thumb-frame{background:linear-gradient(180deg,#2a3350,#12151f 40%,#12151f 60%,#2a3350)}
+.edit-thumb-off .edit-thumb-frame{opacity:.45}

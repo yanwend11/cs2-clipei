@@ -981,6 +981,8 @@ type mediaInfo struct {
 	duration float64
 	hasVideo bool
 	hasAudio bool
+	width    int
+	height   int
 }
 
 // probeMedia validates a finished file: duration and stream presence.
@@ -988,7 +990,7 @@ type mediaInfo struct {
 func probeMedia(ctx context.Context, path string) (mediaInfo, error) {
 	var info mediaInfo
 	cmd := exec.CommandContext(ctx, ffprobeExe(), "-v", "error",
-		"-show_entries", "stream=codec_type", "-show_entries", "format=duration",
+		"-show_entries", "stream=codec_type,width,height", "-show_entries", "format=duration",
 		"-of", "default=noprint_wrappers=1", path)
 	hideWindow(cmd)
 	b, err := cmd.Output()
@@ -1004,6 +1006,14 @@ func probeMedia(ctx context.Context, path string) (mediaInfo, error) {
 			info.hasAudio = true
 		case strings.HasPrefix(line, "duration="):
 			info.duration, _ = strconv.ParseFloat(strings.TrimPrefix(line, "duration="), 64)
+		case strings.HasPrefix(line, "width="):
+			if info.width == 0 {
+				info.width, _ = strconv.Atoi(strings.TrimPrefix(line, "width="))
+			}
+		case strings.HasPrefix(line, "height="):
+			if info.height == 0 {
+				info.height, _ = strconv.Atoi(strings.TrimPrefix(line, "height="))
+			}
 		}
 	}
 	return info, nil
@@ -1384,6 +1394,9 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	a.jobLog(jobs[0], "Plano da sessão: "+plan.JobDir+" (cfg em "+plan.CfgPath+")")
 	a.jobLog(jobs[0], "Pasta de gravação (onde o HLAE escreve e o app coleta): "+plan.RecordDir+" (record name relativo no cfg: "+plan.RecordCfgPath+")")
 	a.jobLog(jobs[0], "FFmpeg do HLAE: "+hlaeFFmpegPath)
+	if editEnabled(s) {
+		a.jobLog(jobs[0], "Edição automática LIGADA ("+editSummary(s, 0)+"): cada clip ganha um arquivo adicional editado; clip original e vídeo único inalterados.")
+	}
 	// Input overlay (v0.5.0): extrai os usercmds do jogador nos
 	// ticks dos clips ANTES de abrir o CS2 (parse extra da demo).
 	// Falha aqui nunca quebra o render: segue sem overlay.
@@ -1684,6 +1697,9 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 			a.jobLog(job, "Erro: "+job.Error)
 			a.setJobStatus(job, "error", job.Progress)
 		} else {
+			// Edição automática (v0.14.0): pós-produção sobre o clip
+			// pronto, arquivo adicional; falha só avisa no log.
+			a.applyEdit(ctx, job, plan.OutputPaths[i], seq, entry, req.PlayerSteamID, req.PlayerName, s)
 			a.setJobStatus(job, "done", 100)
 		}
 		a.writeJobLog(job)

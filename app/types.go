@@ -139,6 +139,21 @@ type Settings struct {
 	FaceitNickname    string `json:"faceitNickname"`
 	FaceitAPIKey      string `json:"faceitApiKey"`
 	FaceitDownloadDir string `json:"faceitDownloadDir"` // pasta monitorada ("" = ~/Downloads)
+	// Edição automática (v0.14.0): pós-produção FFmpeg sobre cada
+	// clip já gerado, gerando arquivo ADICIONAL (-vertical.mp4 ou
+	// -editado.mp4); o clip original e o vídeo único não mudam.
+	// Tudo desligado por padrão: desligado, nenhum FFmpeg extra roda
+	// e o pipeline é idêntico ao de antes (travado por teste).
+	EditVertical     string  `json:"editVertical"`     // ""|crop|blur (9:16 1080x1920)
+	EditIntro        bool    `json:"editIntro"`        // cartão inicial com o título
+	EditOutro        bool    `json:"editOutro"`        // cartão final com o título
+	EditTitle        string  `json:"editTitle"`        // nome do jogador/canal ("" = nome do jogador)
+	EditCardSec      float64 `json:"editCardSec"`      // duração de cada cartão (s)
+	EditMusicPath    string  `json:"editMusicPath"`    // arquivo de áudio do usuário ("" = sem música)
+	EditMusicVolume  int     `json:"editMusicVolume"`  // volume da música em % (1..100)
+	EditMusicDucking bool    `json:"editMusicDucking"` // abaixa a música sob o áudio do jogo
+	EditKillTexts    bool    `json:"editKillTexts"`    // textos de kill sincronizados pelos ticks
+	EditProgressBar  bool    `json:"editProgressBar"`  // barra de progresso laranja na base
 }
 
 // SkinSlot é uma troca de skin escolhida num slot visual
