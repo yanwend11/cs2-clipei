@@ -15,12 +15,14 @@ func TestBuildRenderCfg(t *testing.T) {
 	cfg := buildRenderCfg(`C:\demos\match.dem`, "jogador", "76561198000000001", 5, `C:\jobs\record`, seq, normalizeSettings(Settings{}))
 	for _, want := range []string{
 		"mirv_cvar_unhide_all",
-		"mirv_streams add normal clip",
+		"mirv_streams record screen enabled 1",
+		"engine_no_focus_sleep 0",
+		"CS2CLIPEI_RECORD_SETUP",
 		"mirv_streams record fps 60",
 
 		`mirv_script_load "mirv_script_spec_lock.js"`,
 		"demo_gototick 9744; demo_resume",
-		`mirv_streams record name C:/jobs/record/clip01`,
+		`mirv_streams record name C:\jobs\record\clip01`,
 		"CS2CLIPEI_CLIP_START 1",
 		"mirv_script_spec_lock 6",
 		`mirv_cmd addAtTick 11000 "echo CS2CLIPEI_CLIP_END 1; mirv_streams record end; mirv_script_spec_lock 0; demo_pause; quit"`,
@@ -206,9 +208,9 @@ func TestBatchCfgSingleSession(t *testing.T) {
 	}
 	for _, want := range []string{
 		"demo_gototick 9744; demo_resume",
-		`mirv_streams record name C:/jobs/record/clip01`,
-		`mirv_streams record name C:/jobs/record/clip02`,
-		`mirv_streams record name C:/jobs/record/clip03`,
+		`mirv_streams record name C:\jobs\record\clip01`,
+		`mirv_streams record name C:\jobs\record\clip02`,
+		`mirv_streams record name C:\jobs\record\clip03`,
 		"CS2CLIPEI_CLIP_START 1", "CS2CLIPEI_CLIP_START 2", "CS2CLIPEI_CLIP_START 3",
 		// Far clip: seek forward at previous end tick.
 		`mirv_cmd addAtTick 10500 "echo CS2CLIPEI_CLIP_END 1; mirv_streams record end; demo_gototick 29744; demo_resume"`,
@@ -344,6 +346,20 @@ func TestBatchCfgLimits(t *testing.T) {
 	if !strings.Contains(cfg, `mirv_cmd addAtTick 10000 "echo CS2CLIPEI_CLIP_START 1; mirv_streams record start"`) {
 		t.Error("record start must be its own scheduled line")
 	}
+	// v0.1.4: documented screen-recording path, never the primitive
+	// multiple-streams system that wrote nothing on the real PC.
+	if strings.Contains(cfg, "record screen enabled 0") || strings.Contains(cfg, "mirv_streams add normal") {
+		t.Error("cfg must use screen recording, not multiple streams")
+	}
+	if !strings.Contains(cfg, "mirv_streams record screen enabled 1") {
+		t.Error("screen recording must be enabled")
+	}
+	// Recording setup re-applied after demo load, before first start.
+	setupIdx := strings.Index(cfg, "CS2CLIPEI_RECORD_SETUP")
+	startIdx := strings.Index(cfg, "CS2CLIPEI_CLIP_START 1")
+	if setupIdx < 0 || startIdx < 0 || setupIdx > startIdx {
+		t.Error("record setup re-apply must precede first record start")
+	}
 	if !strings.Contains(cfg, "cl_spec_show_bindings 0") || !strings.Contains(cfg, "mirv_script_spec_lock 7") {
 		t.Error("inline HUD/spec commands missing")
 	}
@@ -373,5 +389,15 @@ func TestBatchCfgLimits(t *testing.T) {
 	}
 	if !strings.Contains(parts6[len(parts6)-1], "playdemo") {
 		t.Error("6-clip playdemo must be in the last cfg part")
+	}
+}
+
+func TestConsoleLogCandidatesIncludeGameFolder(t *testing.T) {
+	plan := renderPlan{CfgRoot: `C:\jobs\mmcfg`, CS2Exe: `D:/SteamLibrary/steamapps/common/Counter-Strike Global Offensive/game/bin/win64/cs2.exe`}
+	joined := strings.Join(consoleLogCandidates(plan), "\n")
+	for _, want := range []string{"csgo", "console.log", "win64"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("candidates missing %q:\n%s", want, joined)
+		}
 	}
 }

@@ -133,8 +133,12 @@ func hlaeFFmpegExe() string {
 // would silently produce nothing.
 func ensureHlaeFFmpeg() error {
 	src, dst := ffmpegExe(), hlaeFFmpegExe()
-	if fileExists(dst) {
-		return nil
+	// A same-size copy is trusted; a truncated/partial copy from an
+	// interrupted earlier run must not silently break every preset.
+	if ds, err := os.Stat(dst); err == nil {
+		if ss, err := os.Stat(src); err == nil && ds.Size() == ss.Size() && ds.Size() > 0 {
+			return nil
+		}
 	}
 	if !fileExists(src) {
 		return fmt.Errorf("FFmpeg não encontrado em %s; rode o setup", src)

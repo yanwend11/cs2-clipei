@@ -5,6 +5,32 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.1.4] - 2026-12-11
+
+### Corrigido
+
+- **Clips ainda não gravavam (demo passava pelos clips, pasta vazia)**
+  — o cfg usava o sistema primitivo de streams múltiplos do HLAE
+  (`record screen enabled 0` + `mirv_streams add normal clip`), com
+  a gravação de tela explicitamente desligada. Agora usa o caminho
+  documentado de screen recording da wiki oficial do advancedfx
+  (`record screen enabled 1` + preset FFmpeg no `afxDefault` +
+  `record start/end`), que captura a HUD exatamente como exibida —
+  o que o preset POV configura.
+- Setup de gravação reaplicado após o carregamento da demo (tick 32,
+  antes do seek), para o caso de o estado do `mirv_streams` definido
+  no menu não sobreviver ao `playdemo`; `engine_no_focus_sleep 0`
+  evita lentidão com a janela sem foco.
+- `console.log` do CS2 agora é procurado também em `game/csgo` e na
+  pasta do executável (antes só na pasta isolada de cfg, onde ele
+  nunca aparecia), copiado para a pasta do job e anexado ao
+  `job.log` com o local onde foi encontrado; gravações recentes na
+  pasta do CS2 (destino padrão do HLAE) também são listadas no log.
+- Caminho de gravação registrado no `job.log` (pasta e caminho
+  exato escrito no cfg, sem espaços) e `record name` com barras
+  invertidas, como no exemplo oficial; cópia do FFmpeg para a pasta
+  do HLAE refeita se estiver truncada.
+
 ## [0.1.3] - 2026-12-11
 
 ### Corrigido

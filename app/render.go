@@ -232,8 +232,17 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 		b.WriteString(c + "\n")
 	}
 	b.WriteString("mirv_script_load \"mirv_script_spec_lock.js\"\n")
-	b.WriteString("mirv_streams record screen enabled 0\n")
-	b.WriteString("mirv_streams add normal clip\n")
+	b.WriteString("engine_no_focus_sleep 0\n")
+	// v0.1.4: use the documented screen-recording path, NOT the
+	// primitive multiple-streams system. Until v0.1.3 the cfg did
+	// "record screen enabled 0" + "mirv_streams add normal clip";
+	// on the real-PC test the demo seeked through every clip and
+	// quit cleanly, but no MP4/TGA/WAV was written anywhere in the
+	// record folder. Screen recording is the wiki's main flow
+	// (Source2:mirv_streams): enabled 1 + record fps/name +
+	// afxDefault preset + record start/end, and it captures the
+	// HUD exactly as displayed, which is what the POV preset sets.
+	b.WriteString("mirv_streams record screen enabled 1\n")
 	fmt.Fprintf(&b, "mirv_streams record fps %d\n", s.FPS)
 	b.WriteString("mirv_streams record startMovieWav 1\n")
 	// Direct-to-MP4 via FFmpeg preset: no giant TGA sequence on disk.
@@ -243,15 +252,26 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 	// <hlae>/ffmpeg/bin — ensured before launch (ensureHlaeFFmpeg).
 	fmt.Fprintf(&b, "mirv_streams settings add ffmpeg cs2clipei \"%s {QUOTE}{AFX_STREAM_PATH}\\video.mp4{QUOTE}\"\n", encoderPreset(s))
 	b.WriteString("mirv_streams settings edit afxDefault settings cs2clipei\n")
-	b.WriteString("mirv_streams edit clip settings cs2clipei\n")
 	b.WriteString("mirv_cmd clear\n")
+	// Re-apply the recording setup after the demo loads (tick 32,
+	// before the tick-64 seek): whether mirv_streams state set in
+	// the menu survives playdemo is not documented, and the v0.1.3
+	// symptom (seeks/quit ran, nothing recorded) is exactly what a
+	// reset on load would produce. settings add is not repeated
+	// (duplicate-name error); edit re-points afxDefault at the
+	// preset created above.
+	fmt.Fprintf(&b, "mirv_cmd addAtTick 32 \"echo CS2CLIPEI_RECORD_SETUP; mirv_streams record screen enabled 1; mirv_streams record fps %d; mirv_streams record startMovieWav 1; mirv_streams settings edit afxDefault settings cs2clipei\"\n", s.FPS)
 
 	for i, seq := range sorted {
 		seekTick := seq.StartTick - 256 // ~4s de margem p/ carregar e travar
 		if seekTick < 0 {
 			seekTick = 0
 		}
-		rec := strings.ReplaceAll(cfgQuote(shortPath(clipRecordDir(recordDir, i))), `\`, "/")
+		// Backslashes, as in the wiki's record name example
+		// ("C:\example\path"); the path is space-free (short path
+		// or volume-root fallback, see prepareBatchRender), so it
+		// needs no quotes inside the mirv_cmd string.
+		rec := strings.ReplaceAll(cfgQuote(shortPath(clipRecordDir(recordDir, i))), "/", `\`)
 		nameCmd := "mirv_streams record name " + rec
 		if strings.Contains(rec, " ") {
 			// Short-path lookup failed; quoted form is the fallback
@@ -379,11 +399,29 @@ func waitVConsolePortFree(ctx context.Context, timeout time.Duration) bool {
 // Used by the watchdog to fail fast on modal startup errors such as
 // "VConComm failed to listen on port ..." instead of waiting for the
 // no-progress timeout while the dialog blocks the game.
-func consoleLogContains(plan renderPlan, substr string) bool {
-	for _, c := range []string{
+// consoleLogCandidates lists every place CS2's -condebug output can
+// land. v0.1.3 only looked inside the isolated cfg root (mmcfg) and
+// never found it on the real PC: CS2 writes console.log into
+// game/csgo (next to the game data), regardless of USRLOCALCSGO.
+// The exe lives in game/bin/win64, so game/csgo is ../../csgo.
+func consoleLogCandidates(plan renderPlan) []string {
+	cands := []string{
 		filepath.Join(plan.CfgRoot, "console.log"),
 		filepath.Join(plan.CfgRoot, "cfg", "console.log"),
-	} {
+	}
+	if plan.CS2Exe != "" {
+		exeDir := filepath.Dir(plan.CS2Exe) // game/bin/win64
+		cands = append(cands,
+			filepath.Join(exeDir, "..", "..", "csgo", "console.log"),
+			filepath.Join(exeDir, "console.log"),
+			filepath.Join(exeDir, "..", "..", "console.log"),
+		)
+	}
+	return cands
+}
+
+func consoleLogContains(plan renderPlan, substr string) bool {
+	for _, c := range consoleLogCandidates(plan) {
 		if b, err := os.ReadFile(c); err == nil && strings.Contains(string(b), substr) {
 			return true
 		}
@@ -424,6 +462,12 @@ type renderPlan struct {
 	RecordDir string
 	CfgRoot   string
 	CfgPath   string
+	CS2Exe    string
+	// RecordCfgPath is the exact space-free path written into the
+	// cfg's record name commands (short path or volume-root
+	// fallback), logged so a failed test shows where HLAE was
+	// told to write.
+	RecordCfgPath string
 	// Per clip, in sorted-by-start-tick order:
 	Sequences   []sequences.Sequence
 	ClipDirs    []string
@@ -433,7 +477,7 @@ type renderPlan struct {
 // prepareBatchRender writes the single-session cfg for the whole batch
 // and returns per-clip record/output paths (sorted by start tick; the
 // caller maps jobs to clips by sequence ID).
-func prepareBatchRender(batchID, demoPath, playerName, playerSteamID string, playerEntityID int, seqs []sequences.Sequence, outputDir, mapName string, s Settings) (renderPlan, error) {
+func prepareBatchRender(batchID, demoPath, playerName, playerSteamID string, playerEntityID int, seqs []sequences.Sequence, outputDir, mapName, cs2Exe string, s Settings) (renderPlan, error) {
 	sorted := append([]sequences.Sequence{}, seqs...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].StartTick < sorted[j].StartTick })
 	jobDir := filepath.Join(dataDir(), "jobs", batchID)
@@ -491,7 +535,7 @@ func prepareBatchRender(batchID, demoPath, playerName, playerSteamID string, pla
 	if safePlayer == "" {
 		safePlayer = "jogador"
 	}
-	plan := renderPlan{JobDir: jobDir, RecordDir: recordDir, CfgRoot: cfgRoot, CfgPath: cfgPath, Sequences: sorted}
+	plan := renderPlan{JobDir: jobDir, RecordDir: recordDir, CfgRoot: cfgRoot, CfgPath: cfgPath, CS2Exe: cs2Exe, RecordCfgPath: shortPath(recordDir), Sequences: sorted}
 	for i, seq := range sorted {
 		plan.ClipDirs = append(plan.ClipDirs, clipRecordDir(recordDir, i))
 		outName := fmt.Sprintf("%s_%s_round%02d_%s.mp4", sanitizeFilename(mapName), safePlayer, seq.Round, seq.ID)
@@ -607,21 +651,63 @@ func (a *App) concatOutputs(ctx context.Context, job *Job, outputs []string, map
 	return out, nil
 }
 
-// collectConsoleLog copies the CS2 console.log (from -condebug) into the
-// job folder and returns its tail for the job log.
-func collectConsoleLog(plan renderPlan) string {
-	candidates := []string{
-		filepath.Join(plan.CfgRoot, "console.log"),
-		filepath.Join(plan.CfgRoot, "cfg", "console.log"),
+// collectConsoleLog copies the CS2 console.log (from -condebug) into
+// the job folder and returns its tail plus where it was found. It
+// searches every real candidate location (see consoleLogCandidates)
+// and prefers a file modified since the session launched, so a
+// stale log from an earlier CS2 run is never mistaken for this
+// session's output; a stale-only find is still returned, labelled.
+func collectConsoleLog(plan renderPlan, since time.Time) (tail, found string) {
+	type cand struct {
+		path string
+		mod  time.Time
 	}
-	for _, c := range candidates {
-		if b, err := os.ReadFile(c); err == nil && len(b) > 0 {
-			dst := filepath.Join(plan.JobDir, "console.log")
-			_ = os.WriteFile(dst, b, 0o644)
-			return tailLines(string(b), 40)
+	var cands []cand
+	for _, c := range consoleLogCandidates(plan) {
+		if st, err := os.Stat(c); err == nil && st.Size() > 0 {
+			cands = append(cands, cand{c, st.ModTime()})
 		}
 	}
-	return ""
+	if len(cands) == 0 {
+		return "", ""
+	}
+	sort.Slice(cands, func(i, j int) bool { return cands[i].mod.After(cands[j].mod) })
+	best := cands[0]
+	b, err := os.ReadFile(best.path)
+	if err != nil || len(b) == 0 {
+		return "", ""
+	}
+	_ = os.WriteFile(filepath.Join(plan.JobDir, "console.log"), b, 0o644)
+	if best.mod.Before(since.Add(-10 * time.Second)) {
+		return tailLines(string(b), 60), best.path + " (antigo, anterior a esta sessão)"
+	}
+	return tailLines(string(b), 60), best.path
+}
+
+// recentRecordings lists MP4/WAV/TGA files modified since the
+// session launched under the CS2 bin folder — where HLAE writes by
+// default when record name is not applied. Diagnostic only: if the
+// clip folders are empty but files appeared here, the job log says
+// exactly where the recording actually went.
+func recentRecordings(plan renderPlan, since time.Time) []string {
+	if plan.CS2Exe == "" {
+		return nil
+	}
+	root := filepath.Dir(plan.CS2Exe)
+	var found []string
+	_ = filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() || len(found) >= 20 {
+			return nil
+		}
+		switch strings.ToLower(filepath.Ext(path)) {
+		case ".mp4", ".wav", ".tga", ".mov", ".avi":
+			if info.ModTime().After(since.Add(-10 * time.Second)) {
+				found = append(found, fmt.Sprintf("%s (%d bytes)", path, info.Size()))
+			}
+		}
+		return nil
+	})
+	return found
 }
 
 // finalizeClip muxes/encodes one recorded clip folder into its MP4.
@@ -701,7 +787,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		return
 	}
 	batchID := jobs[0].BatchID
-	plan, err := prepareBatchRender(batchID, entry.Summary.DemoPath, req.PlayerName, req.PlayerSteamID, req.PlayerEntityID, req.Sequences, s.OutputDir, entry.Summary.Map, s)
+	plan, err := prepareBatchRender(batchID, entry.Summary.DemoPath, req.PlayerName, req.PlayerSteamID, req.PlayerEntityID, req.Sequences, s.OutputDir, entry.Summary.Map, st.CS2.Path, s)
 	if err != nil {
 		failAll(err)
 		return
@@ -725,6 +811,8 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		a.setJobStatus(job, "recording", 10)
 	}
 	a.jobLog(jobs[0], "Plano da sessão: "+plan.JobDir+" (cfg em "+plan.CfgPath+")")
+	a.jobLog(jobs[0], "Pasta de gravação: "+plan.RecordDir+" (caminho no cfg: "+plan.RecordCfgPath+")")
+	a.jobLog(jobs[0], "FFmpeg do HLAE: "+hlaeFFmpegExe())
 
 	if !tcpPortFree(vconsolePort) {
 		a.jobLog(jobs[0], fmt.Sprintf("Porta %d (VConsole do CS2) ocupada; aguardando liberar para não travar no diálogo VConComm…", vconsolePort))
@@ -738,8 +826,10 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		}
 		a.jobLog(jobs[0], "Porta do VConsole liberada.")
 	}
-	// Remove any stale console.log so the VConComm watchdog only
-	// reacts to this session's output.
+	// Remove any stale console.log in OUR cfg root so the VConComm
+	// watchdog only reacts to this session's output. The game's own
+	// console.log (game/csgo) is never deleted; freshness there is
+	// judged by modification time (collectConsoleLog).
 	_ = os.Remove(filepath.Join(plan.CfgRoot, "console.log"))
 	_ = os.Remove(filepath.Join(plan.CfgRoot, "cfg", "console.log"))
 	before := cs2PIDs()
@@ -803,8 +893,8 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 			for pid := range knownPIDs {
 				killPID(pid)
 			}
-			if tail := collectConsoleLog(plan); tail != "" {
-				a.jobLog(jobs[0], "console.log (fim):\n"+tail)
+			if tail, found := collectConsoleLog(plan, started); tail != "" {
+				a.jobLog(jobs[0], "console.log de "+found+" (fim):\n"+tail)
 			}
 			for _, job := range jobs {
 				job.Error = "Cancelado pelo usuário."
@@ -878,10 +968,13 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		case <-time.After(2 * time.Second):
 		}
 	}
-	if tail := collectConsoleLog(plan); tail != "" {
-		a.jobLog(jobs[0], "console.log (fim):\n"+tail)
+	if tail, found := collectConsoleLog(plan, started); tail != "" {
+		a.jobLog(jobs[0], "console.log de "+found+" (fim):\n"+tail)
 	} else {
-		a.jobLog(jobs[0], "console.log não encontrado em "+plan.CfgRoot+" (o CS2 pode não ter executado o cfg).")
+		a.jobLog(jobs[0], "console.log não encontrado em nenhum local conhecido ("+strings.Join(consoleLogCandidates(plan), "; ")+").")
+	}
+	if recs := recentRecordings(plan, started); len(recs) > 0 {
+		a.jobLog(jobs[0], "Arquivos de gravação recentes na pasta do CS2 (destino padrão do HLAE): "+strings.Join(recs, "; "))
 	}
 
 	// Finalize each clip; failures are per-clip, finished ones kept.
