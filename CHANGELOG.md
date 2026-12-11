@@ -5,6 +5,27 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.7.0] - 2026-12-11
+
+### Adicionado
+
+- **Skins visuais e múltiplas**: a troca de skin virou três slots
+  visuais — **Arma**, **Faca** e **Luva** — cada um com busca no
+  catálogo, grade com imagem da skin (URL do ByMykel/CSGO-API
+  baixada em runtime, nada redistribuído), seed, wear e botão
+  limpar. Várias trocas no mesmo render, aplicadas em cadeia numa
+  cópia temporária da demo; se uma falhar, as outras seguem e o
+  `job.log` avisa. Escolhas persistem nas settings (a skin única
+  da v0.6.0 migra para o slot correspondente).
+- **Posição visual do input overlay**: miniatura da tela clicável
+  (clicar/arrastar posiciona em %, com prévia das teclas) e botões
+  rápidos para os quatro cantos.
+- **UI mais visual**: configurações agrupadas em cards com ícones
+  (Setup, Vídeo e HUD, Efeitos visuais, Skins, Clips e saída) e
+  textos longos recolhidos em "Detalhes" expansível — avisos de
+  licença/segurança continuam acessíveis. Nenhuma opção removida,
+  padrão inalterado.
+
 ## [0.6.0] - 2026-12-11
 
 ### Adicionado

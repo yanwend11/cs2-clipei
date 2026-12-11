@@ -10,6 +10,104 @@ const score = (rounds) => {
   return `${ct}–${t}`
 }
 
+
+const Details = ({ children }) => (
+  <details className="details"><summary>Detalhes</summary>{children}</details>
+)
+
+// Slot visual de skin (arma/faca/luva): busca no catálogo, grade com
+// imagem, seed/wear e limpar. Imagens vêm da URL do catálogo em
+// runtime — nada redistribuído no app.
+function SkinSlotCard({ title, icon, slot, value, catalog, onChange }) {
+  const [search, setSearch] = useState('')
+  const results = catalog
+    .filter((o) => o.slot === slot && (!search || o.name.toLowerCase().includes(search.toLowerCase())))
+    .slice(0, 24)
+  return (
+    <div className="skin-slot">
+      <div className="skin-slot-head"><span>{icon}</span><strong>{title}</strong>
+        {value?.paint > 0 && <button className="small" onClick={() => onChange(null)}>Limpar</button>}
+      </div>
+      {value?.paint > 0 ? (
+        <div className="skin-chosen">
+          {value.image && <img src={value.image} alt="" />}
+          <div>
+            <strong>{value.name}</strong>
+            <div className="row skin-nums">
+              <label>Seed
+                <input type="number" min="0" max="1000" value={value.seed || 0}
+                  onChange={(e) => onChange({ ...value, seed: Number(e.target.value) })} />
+              </label>
+              <label>Wear
+                <input type="number" min="0" max="1" step="0.01" value={value.wear ?? 0.01}
+                  onChange={(e) => onChange({ ...value, wear: Number(e.target.value) })} />
+              </label>
+            </div>
+          </div>
+        </div>
+      ) : <p className="muted small-text">Nenhuma troca — mantém a da demo.</p>}
+      <input className="skin-search" type="text" placeholder={`Buscar ${title.toLowerCase()}…`}
+        value={search} onChange={(e) => setSearch(e.target.value)} />
+      {catalog.length === 0
+        ? <p className="muted small-text">Carregue o catálogo para buscar.</p>
+        : (
+          <div className="skin-grid">
+            {results.map((o) => (
+              <button key={`${o.defIndex}|${o.paint}|${o.name}`} className="skin-item"
+                title={o.name}
+                onClick={() => onChange({ slot, name: o.name, weaponName: o.weaponName,
+                  image: o.image, defIndex: o.defIndex, paint: o.paint,
+                  seed: value?.seed || 0, wear: value?.wear ?? 0.01 })}>
+                {o.image && <img src={o.image} alt="" loading="lazy" />}
+                <span>{o.name.replace(/^[^|]+\|\s*/, '')}</span>
+              </button>
+            ))}
+            {results.length === 0 && <p className="muted small-text">Nada encontrado.</p>}
+          </div>
+        )}
+    </div>
+  )
+}
+
+// Seletor visual de posição do input overlay: miniatura da tela,
+// clicar/arrastar posiciona em %; botões rápidos p/ os cantos.
+function OverlayPicker({ settings, onChange }) {
+  const pos = settings.inputOverlayPos || ''
+  const xy = pos === 'personalizada'
+    ? [settings.inputOverlayX ?? 85, settings.inputOverlayY ?? 85]
+    : { '': [100, 100], esquerda: [0, 100], 'sup-direita': [100, 0], 'sup-esquerda': [0, 0] }[pos] || [100, 100]
+  const pick = (e) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    const x = Math.round(Math.min(100, Math.max(0, (e.clientX - r.left) / r.width * 100)))
+    const y = Math.round(Math.min(100, Math.max(0, (e.clientY - r.top) / r.height * 100)))
+    onChange({ inputOverlayPos: 'personalizada', inputOverlayX: x, inputOverlayY: y })
+  }
+  return (
+    <div className="overlay-picker-wrap">
+      <div className="overlay-screen" title="Clique ou arraste para posicionar"
+        onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); pick(e) }}
+        onPointerMove={(e) => { if (e.buttons) pick(e) }}>
+        <div className="overlay-preview" style={{
+          left: `${xy[0]}%`, top: `${xy[1]}%`,
+          transform: `translate(${-xy[0]}%, ${-xy[1]}%)`,
+        }}>
+          <span className="key">W</span><span className="key hot">A</span>
+          <span className="key">S</span><span className="key">D</span>
+        </div>
+      </div>
+      <div className="row overlay-corners">
+        {[['sup-esquerda', '↖'], ['sup-direita', '↗'], ['esquerda', '↙'], ['', '↘']].map(([v, l]) => (
+          <button key={l} className={pos === v ? 'small active' : 'small'}
+            onClick={() => onChange({ inputOverlayPos: v })}>{l}</button>
+        ))}
+        <span className="muted small-text">
+          {pos === 'personalizada' ? `X ${xy[0]}% · Y ${xy[1]}%` : 'clique na tela p/ personalizar'}
+        </span>
+      </div>
+    </div>
+  )
+}
+
 export default function App() {
   const [view, setView] = useState('biblioteca')
   const [state, setState] = useState(null)
@@ -25,7 +123,6 @@ export default function App() {
   const [minRoundKills, setMinRoundKills] = useState(0)
   const [minClipKills, setMinClipKills] = useState(0)
   const [skinCatalog, setSkinCatalog] = useState([])
-  const [skinSearch, setSkinSearch] = useState('')
 
   const refresh = async () => {
     const s = await api.getState()
@@ -133,6 +230,16 @@ export default function App() {
   const enabled = seqs.filter((s) => s.enabled)
   const totalSec = entry ? enabled.reduce((a, s) => a + (s.endTick - s.startTick) / entry.summary.tickRate, 0) : 0
   const setupReady = state.setup.cs2.installed && state.setup.hlae.installed && state.setup.ffmpeg.installed
+  const setSettings = (patch) => setState((prev) => ({ ...prev, settings: { ...prev.settings, ...patch } }))
+  const skinSlot = (slot) => (state.settings.skinSlots || []).find((x) => x.slot === slot) || null
+  const setSkinSlot = (slot, val) => {
+    const rest = (state.settings.skinSlots || []).filter((x) => x.slot !== slot)
+    setSettings({ skinSlots: val ? [...rest, val] : rest })
+  }
+  const saveSettings = () => run('save', async () => {
+    const s = await api.saveSettings(state.settings)
+    setState((prev) => ({ ...prev, settings: s }))
+  })
 
   return (
     <div className="shell">
@@ -326,7 +433,7 @@ export default function App() {
             <header className="head"><div><h1>Configurações</h1><p>Setup das ferramentas e preferências dos clips.</p></div></header>
 
             <section className="card">
-              <h2>Setup</h2>
+              <h2>⚙️ Setup</h2>
               {[state.setup.cs2, state.setup.hlae, state.setup.ffmpeg, state.setup.mirvPov].filter(Boolean).map((t) => (
                 <div key={t.name} className="tool">
                   <span className={t.installed ? 'ok' : 'missing'}>{t.installed ? '✓' : '○'}</span>
@@ -345,7 +452,7 @@ export default function App() {
                   setState((prev) => ({ ...prev, setup }))
                 })}>Apontar cs2.exe manualmente</button>
               </div>
-              <p className="muted">Downloads só acontecem ao clicar no botão, das fontes oficiais, com SHA-256 conferido, numa pasta própria do app (sem administrador). Se a conexão travar, o app tenta de novo sozinho (até 3 vezes).</p>
+              <Details><p className="muted">Downloads só acontecem ao clicar no botão, das fontes oficiais, com SHA-256 conferido, numa pasta própria do app (sem administrador). Se a conexão travar, o app tenta de novo sozinho (até 3 vezes).</p></Details>
               {busy === 'setup' && setupProgress && (
                 <div className="dl-progress">
                   <div className="row between">
@@ -365,7 +472,7 @@ export default function App() {
             </section>
 
             <section className="card">
-              <h2>Vídeo e HUD</h2>
+              <h2>🎬 Vídeo e HUD</h2>
               <div className="nums">
                 <label className="field">Resolução
                   <select value={['1280x720','1920x1080','2560x1440','3840x2160'].includes(`${state.settings.width}x${state.settings.height}`) ? `${state.settings.width}x${state.settings.height}` : 'custom'}
@@ -463,9 +570,11 @@ export default function App() {
                   </select>
                 </label>
               </div>
+              <Details>
               <p className="muted">HUD POV (mirv_pov experimental): usa o mirv_pov do fork aberto WangChuDi/advancedfx (baseado em MulNX_CS2), que troca a HUD de demo pela HUD/radar/voz de POV de verdade. É código de terceiros sob licença AGPL-3.0-only: ao ligar e salvar, rode o setup para o app baixar a DLL direto do GitHub do fork (hash SHA-256 conferido, pasta separada, sem tocar no HLAE oficial) — a fonte correspondente fica em github.com/WangChuDi/advancedfx/releases. Só reprodução de demo com -insecure, nunca em partida; pode quebrar com atualizações do CS2. Se algo falhar, desligue e renderize de novo pelo caminho padrão.</p>
               <p className="muted">Plugin POV experimental: injeta a DLL própria do cs2-clipei no CS2 (junto do HLAE) para, nas próximas etapas, trocar a HUD de demo pela do POV. Nesta etapa ela registra o comando cs2clipei_pov {'<0|1|status>'} no console do CS2 e guarda o estado — ainda não muda a HUD. Só funciona em reprodução de demo com -insecure, nunca em partida; pode quebrar com atualizações do CS2 e antivírus pode implicar com a DLL. Se algo falhar, desligue e renderize de novo.</p>
               <p className="muted">Resolução personalizada: largura/altura livres (ajustadas para números pares ao salvar). Modo janela grava na resolução escolhida sem tomar a tela toda. FPS/resolução maiores = arquivo e tempo de render maiores. Encoder de GPU só funciona se sua placa suportar; na dúvida, x264. Salve para aplicar.</p>
+              </Details>
               <button className="primary" onClick={() => run('save', async () => {
                 const s = await api.saveSettings(state.settings)
                 setState((prev) => ({ ...prev, settings: s }))
@@ -474,7 +583,7 @@ export default function App() {
 
 
             <section className="card">
-              <h2>Efeitos visuais</h2>
+              <h2>✨ Efeitos visuais</h2>
               <div className="nums">
                 <label className="field">FOV da câmera
                   <select value={state.settings.fov || 0}
@@ -548,26 +657,9 @@ export default function App() {
                     <option value="1">Ligado — teclas do jogador no vídeo</option>
                   </select>
                 </label>
-                <label className="field">Input overlay — posição
-                  <select value={state.settings.inputOverlayPos || ''}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, inputOverlayPos: e.target.value } }))}>
-                    <option value="">Canto inferior direito</option>
-                    <option value="esquerda">Canto inferior esquerdo</option>
-                    <option value="sup-direita">Canto superior direito</option>
-                    <option value="sup-esquerda">Canto superior esquerdo</option>
-                    <option value="personalizada">Personalizada (X/Y abaixo)</option>
-                  </select>
-                </label>
-                <label className="field">Input overlay — X personalizado (%)
-                  <input type="range" min="0" max="100" step="1" value={state.settings.inputOverlayX ?? 85}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, inputOverlayX: Number(e.target.value) } }))} />
-                  <small>{state.settings.inputOverlayX ?? 85}% — 0 esquerda, 100 direita (só na posição personalizada)</small>
-                </label>
-                <label className="field">Input overlay — Y personalizado (%)
-                  <input type="range" min="0" max="100" step="1" value={state.settings.inputOverlayY ?? 85}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, inputOverlayY: Number(e.target.value) } }))} />
-                  <small>{state.settings.inputOverlayY ?? 85}% — 0 topo, 100 base (só na posição personalizada)</small>
-                </label>
+                <div className="field">Input overlay — posição na tela
+                  <OverlayPicker settings={state.settings} onChange={setSettings} />
+                </div>
                 <label className="field">Input overlay — tamanho
                   <select value={state.settings.inputOverlaySize || ''}
                     onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, inputOverlaySize: e.target.value } }))}>
@@ -591,55 +683,41 @@ export default function App() {
                     <option value="pb">Preto e branco</option>
                   </select>
                 </label>
-                <label className="field">Trocar skin na demo (experimental)
-                  <select value={state.settings.skinSwap ? '1' : '0'}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, skinSwap: e.target.value === '1' } }))}>
-                    <option value="0">Desligado</option>
-                    <option value="1">Ligado — finish novo numa cópia da demo</option>
-                  </select>
-                </label>
-                <label className="field">Skin — buscar no catálogo
-                  <input type="text" placeholder="Ex.: AK-47 Slate, Karambit Doppler" value={skinSearch}
-                    onChange={(e) => setSkinSearch(e.target.value)} />
-                  <small>Catálogo público ByMykel/CSGO-API, baixado ao clicar em carregar (cache local).</small>
-                </label>
-                <label className="field">Skin escolhida
-                  <select value={state.settings.skinPaint ? `${state.settings.skinDefIndex}|${state.settings.skinPaint}` : ''}
-                    onChange={(e) => {
-                      const opt = skinCatalog.find((o) => `${o.defIndex}|${o.paint}` === e.target.value)
-                      if (opt) setState((prev) => ({ ...prev, settings: { ...prev.settings, skinName: opt.name, skinDefIndex: opt.defIndex, skinPaint: opt.paint } }))
-                    }}>
-                    <option value="">{state.settings.skinName || 'Carregue o catálogo e escolha…'}</option>
-                    {skinCatalog
-                      .filter((o) => !skinSearch || o.name.toLowerCase().includes(skinSearch.toLowerCase()))
-                      .slice(0, 200)
-                      .map((o) => <option key={`${o.defIndex}|${o.paint}|${o.name}`} value={`${o.defIndex}|${o.paint}`}>{o.name}</option>)}
-                  </select>
-                </label>
-                <label className="field">Skin — seed (0–1000)
-                  <input type="number" min="0" max="1000" step="1" value={state.settings.skinSeed || 0}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, skinSeed: Number(e.target.value) } }))} />
-                </label>
-                <label className="field">Skin — wear/float (0–1)
-                  <input type="number" min="0" max="1" step="0.01" value={state.settings.skinWear ?? 0.01}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, skinWear: Number(e.target.value) } }))} />
-                </label>
               </div>
-              <div className="row">
-                <button className="ghost" onClick={() => run('skins', async () => setSkinCatalog(await api.listSkinCatalog()))}>
-                  Carregar catálogo de skins{skinCatalog.length ? ` (${skinCatalog.length})` : ''}
-                </button>
-              </div>
-              <p className="muted">Trocar skin: reescreve uma cópia temporária da demo com o finish novo (a original nunca é tocada; a cópia é apagada depois). Só funciona se a arma/faca já tinha skin na demo — não coloca skin em item default, não troca o modelo da faca/luva e sem agentes nesta versão. Se falhar, renderiza a demo original e avisa no log.</p>
-              <p className="muted">Tudo desligado por padrão — com tudo no padrão, a gravação é idêntica à de antes. Os efeitos valem com ou sem o mirv_pov. Cores de smoke/trails só pegam em granadas lançadas depois que o clip começa. A correção de cor é aplicada no vídeo inteiro, incluindo a HUD. O input overlay lê as teclas dos usercmds da demo (WASD, mouse, Shift, Ctrl, Space — pulo no scroll acende com um flash) e é queimado no vídeo na pós-produção: cada clip é re-encodado (um pouco mais lento, barato no NVENC) e o vídeo único continua rápido. Se as teclas parecerem adiantadas/atrasadas, ajuste o offset em ms. Salve para aplicar.</p>
-              <button className="primary" onClick={() => run('save', async () => {
-                const s = await api.saveSettings(state.settings)
-                setState((prev) => ({ ...prev, settings: s }))
-              })}>Salvar efeitos</button>
+              <Details>
+                <p className="muted">Tudo desligado por padrão — com tudo no padrão, a gravação é idêntica à de antes. Os efeitos valem com ou sem o mirv_pov. Cores de smoke/trails só pegam em granadas lançadas depois que o clip começa. A correção de cor é aplicada no vídeo inteiro, incluindo a HUD. O input overlay lê as teclas dos usercmds da demo (WASD, mouse, Shift, Ctrl, Space — pulo no scroll acende com um flash) e é queimado no vídeo na pós-produção: cada clip é re-encodado (um pouco mais lento, barato no NVENC) e o vídeo único continua rápido. Se as teclas parecerem adiantadas/atrasadas, ajuste o offset em ms.</p>
+              </Details>
+              <button className="primary" onClick={saveSettings}>Salvar efeitos</button>
             </section>
 
             <section className="card">
-              <h2>Clips e saída</h2>
+              <h2>🎨 Skins na demo</h2>
+              <div className="row between">
+                <label className="inline-field">
+                  <input type="checkbox" checked={!!state.settings.skinSwap}
+                    onChange={(e) => setSettings({ skinSwap: e.target.checked })} />
+                  Trocar skins (experimental)
+                </label>
+                <button className="ghost" onClick={() => run('skins', async () => setSkinCatalog(await api.listSkinCatalog()))}>
+                  {skinCatalog.length ? `Catálogo carregado (${skinCatalog.length})` : 'Carregar catálogo'}
+                </button>
+              </div>
+              <div className="skin-slots">
+                <SkinSlotCard title="Arma" icon="🔫" slot="arma" catalog={skinCatalog}
+                  value={skinSlot('arma')} onChange={(v) => setSkinSlot('arma', v)} />
+                <SkinSlotCard title="Faca" icon="🔪" slot="faca" catalog={skinCatalog}
+                  value={skinSlot('faca')} onChange={(v) => setSkinSlot('faca', v)} />
+                <SkinSlotCard title="Luva" icon="🧤" slot="luva" catalog={skinCatalog}
+                  value={skinSlot('luva')} onChange={(v) => setSkinSlot('luva', v)} />
+              </div>
+              <Details>
+                <p className="muted">Reescreve uma cópia temporária da demo com os finishes novos (a original nunca é tocada; a cópia é apagada depois). Várias trocas de uma vez; se uma falhar, as outras seguem e o log avisa. Só funciona se o item já tinha skin na demo — não coloca skin em item default, não troca o modelo da faca/luva e sem agentes nesta versão. Catálogo e imagens: ByMykel/CSGO-API (MIT), baixados em runtime com cache local.</p>
+              </Details>
+              <button className="primary" onClick={saveSettings}>Salvar skins</button>
+            </section>
+
+            <section className="card">
+              <h2>📦 Clips e saída</h2>
               <label className="field">Pasta de saída
                 <div className="row">
                   <input readOnly value={state.settings.outputDir} />

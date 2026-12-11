@@ -1312,14 +1312,24 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	// finish trocado e renderiza nela; original intacta, cópia
 	// apagada no fim da sessão. Falha = original + aviso.
 	demoPath := entry.Summary.DemoPath
-	if s.SkinSwap && s.SkinDefIndex > 0 && s.SkinPaint > 0 {
-		copyPath := filepath.Join(dataDir(), "jobs", batchID, "demo-skin.dem")
-		if detail, err := rewriteDemoSkin(ctx, demoPath, req.PlayerSteamID, copyPath, s); err != nil {
-			a.jobLog(jobs[0], "Troca de skin LIGADA, mas falhou ("+err.Error()+"); renderizando a demo ORIGINAL.")
-		} else {
-			defer os.Remove(copyPath)
-			demoPath = copyPath
-			a.jobLog(jobs[0], "Troca de skin LIGADA: "+skinSummary(s)+" numa cópia temporária da demo ("+detail+"). A original não foi tocada; a cópia é apagada no fim. Só funciona se a arma/faca já tinha skin na demo.")
+	if s.SkinSwap {
+		if slots := activeSkinSlots(s); len(slots) > 0 {
+			dir := filepath.Join(dataDir(), "jobs", batchID)
+			copyPath, details, warnings := rewriteDemoSkins(ctx, demoPath, req.PlayerSteamID, dir, slots)
+			for _, w := range warnings {
+				a.jobLog(jobs[0], "Troca de skin falhou numa troca ("+w+"); as outras seguem.")
+			}
+			if copyPath == "" {
+				a.jobLog(jobs[0], "Troca de skin LIGADA, mas nenhuma troca funcionou; renderizando a demo ORIGINAL.")
+			} else {
+				defer func() {
+					for i := range slots {
+						os.Remove(filepath.Join(dir, fmt.Sprintf("demo-skin-%d.dem", i+1)))
+					}
+				}()
+				demoPath = copyPath
+				a.jobLog(jobs[0], "Troca de skin LIGADA: "+strings.Join(details, "; ")+" numa cópia temporária da demo. A original não foi tocada; as cópias são apagadas no fim. Só funciona se o item já tinha skin na demo.")
+			}
 		}
 	}
 	plan, err := prepareBatchRender(batchID, demoPath, req.PlayerName, req.PlayerSteamID, req.PlayerEntityID, req.Sequences, s.OutputDir, entry.Summary.Map, st.CS2.Path, s)

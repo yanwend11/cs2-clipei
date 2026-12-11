@@ -103,12 +103,29 @@ type Settings struct {
 	InputOverlayOffsetMs int    `json:"inputOverlayOffsetMs"` // ajuste fino de sincronia (-500..500)
 	// Skins (v0.6.0): troca o finish de arma/faca que já tem skin,
 	// reescrevendo uma cópia temporária da demo. Desligado padrão.
-	SkinSwap     bool    `json:"skinSwap"`
-	SkinName     string  `json:"skinName"`     // rótulo do catálogo (só exibição/log)
-	SkinDefIndex int     `json:"skinDefIndex"` // defindex da arma/faca
-	SkinPaint    int     `json:"skinPaint"`    // paint kit novo
-	SkinSeed     int     `json:"skinSeed"`     // 0..1000
-	SkinWear     float64 `json:"skinWear"`     // 0..1
+	SkinSwap bool `json:"skinSwap"`
+	// SkinSlots (v0.7.0): slots visuais arma/faca/luva, várias
+	// trocas no mesmo render. Campos Skin* abaixo são o formato
+	// antigo (uma skin só), migrados para SkinSlots ao carregar.
+	SkinSlots    []SkinSlot `json:"skinSlots"`
+	SkinName     string     `json:"skinName"`     // legado v0.6.0
+	SkinDefIndex int        `json:"skinDefIndex"` // legado v0.6.0
+	SkinPaint    int        `json:"skinPaint"`    // legado v0.6.0
+	SkinSeed     int        `json:"skinSeed"`     // legado v0.6.0
+	SkinWear     float64    `json:"skinWear"`     // legado v0.6.0
+}
+
+// SkinSlot é uma troca de skin escolhida num slot visual
+// ("arma" | "faca" | "luva"). Paint 0 = slot vazio.
+type SkinSlot struct {
+	Slot       string  `json:"slot"`
+	Name       string  `json:"name"`       // rótulo do catálogo (exibição/log)
+	WeaponName string  `json:"weaponName"` // ex.: "AK-47", "Butterfly Knife"
+	Image      string  `json:"image"`      // URL da imagem no catálogo (runtime)
+	DefIndex   int     `json:"defIndex"`
+	Paint      int     `json:"paint"`
+	Seed       int     `json:"seed"` // 0..1000
+	Wear       float64 `json:"wear"` // 0..1
 }
 
 type ToolStatus struct {

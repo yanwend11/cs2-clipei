@@ -64,6 +64,20 @@ type SkinOption struct {
 	Paint      int     `json:"paint"`
 	MinFloat   float64 `json:"minFloat"`
 	MaxFloat   float64 `json:"maxFloat"`
+	Image      string  `json:"image"` // URL no catálogo (baixada em runtime pela UI)
+	Slot       string  `json:"slot"`  // "arma" | "faca" | "luva"
+}
+
+// skinSlotOf classifica o defindex no slot visual correspondente.
+func skinSlotOf(def int) string {
+	switch {
+	case def >= 5000:
+		return "luva"
+	case def >= 500:
+		return "faca"
+	default:
+		return "arma"
+	}
 }
 
 type catalogEntry struct {
@@ -74,6 +88,7 @@ type catalogEntry struct {
 	PaintIndex string  `json:"paint_index"`
 	MinFloat   float64 `json:"min_float"`
 	MaxFloat   float64 `json:"max_float"`
+	Image      string  `json:"image"`
 }
 
 func parseSkinCatalog(b []byte) ([]SkinOption, error) {
@@ -92,7 +107,8 @@ func parseSkinCatalog(b []byte) ([]SkinOption, error) {
 			continue
 		}
 		out = append(out, SkinOption{Name: e.Name, WeaponName: e.Weapon.Name,
-			DefIndex: def, Paint: paint, MinFloat: e.MinFloat, MaxFloat: e.MaxFloat})
+			DefIndex: def, Paint: paint, MinFloat: e.MinFloat, MaxFloat: e.MaxFloat,
+			Image: e.Image, Slot: skinSlotOf(def)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
@@ -154,9 +170,49 @@ func ensureSkinSidecar() (string, error) {
 	return path, nil
 }
 
-// rewriteDemoSkin gera a cópia temporária da demo com o finish
-// trocado. Devolve o caminho da cópia; o chamador apaga depois.
-func rewriteDemoSkin(ctx context.Context, demoPath, playerSteamID, outPath string, s Settings) (string, error) {
+// activeSkinSlots devolve os slots preenchidos (paint > 0), na
+// ordem arma/faca/luva, sem duplicar slot.
+func activeSkinSlots(s Settings) []SkinSlot {
+	seen := map[string]bool{}
+	var out []SkinSlot
+	for _, want := range []string{"arma", "faca", "luva"} {
+		for _, sl := range s.SkinSlots {
+			if sl.Slot == want && sl.DefIndex > 0 && sl.Paint > 0 && !seen[want] {
+				seen[want] = true
+				out = append(out, sl)
+			}
+		}
+	}
+	return out
+}
+
+// rewriteDemoSkins aplica todas as trocas em cadeia sobre cópias
+// temporárias (demo-skin-1.dem, demo-skin-2.dem...). Falha numa
+// troca não derruba as outras: segue com a última cópia boa e
+// registra o aviso. Devolve (caminho final ou "", detalhes, avisos).
+func rewriteDemoSkins(ctx context.Context, demoPath, playerSteamID, dir string, slots []SkinSlot) (string, []string, []string) {
+	cur := demoPath
+	var details, warnings []string
+	for i, sl := range slots {
+		outPath := filepath.Join(dir, fmt.Sprintf("demo-skin-%d.dem", i+1))
+		detail, err := rewriteDemoSkin(ctx, cur, playerSteamID, outPath, sl)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("%s: %v", skinSlotSummary(sl), err))
+			continue
+		}
+		details = append(details, skinSlotSummary(sl)+" ("+detail+")")
+		cur = outPath
+	}
+	if cur == demoPath {
+		return "", details, warnings
+	}
+	return cur, details, warnings
+}
+
+// rewriteDemoSkin gera a cópia temporária da demo com o finish de
+// um slot trocado. Devolve o detalhe do sidecar; o chamador apaga
+// a cópia depois.
+func rewriteDemoSkin(ctx context.Context, demoPath, playerSteamID, outPath string, sl SkinSlot) (string, error) {
 	account := accountID(playerSteamID)
 	if account == "" {
 		return "", fmt.Errorf("SteamID do jogador inválido para trocar a skin")
@@ -169,9 +225,9 @@ func rewriteDemoSkin(ctx context.Context, demoPath, playerSteamID, outPath strin
 		return "", err
 	}
 	args := []string{"rewrite", demoPath, outPath,
-		strconv.Itoa(s.SkinDefIndex), account,
-		strconv.Itoa(s.SkinPaint), strconv.Itoa(s.SkinSeed),
-		strconv.FormatFloat(s.SkinWear, 'f', -1, 64)}
+		strconv.Itoa(sl.DefIndex), account,
+		strconv.Itoa(sl.Paint), strconv.Itoa(sl.Seed),
+		strconv.FormatFloat(sl.Wear, 'f', -1, 64)}
 	cmd := exec.CommandContext(ctx, exe, args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -183,10 +239,10 @@ func rewriteDemoSkin(ctx context.Context, demoPath, playerSteamID, outPath strin
 	return strings.TrimSpace(string(out)), nil
 }
 
-func skinSummary(s Settings) string {
-	name := s.SkinName
+func skinSlotSummary(sl SkinSlot) string {
+	name := sl.Name
 	if name == "" {
-		name = fmt.Sprintf("def %d paint %d", s.SkinDefIndex, s.SkinPaint)
+		name = fmt.Sprintf("def %d paint %d", sl.DefIndex, sl.Paint)
 	}
-	return fmt.Sprintf("%s (seed %d, wear %.3f)", name, s.SkinSeed, s.SkinWear)
+	return fmt.Sprintf("%s (seed %d, wear %.3f)", name, sl.Seed, sl.Wear)
 }

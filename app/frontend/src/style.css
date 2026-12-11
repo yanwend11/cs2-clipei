@@ -116,3 +116,36 @@ h3 { margin: 20px 0 10px; font-size: 14px; text-transform: uppercase; letter-spa
   color: var(--text); border-radius: 10px; padding: 9px 11px; }
 .inline-field input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px; }
 .small-text { font-size: 13px; margin: 0 0 10px; }
+
+/* v0.7.0: cards visuais de skin, picker do overlay, detalhes */
+.details { margin: 10px 0; }
+.details summary { color: var(--muted); cursor: pointer; font-size: 13px; }
+.details p { line-height: 1.55; font-size: 13.5px; }
+.skin-slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin: 14px 0; }
+.skin-slot { background: var(--panel2); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+.skin-slot-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.skin-slot-head strong { flex: 1; }
+.skin-chosen { display: flex; gap: 12px; align-items: center; margin-bottom: 10px; }
+.skin-chosen img { width: 96px; height: 72px; object-fit: contain; background: #0a0c11; border-radius: 10px; }
+.skin-nums { margin-top: 6px; gap: 10px; }
+.skin-nums label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.skin-nums input { width: 76px; background: var(--panel); border: 1px solid var(--line);
+  color: var(--text); border-radius: 8px; padding: 6px 8px; }
+.skin-search { width: 100%; background: var(--panel); border: 1px solid var(--line);
+  color: var(--text); border-radius: 10px; padding: 9px 11px; margin-bottom: 10px; }
+.skin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 8px;
+  max-height: 240px; overflow-y: auto; }
+.skin-item { background: var(--panel); border: 1px solid var(--line); color: var(--muted);
+  border-radius: 10px; padding: 6px 4px; display: flex; flex-direction: column; align-items: center; gap: 4px;
+  font-size: 11px; line-height: 1.25; }
+.skin-item:hover { border-color: var(--accent); color: var(--text); }
+.skin-item img { width: 64px; height: 48px; object-fit: contain; }
+.overlay-screen { position: relative; aspect-ratio: 16/9; width: 100%; max-width: 320px;
+  background: linear-gradient(160deg, #232b40, #12151f); border: 1px solid var(--line);
+  border-radius: 12px; cursor: crosshair; touch-action: none; overflow: hidden; }
+.overlay-preview { position: absolute; display: flex; gap: 3px; pointer-events: none; }
+.overlay-preview .key { background: rgba(10,12,17,.85); border: 1px solid var(--line); color: var(--muted);
+  border-radius: 5px; padding: 3px 6px; font-size: 11px; font-weight: 700; }
+.overlay-preview .key.hot { background: var(--accent); color: #1a0e02; border-color: var(--accent); }
+.overlay-corners { margin-top: 8px; gap: 6px; }
+.small.active { border-color: var(--accent); color: #fff; box-shadow: 0 0 0 1px var(--accent) inset; }

@@ -215,5 +215,56 @@ func normalizeSettings(s Settings) Settings {
 	if len(s.SkinName) > 120 {
 		s.SkinName = s.SkinName[:120]
 	}
+	// Slots de skin (v0.7.0): migra o formato antigo (uma skin)
+	// para o slot correspondente e valida cada slot.
+	if len(s.SkinSlots) == 0 && s.SkinDefIndex > 0 && s.SkinPaint > 0 {
+		s.SkinSlots = []SkinSlot{{
+			Slot: skinSlotOf(s.SkinDefIndex), Name: s.SkinName,
+			DefIndex: s.SkinDefIndex, Paint: s.SkinPaint,
+			Seed: s.SkinSeed, Wear: s.SkinWear,
+		}}
+	}
+	seenSlot := map[string]bool{}
+	slots := s.SkinSlots[:0]
+	for _, sl := range s.SkinSlots {
+		switch sl.Slot {
+		case "arma", "faca", "luva":
+		default:
+			sl.Slot = skinSlotOf(sl.DefIndex)
+		}
+		if seenSlot[sl.Slot] {
+			continue
+		}
+		seenSlot[sl.Slot] = true
+		if sl.DefIndex < 0 || sl.DefIndex > 10000 {
+			sl.DefIndex = 0
+		}
+		if sl.Paint < 0 || sl.Paint > 100000 {
+			sl.Paint = 0
+		}
+		if sl.Seed < 0 {
+			sl.Seed = 0
+		}
+		if sl.Seed > 1000 {
+			sl.Seed = 1000
+		}
+		if sl.Wear < 0 {
+			sl.Wear = 0
+		}
+		if sl.Wear > 1 {
+			sl.Wear = 1
+		}
+		if len(sl.Name) > 120 {
+			sl.Name = sl.Name[:120]
+		}
+		if len(sl.WeaponName) > 60 {
+			sl.WeaponName = sl.WeaponName[:60]
+		}
+		if len(sl.Image) > 500 {
+			sl.Image = ""
+		}
+		slots = append(slots, sl)
+	}
+	s.SkinSlots = slots
 	return s
 }
