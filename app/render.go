@@ -354,15 +354,11 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 	// (duplicate-name error); edit re-points afxDefault at the
 	// preset created above.
 	fmt.Fprintf(&b, "mirv_cmd addAtTick 32 \"echo CS2CLIPEI_RECORD_SETUP; mirv_streams record screen enabled 1; mirv_streams record fps %d; mirv_streams record startMovieWav 1; mirv_streams settings edit afxDefault settings cs2clipei\"\n", s.FPS)
-	// Plugin POV etapa 2: ask the plugin command for its status
-	// after the demo loads (tick 48, before the tick-64 seek and
-	// the first record) so its reply lands in console.log and the
-	// job log can confirm cs2clipei_pov answered inside CS2. The
-	// POV state is NOT turned on yet (stage 3); this is status
-	// only, with no visual effect.
-	if s.PovPlugin {
-		b.WriteString("mirv_cmd addAtTick 48 \"echo CS2CLIPEI_POV_STATUS; cs2clipei_pov status\"\n")
-	}
+	// Plugin POV 0.2.3 (modo seguro): a DLL nao registra comando
+	// nenhum — FindConCommand via ICvar deu AV deterministico no PC
+	// do Yan (2026-12-11 09:14/09:18) e capturar com VEH+longjmp
+	// travou o jogo. Nao consultar status no cfg ate haver mecanismo
+	// de registro comprovado.
 
 	for i, seq := range sorted {
 		seekTick := seq.StartTick - 256 // ~4s de margem p/ carregar e travar
@@ -1209,7 +1205,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		}
 		pluginDLL = path
 		pluginLogAt = pluginLogOffset()
-		a.jobLog(jobs[0], fmt.Sprintf("Plugin POV experimental LIGADO (%s): %s (SHA-256 %s). Etapa 2: registra o comando cs2clipei_pov no console (status consultado no tick 48), ainda não muda a HUD.", povPluginVersion, path, hash))
+		a.jobLog(jobs[0], fmt.Sprintf("Plugin POV experimental LIGADO (%s): %s (SHA-256 %s). Modo seguro: a DLL carrega e loga, sem chamar interfaces do jogo nem registrar comando (registro via ICvar deu AV e travou o jogo na 0.2.1); HUD nao muda.", povPluginVersion, path, hash))
 	}
 	args := hlaeArgs(hlaeHook(), pluginDLL, st.CS2.Path, plan.CfgRoot, s)
 	a.jobLog(jobs[0], fmt.Sprintf("Lançando CS2 via HLAE uma única vez para %d clip(s) (somente demo, -insecure)…", len(plan.Sequences)))
@@ -1419,13 +1415,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		} else {
 			a.jobLog(jobs[0], "Plugin POV: NENHUMA evidência de carregamento em "+povPluginLogPath()+" — a DLL pode não ter carregado (antivírus/atualização do CS2?). Se o render falhar, desligue \"Plugin POV (experimental)\" em Configurações e tente de novo; sem o plugin o render funciona como antes.")
 		}
-		// Etapa 2 acceptance: the cs2clipei_pov command must answer
-		// in the CS2 console (cfg asks for status at tick 48).
-		if line, found := findConsoleLogLine(plan, started, povCommandResponseNeedle); line != "" {
-			a.jobLog(jobs[0], "Plugin POV: comando cs2clipei_pov respondeu no console ✔ ("+line+") [console.log: "+found+"]")
-		} else {
-			a.jobLog(jobs[0], "Plugin POV: resposta do comando cs2clipei_pov NÃO encontrada no console.log — o comando pode não ter registrado (veja "+povPluginLogPath()+": a DLL loga o motivo, fail-closed). O render segue com o preset POV sem plugin; se o CS2 atualizou, o registro pode ter quebrado.")
-		}
+		a.jobLog(jobs[0], "Plugin POV em modo seguro (0.2.3): comando cs2clipei_pov nao registrado de proposito — o registro via ICvar deu access violation deterministico e travou o jogo na 0.2.1; sem mecanismo comprovado, a DLL nao chama interfaces do jogo. Render segue com o preset POV sem plugin.")
 	}
 
 	// Finalize each clip; failures are per-clip, finished ones kept.

@@ -103,29 +103,19 @@ func TestReadPluginLogSince(t *testing.T) {
 	}
 }
 
-// Etapa 2 do plugin POV: com a opção ligada o cfg consulta
-// `cs2clipei_pov status` após o load da demo (tick 48, antes do
-// seek/record); desligada, o comando nem aparece no cfg.
-func TestCfgPovPluginStatus(t *testing.T) {
+// Plugin POV 0.2.3 (modo seguro): mesmo com a opção ligada, o cfg
+// NÃO consulta cs2clipei_pov — a DLL não registra comando (registro
+// via ICvar deu AV determinístico e travou o jogo na 0.2.1).
+func TestCfgPovPluginSafeMode(t *testing.T) {
 	seqs := []sequences.Sequence{
 		{ID: "seq-001", Round: 1, StartTick: 10000, EndTick: 10500, Events: []int{10200}, Enabled: true},
 	}
-	off := buildBatchRenderCfg(`C:\demos\match.dem`, "jogador", "76561198000000001", 5,
-		`cs2clipei-record/batch-1`, seqs, normalizeSettings(Settings{}))
-	if strings.Contains(off, "cs2clipei_pov") {
-		t.Errorf("sem plugin o cfg não deveria citar cs2clipei_pov:\n%s", off)
-	}
-	on := buildBatchRenderCfg(`C:\demos\match.dem`, "jogador", "76561198000000001", 5,
-		`cs2clipei-record/batch-1`, seqs, normalizeSettings(Settings{PovPlugin: true}))
-	want := `mirv_cmd addAtTick 48 "echo CS2CLIPEI_POV_STATUS; cs2clipei_pov status"`
-	if !strings.Contains(on, want) {
-		t.Errorf("com plugin o cfg deveria conter %q:\n%s", want, on)
-	}
-	if strings.Index(on, want) > strings.Index(on, "CS2CLIPEI_CLIP_START 1") {
-		t.Errorf("status do plugin tem que vir antes do primeiro record")
-	}
-	if strings.Contains(on, "cs2clipei_pov 1") {
-		t.Errorf("etapa 2 não liga o POV ainda, só consulta status")
+	for _, on := range []bool{false, true} {
+		cfg := buildBatchRenderCfg(`C:\demos\match.dem`, "jogador", "76561198000000001", 5,
+			`cs2clipei-record/batch-1`, seqs, normalizeSettings(Settings{PovPlugin: on}))
+		if strings.Contains(cfg, "cs2clipei_pov") {
+			t.Errorf("modo seguro: cfg (plugin=%v) nao deveria citar cs2clipei_pov:\n%s", on, cfg)
+		}
 	}
 }
 
@@ -135,7 +125,7 @@ func TestFindConsoleLogLinePovResponse(t *testing.T) {
 	dir := t.TempDir()
 	plan := renderPlan{CfgRoot: dir}
 	logPath := filepath.Join(dir, "console.log")
-	content := "linha qualquer\ncs2clipei-pov 0.2.2: estado=off, etapa 2 (comando) - HUD ainda nao muda (registrado)\noutra linha\n"
+	content := "linha qualquer\ncs2clipei-pov 0.2.3: estado=off, etapa 2 (comando) - HUD ainda nao muda (registrado)\noutra linha\n"
 	if err := os.WriteFile(logPath, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}

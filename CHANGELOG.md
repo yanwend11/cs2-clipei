@@ -5,6 +5,31 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.2.3] - 2026-12-11
+
+### Corrigido
+
+- **Plugin POV travava o CS2 ("não respondendo") — agora em modo
+  seguro** — evidência decisiva do `cs2clipei_pov.log` do Yan
+  (sessões 09:14 e 09:18, plugin ligado): a DLL 0.2.1 chamava
+  `FindConCommand("echo")` via ICvar (índice de vtable 17 derivado
+  dos headers públicos) e recebia **access violation determinístico
+  0xc0000005** nas 3 tentativas, nas duas sessões; capturar o AV com
+  VEH+longjmp não destravava o jogo, que ficava "não respondendo"
+  com o `console.log` parado em `[Workshop] Requesting subscribed
+  files...`. O monitoramento novo funcionou como projetado (processo
+  vivo ~116 s travado, loader OK, conclusão com graça esgotada).
+  Correção: **não fazer a chamada errada**. Sem índice de
+  `RegisterConCommand` comprovado em fonte pública atual para esta
+  build, a DLL 0.2.3 não chama nenhuma interface do jogo — carrega,
+  loga e fica inerte; o cfg não consulta mais `cs2clipei_pov status`.
+  O comando volta quando houver mecanismo de registro comprovado,
+  com validação que não seja uma chamada destrutiva e uma única
+  tentativa. A etapa 2 segue pendente por esse motivo, e o render
+  com o preset POV sem plugin continua o caminho padrão.
+- Mantida a detecção de travamento de subida da v0.2.2 (aviso aos
+  30 s sem progresso no `console.log`, erro claro aos 75 s).
+
 ## [0.2.2] - 2026-12-11
 
 ### Corrigido
