@@ -5,6 +5,21 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.1.8] - 2026-12-11
+
+### Corrigido
+
+- **Hotfix: v0.1.7 compilada sem as build tags do Wails** — o
+  executável da v0.1.7 foi gerado com `go build` puro, sem as tags
+  `desktop production`, e ao abrir mostrava "Wails applications will
+  not build without the correct build tags" em vez do app (15,3 MB,
+  contra ~18 MB das versões corretas). A v0.1.8 é o mesmo código da
+  v0.1.7 recompilado corretamente. Para não repetir, o build oficial
+  agora é o script `build.sh` (documentado em `BUILD.md`), que
+  compila frontend + app com as tags certas e falha se o executável
+  sair pequeno demais, contiver o stub de erro do Wails ou estiver
+  sem o frontend embutido.
+
 ## [0.1.7] - 2026-12-11
 
 ### Adicionado
