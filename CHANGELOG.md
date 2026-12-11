@@ -5,6 +5,23 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.19.0] - 2026-12-11
+
+### Alterado
+
+- **Novo visual "Scoreboard broadcast"**: o app inteiro foi
+  redesenhado na direção aprovada a partir dos previews de design
+  — preto chapado, tipografia condensada em caixa alta, placar
+  gigante com as cores CT/T, tabelas de time com faixa de cor
+  cheia, sidebar preta com régua laranja e botões em caixa alta.
+  Saíram os emojis como ícones, os cards arredondados genéricos e
+  os gradientes decorativos que davam "cara de programa feito com
+  IA". Os Momentos de kill ganharam o elemento radar da direção
+  "Radar tático": moldura verde-oliva, grade de coordenadas,
+  marcas de registro e legenda em fonte mono. Nenhuma opção foi
+  removida, nenhum padrão ou fluxo mudou, e o layout continua
+  responsivo sem rolagem horizontal.
+
 ## [0.18.0] - 2026-12-11
 
 ### Adicionado

@@ -155,7 +155,7 @@ function MapThumb({ map, large = false }) {
   }
   return img
     ? <img className="demo-thumb" src={img} alt="" draggable={false} />
-    : <span className="demo-thumb demo-thumb-empty">🗺️</span>
+    : <span className="demo-thumb demo-thumb-empty" aria-hidden="true" />
 }
 
 // de_dust2 -> Dust II, de_ancient -> Ancient (nome de exibição)
@@ -274,7 +274,7 @@ function KillMap({ entry, playerId, selectedRounds }) {
   return (
     <div className="killmap-card">
       <div className="row between killmap-head">
-        <h3>🎯 Momentos de kill</h3>
+        <h3>Momentos de kill</h3>
         <div className="row killmap-tools">
           <button className="small" disabled={round <= 1}
             onClick={() => { setFocusRound(round - 1); setSelected(-1) }}>‹</button>
@@ -369,7 +369,7 @@ function KillMap({ entry, playerId, selectedRounds }) {
                     <strong style={{ color: teamColor(k.attackerTeam) }}>{nameOf(k.attackerSteamId)}</strong>
                     {k.assisterSteamId && (
                       <span className="assist" title={k.assistedFlash ? 'Assist de flash' : 'Assist'}>
-                        + {nameOf(k.assisterSteamId)}{k.assistedFlash ? ' ⚡' : ''}
+                        + {nameOf(k.assisterSteamId)}{k.assistedFlash ? ' (flash)' : ''}
                       </span>
                     )}
                     <WeaponIcon icons={icons} weapon={k.weapon} />
@@ -469,7 +469,7 @@ function FaceitPanel({ settings, onSettings, onImported }) {
   return (
     <>
       <section className="card">
-        <h2>🎮 FACEIT</h2>
+        <h2>FACEIT</h2>
         <div className="form-grid">
           <label>Nickname (case-sensitive)
             <input type="text" placeholder="SeuNickNaFaceit" value={settings.faceitNickname || ''}
@@ -539,11 +539,11 @@ function FaceitPanel({ settings, onSettings, onImported }) {
                   {(m.kills || m.deaths) ? <span className="kd-chip">K/D <strong>{m.kills}/{m.deaths}</strong></span> : <span />}
                   <button className="ghost match-stats-btn" title="Ver mais estatísticas da partida" aria-expanded={statsOpen === m.matchId}
                     onClick={() => toggleStats(m)}>
-                    {statsOpen === m.matchId ? 'Ocultar' : '📊 Stats'}
+                    {statsOpen === m.matchId ? 'Ocultar' : 'Stats'}
                   </button>
                   <button className="primary match-download" disabled={m.demoState === 'expired' || m.demoState === 'imported' || watching === m.matchId}
                     onClick={() => download(m)}>
-                    {m.demoState === 'imported' ? '✓ Na Biblioteca' : watching === m.matchId ? 'Aguardando…' : '⬇ Baixar demo'}
+                    {m.demoState === 'imported' ? '✓ Na Biblioteca' : watching === m.matchId ? 'Aguardando…' : 'Baixar demo'}
                   </button>
                 </div>
                 {statsOpen === m.matchId && (
@@ -781,9 +781,9 @@ export default function App() {
   return (
     <div className="shell">
       <aside className="sidebar">
-        <div className="brand"><span className="brand-mark">▶</span> cs2-clipei</div>
+        <div className="brand">CS2<span className="brand-mark">·</span>CLIPEI</div>
         <nav>
-          {[['biblioteca', '📚 Biblioteca'], ['downloads', '⬇️ Downloads'], ['fila', '🎞️ Fila'], ['config', '⚙️ Configurações']].map(([id, label]) => (
+          {[['biblioteca', 'Biblioteca'], ['downloads', 'Downloads'], ['fila', 'Fila'], ['config', 'Configurações']].map(([id, label]) => (
             <button key={id} className={view === id ? 'nav active' : 'nav'} onClick={() => setView(id)}>
               {label}
               {id === 'fila' && state.jobs.some((j) => ['recording', 'encoding', 'preparing'].includes(j.status)) && <span className="dot" />}
@@ -838,7 +838,7 @@ export default function App() {
                     <div className="detail-head">
                       <div className="detail-title">
                         <h2>{prettyMap(entry.summary.map)}</h2>
-                        <span className="detail-score">{score(entry.summary.rounds)}</span>
+                        <span className="detail-score"><span className="score-ct">{entry.summary.rounds.filter((r) => r.winner === 'CT').length}</span><span className="score-dash">–</span><span className="score-t">{entry.summary.rounds.filter((r) => r.winner === 'T').length}</span></span>
                         <span className="muted">{entry.summary.rounds.length} rounds · {entry.summary.kills.length} kills</span>
                       </div>
                       <button className="ghost small" onClick={() => run('remove', async () => { await api.removeDemo(entry.id); setSelectedId(null); await refresh() })}>
@@ -846,7 +846,7 @@ export default function App() {
                       </button>
                     </div>
 
-                    <h3>👥 Jogador <span className="muted small-text">clique para escolher · K/D/A</span></h3>
+                    <h3>Jogador <span className="muted small-text">clique para escolher · K/D/A</span></h3>
                     <div className="teams-grid">
                       {[['CT', 'Contraterroristas'], ['T', 'Terroristas']].map(([team, label]) => {
                         const members = entry.summary.players.filter((p) => p.team === team)
@@ -881,7 +881,7 @@ export default function App() {
                     </div>
 
                     <div className="rounds-head">
-                      <h3>🏆 Rounds</h3>
+                      <h3>Rounds</h3>
                       <span className="rounds-summary">
                         {selectedRounds.length === 0
                           ? 'todos os rounds'
@@ -995,7 +995,7 @@ export default function App() {
 
                     <button className="ghost killmap-toggle" aria-expanded={killMapOpen}
                       onClick={() => setKillMapOpen((v) => !v)}>
-                      🎯 Momentos de kill {killMapOpen ? '▴' : '▾'}
+                      Momentos de kill {killMapOpen ? '▴' : '▾'}
                       <span className="muted"> radar com onde cada kill aconteceu</span>
                     </button>
                     {killMapOpen && (
@@ -1050,8 +1050,8 @@ export default function App() {
           <>
             <header className="head"><div><h1>Configurações</h1><p>Setup das ferramentas e preferências dos clips.</p></div></header>
             <div className="config-tabs" role="tablist">
-              {[['setup', '⚙️ Setup'], ['video', '🎬 Vídeo e HUD'], ['efeitos', '✨ Efeitos visuais'],
-                ['skins', '🎨 Skins'], ['edicao', '🎬 Edição automática'], ['saida', '📦 Clips e saída']].map(([id, label]) => (
+              {[['setup', 'Setup'], ['video', 'Vídeo e HUD'], ['efeitos', 'Efeitos visuais'],
+                ['skins', 'Skins'], ['edicao', 'Edição automática'], ['saida', 'Clips e saída']].map(([id, label]) => (
                 <button key={id} role="tab" aria-selected={configTab === id}
                   className={configTab === id ? 'config-tab active' : 'config-tab'}
                   onClick={() => setConfigTab(id)}>{label}</button>
@@ -1060,7 +1060,7 @@ export default function App() {
 
             {configTab === 'setup' && (
             <section className="card">
-              <h2>⚙️ Setup</h2>
+              <h2>Setup</h2>
               {[state.setup.cs2, state.setup.hlae, state.setup.ffmpeg, state.setup.mirvPov].filter(Boolean).map((t) => (
                 <div key={t.name} className="tool">
                   <span className={t.installed ? 'ok' : 'missing'}>{t.installed ? '✓' : '○'}</span>
@@ -1099,7 +1099,7 @@ export default function App() {
             </section>)}
             {configTab === 'video' && (
             <section className="card">
-              <h2>🎬 Vídeo e HUD</h2>
+              <h2>Vídeo e HUD</h2>
               <div className="nums">
                 <label className="field">Resolução
                   <select value={['1280x720','1920x1080','2560x1440','3840x2160'].includes(`${state.settings.width}x${state.settings.height}`) ? `${state.settings.width}x${state.settings.height}` : 'custom'}
@@ -1209,7 +1209,7 @@ export default function App() {
             </section>)}
             {configTab === 'efeitos' && (
             <section className="card">
-              <h2>✨ Efeitos visuais</h2>
+              <h2>Efeitos visuais</h2>
               <div className="nums">
                 <label className="field">FOV da câmera
                   <select value={state.settings.fov || 0}
@@ -1326,10 +1326,10 @@ export default function App() {
             </section>)}
             {configTab === 'edicao' && (
             <section className="card">
-              <h2>🎬 Edição automática</h2>
+              <h2>Edição automática</h2>
               <div className="row between">
                 <span className="muted small-text">Arquivo extra pronto para postar, sem mexer no clip original.</span>
-                <button className="small" onClick={() => setSettings({ editVertical: 'blur', editKillTexts: true })}>✨ Pronto para postar</button>
+                <button className="small" onClick={() => setSettings({ editVertical: 'blur', editKillTexts: true })}>Pronto para postar</button>
               </div>
               <div className="field">Formato vertical 9:16 (TikTok / Reels / Shorts)
                 <div className="edit-vertical-picker">
@@ -1411,7 +1411,7 @@ export default function App() {
             </section>)}
             {configTab === 'skins' && (
             <section className="card">
-              <h2>🎨 Skins na demo</h2>
+              <h2>Skins na demo</h2>
               <div className="row between">
                 <label className="inline-field">
                   <input type="checkbox" checked={!!state.settings.skinSwap}
@@ -1424,14 +1424,14 @@ export default function App() {
               </div>
               <div className="skin-slots">
                 {shownWeapons.map((name) => (
-                  <SkinSlotCard key={name} title={name} icon="🔫" slot="arma" weaponName={name}
+                  <SkinSlotCard key={name} title={name} icon="" slot="arma" weaponName={name}
                     catalog={skinCatalog}
                     value={weaponSlots.find((x) => x.weaponName === name) || null}
                     onChange={(v) => setWeaponSlot(name, v)} />
                 ))}
-                <SkinSlotCard title="Faca" icon="🔪" slot="faca" catalog={skinCatalog}
+                <SkinSlotCard title="Faca" icon="" slot="faca" catalog={skinCatalog}
                   value={skinSlot('faca')} onChange={(v) => setSkinSlot('faca', v)} />
-                <SkinSlotCard title="Luva" icon="🧤" slot="luva" catalog={skinCatalog}
+                <SkinSlotCard title="Luva" icon="" slot="luva" catalog={skinCatalog}
                   value={skinSlot('luva')} onChange={(v) => setSkinSlot('luva', v)} />
               </div>
               {addableWeapons.length > 0 && (
@@ -1450,7 +1450,7 @@ export default function App() {
             </section>)}
             {configTab === 'saida' && (
             <section className="card">
-              <h2>📦 Clips e saída</h2>
+              <h2>Clips e saída</h2>
               <label className="field">Pasta de saída
                 <div className="row">
                   <input readOnly value={state.settings.outputDir} />
