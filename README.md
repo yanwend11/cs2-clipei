@@ -7,7 +7,7 @@ português (pt-BR).
 
 ## Estado atual
 
-Versão atual — v0.1.6 (ver [docs/MVP.md](docs/MVP.md) e
+Versão atual — v0.1.7 (ver [docs/MVP.md](docs/MVP.md) e
 as notas de cada versão no [CHANGELOG.md](CHANGELOG.md)). Já funciona:
 
 - **Biblioteca** — importar um `.dem` (Source 2) com parse real via

@@ -5,6 +5,32 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.1.7] - 2026-12-11
+
+### Adicionado
+
+- **Velocidade de gravação visível e encoder mais rápido** — a
+  gravação é frame a frame: a demo anda na velocidade do encode, então
+  abaixo do tempo real é o esperado (também no CS Chrono/HLAE). O log
+  da Fila agora mostra a velocidade medida de cada clip (x o tempo
+  real). Presets x264 mais rápidos no mesmo CRF (alta: fast; máxima:
+  medium), NVENC p4, QSV faster, AMF speed nos níveis leves, e sem
+  scale identidade (o jogo já renderiza na resolução alvo). Para
+  acelerar mais: encoder GPU ou FPS/resolução menores.
+
+### Corrigido
+
+- **HUD POV: parte replicável do CS Chrono** — investigação na
+  análise REA+Ghidra: a HUD "Demo like POV" do CS Chrono é um plugin
+  próprio dentro do CS2 (`mirv_pov_plugin`, do `server.dll` deles),
+  não comandos de console. Sem plugin, o preset POV agora aplica tudo
+  que é replicável via console/HLAE e estava nas strings deles:
+  telemetria/build info desligados, radar redondo centrado igual ao
+  do jogador, loadout visível, kill assists, além dos elementos de
+  espectador já desligados e painéis Panorama ocultos. Limitação
+  restante documentada: cartões de espectador podem exigir plugin
+  próprio para sumir por completo.
+
 ## [0.1.6] - 2026-12-11
 
 ### Adicionado

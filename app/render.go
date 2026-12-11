@@ -58,6 +58,17 @@ func hudCommands(s Settings) []string {
 		"cl_radar_show_all_players_when_spectating 0",
 		"cl_radar_square_when_spectating 0",
 		"cl_trueview_show_status 0",
+		// v0.1.7: replicable part of the CS Chrono "Demo like POV"
+		// setup, from static string evidence in its core/plugin:
+		// telemetry/build overlays off. The POV HUD itself there is
+		// their own in-game plugin (mirv_pov_plugin, registered by
+		// server.dll) — not a console command and not replicable
+		// without a plugin; see LEIA-ME limitation.
+		"cl_hud_telemetry_frametime_show 0",
+		"cl_hud_telemetry_ping_show 0",
+		"cl_hud_telemetry_net_misdelivery_show 0",
+		"cl_hud_telemetry_serverrecvmargin_graph_show 0",
+		"r_show_build_info 0",
 		"mirv_panorama panelstyle panelId=trueview_row opacity=0",
 		// Spectator overlay panels (player cards / bars). Panel ids
 		// from CS2 Panorama HUD layout (HudSpectator in hud.xml);
@@ -80,7 +91,12 @@ func hudCommands(s Settings) []string {
 	default: // pov — igual ao que o jogador via
 		cmds = append(cmds, "cl_drawhud 1", "cl_draw_only_deathnotices 0",
 			"cl_drawhud_force_radar 0", "cl_drawhud_force_teamid_overhead 0",
-			"cl_observercrosshair 1")
+			"cl_observercrosshair 1",
+			// Player-like radar/loadout (also in CS Chrono strings):
+			// centered round radar instead of the spectator square,
+			// weapon loadout visible like in game, kill assists on.
+			"cl_radar_always_centered 1", "cl_radar_square_always 0",
+			"cl_showloadout 1", "mp_display_kill_assists 1")
 	}
 	if s.Killfeed && s.HudPreset != "none" {
 		cmds = append(cmds, "cl_drawhud_force_deathnotices 0")
@@ -102,18 +118,28 @@ func encoderPreset(s Settings) string {
 	if crf == 0 {
 		crf = 18
 	}
-	scale := fmt.Sprintf("-vf scale=%d:%d:flags=lanczos,format=yuv420p", s.Width, s.Height)
+	// v0.1.7 speed: the game already renders at s.Width x s.Height,
+	// so an identity lanczos scale only burned encode time on every
+	// frame (recording is frame-by-frame; encode speed IS demo
+	// speed). Keep just the pixel-format conversion.
+	scale := "-vf format=yuv420p"
 	switch s.Encoder {
 	case "nvenc":
 		return fmt.Sprintf("%s -c:v h264_nvenc -preset p5 -rc vbr -cq %d -b:v 0", scale, crf)
 	case "amf":
-		return fmt.Sprintf("%s -c:v h264_amf -quality balanced -rc cqp -qp_i %d -qp_p %d", scale, crf, crf)
+		q := "balanced"
+		if s.Quality == "leve" || s.Quality == "equilibrada" {
+			q = "speed"
+		}
+		return fmt.Sprintf("%s -c:v h264_amf -quality %s -rc cqp -qp_i %d -qp_p %d", scale, q, crf, crf)
 	case "qsv":
-		return fmt.Sprintf("%s -c:v h264_qsv -preset medium -global_quality %d", scale, crf)
+		return fmt.Sprintf("%s -c:v h264_qsv -preset faster -global_quality %d", scale, crf)
 	default:
-		preset := map[string]string{"leve": "fast", "equilibrada": "medium", "alta": "medium", "maxima": "slow"}[s.Quality]
+		// Faster x264 presets at the same CRF: slightly larger files,
+		// much faster frame-by-frame recording (v0.1.7).
+		preset := map[string]string{"leve": "veryfast", "equilibrada": "fast", "alta": "fast", "maxima": "medium"}[s.Quality]
 		if preset == "" {
-			preset = "medium"
+			preset = "fast"
 		}
 		return fmt.Sprintf("%s -c:v libx264 -preset %s -crf %d", scale, preset, crf)
 	}
@@ -1053,6 +1079,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	var lastAlive time.Time
 	clipBytes := make([]int64, len(plan.Sequences))
 	clipStarted := make([]bool, len(plan.Sequences))
+	clipStartAt := make([]time.Time, len(plan.Sequences))
 	lastGrowth := time.Now()
 	sawAny := false
 	watchdogErr := error(nil)
@@ -1113,6 +1140,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 				lastGrowth = time.Now()
 				if !clipStarted[i] {
 					clipStarted[i] = true
+					clipStartAt[i] = time.Now()
 					sawAny = true
 					job := jobBySeq[plan.Sequences[i].ID]
 					a.jobLog(job, fmt.Sprintf("Gravando clip %d/%d…", i+1, len(plan.Sequences)))
@@ -1120,6 +1148,15 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 					if i > 0 {
 						prev := jobBySeq[plan.Sequences[i-1].ID]
 						a.setJobStatus(prev, "encoding", 70)
+						// Recording speed: demo seconds vs wall time.
+						// Frame-by-frame recording runs at encode
+						// speed, so <1x (slow motion) is expected on
+						// CPU encoding; GPU encoders get closer to
+						// or above realtime.
+						prevSecs := float64(plan.Sequences[i-1].EndTick-plan.Sequences[i-1].StartTick) / entry.Summary.TickRate
+						if wall := time.Since(clipStartAt[i-1]).Seconds(); wall > 0 && prevSecs > 0 {
+							a.jobLog(prev, fmt.Sprintf("Velocidade de gravação do clip %d: %.2fx o tempo real (%.1fs de demo em %.1fs). Abaixo de 1x é o esperado gravando frame a frame; encoder GPU (NVENC/AMF/QSV) e FPS/resolução menores aceleram.", i, prevSecs/wall, prevSecs, wall))
+						}
 					}
 				}
 			}

@@ -93,7 +93,7 @@ func TestHlaeArgsExactLaunchLine(t *testing.T) {
 func TestEncodeArgs(t *testing.T) {
 	args := encodeArgs("frames.txt", "audio.wav", "out.mp4", normalizeSettings(Settings{}))
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"libx264", "scale=1920:1080", "aac", "out.mp4", "-r 60"} {
+	for _, want := range []string{"libx264", "format=yuv420p", "aac", "out.mp4", "-r 60"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("encode args missing %q: %s", want, joined)
 		}
@@ -160,7 +160,7 @@ func TestHudPresets(t *testing.T) {
 
 func TestVideoSettings(t *testing.T) {
 	s := normalizeSettings(Settings{Width: 2560, Height: 1440, FPS: 120, Quality: "alta", Encoder: "nvenc"})
-	if got := encoderPreset(s); !strings.Contains(got, "h264_nvenc") || !strings.Contains(got, "scale=2560:1440") || !strings.Contains(got, "-cq 16") {
+	if got := encoderPreset(s); !strings.Contains(got, "h264_nvenc") || strings.Contains(got, "scale=") || !strings.Contains(got, "-cq 16") {
 		t.Errorf("nvenc preset: %s", got)
 	}
 	if estimateMB(s, 10) <= 0 {
@@ -257,15 +257,25 @@ func TestDisplayModeAndCustomResolution(t *testing.T) {
 	if odd.Width != 1600 || odd.Height != 900 || odd.DisplayMode != "fullscreen" {
 		t.Errorf("normalize custom: %+v", odd)
 	}
-	if got := encoderPreset(odd); !strings.Contains(got, "scale=1600:900") {
-		t.Errorf("custom scale: %s", got)
+	// v0.1.7: no identity scale (game renders at the target size);
+	// x264 alta uses the fast preset at the same CRF for speed.
+	if got := encoderPreset(odd); strings.Contains(got, "scale=") || !strings.Contains(got, "format=yuv420p") {
+		t.Errorf("custom preset: %s", got)
+	}
+	alta := encoderPreset(normalizeSettings(Settings{Quality: "alta", Encoder: "x264"}))
+	if !strings.Contains(alta, "-preset fast") || !strings.Contains(alta, "-crf 16") {
+		t.Errorf("alta x264 should be fast/crf16: %s", alta)
 	}
 }
 
 func TestHudPovSpectatorOff(t *testing.T) {
 	pov := strings.Join(hudCommands(normalizeSettings(Settings{HudPreset: "pov", Killfeed: true})), "\n")
 	for _, want := range []string{"cl_drawhud 1", "cl_spec_show_bindings 0", "cl_spec_stats 0",
-		"cl_radar_square_when_spectating 0", "cl_drawhud_force_deathnotices 0", "spec_show_xray 0"} {
+		"cl_radar_square_when_spectating 0", "cl_drawhud_force_deathnotices 0", "spec_show_xray 0",
+		// v0.1.7 replicable CS Chrono POV setup (string evidence):
+		"cl_radar_always_centered 1", "cl_showloadout 1", "mp_display_kill_assists 1",
+		"cl_hud_telemetry_frametime_show 0", "r_show_build_info 0",
+		"panelId=HudSpectator", "cl_trueview_show_status 0"} {
 		if !strings.Contains(pov, want) {
 			t.Errorf("pov missing %q:\n%s", want, pov)
 		}
