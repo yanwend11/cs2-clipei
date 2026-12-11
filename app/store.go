@@ -166,5 +166,21 @@ func normalizeSettings(s Settings) Settings {
 	default:
 		s.ColorGrade = ""
 	}
+	switch s.InputOverlayPos {
+	case "", "direita", "esquerda":
+	default:
+		s.InputOverlayPos = ""
+	}
+	switch s.InputOverlaySize {
+	case "", "p", "m", "g":
+	default:
+		s.InputOverlaySize = ""
+	}
+	if s.InputOverlayOffsetMs < -500 {
+		s.InputOverlayOffsetMs = -500
+	}
+	if s.InputOverlayOffsetMs > 500 {
+		s.InputOverlayOffsetMs = 500
+	}
 	return s
 }

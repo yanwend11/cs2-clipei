@@ -5,6 +5,35 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.5.0] - 2026-12-11
+
+### Adicionado
+
+- **Input overlay (WASD + mouse)** — nova opção em Configurações →
+  Efeitos visuais, desligada por padrão: as teclas do jogador
+  (WASD, M1/M2, Shift, Ctrl, Space) acendem no canto do vídeo em
+  sincronia com o clip. Os dados vêm dos usercmds da própria demo
+  (buttonstate1 por tick, amostrado no tick da demo — validado na
+  demo real: M1 aceso exatamente no tick da kill), incluindo os
+  subtick moves: pulo no scroll, que nunca aparece "segurado",
+  acende o SPACE com um flash de ~200 ms (taps de mouse idem).
+  Posição (canto inferior direito/esquerdo), tamanho P/M/G e offset
+  de sincronia em ms configuráveis. A composição é na
+  pós-produção (PNG alpha por estado único + filtro overlay do
+  FFmpeg no mux de cada clip): ligado, cada clip é re-encodado —
+  um pouco mais lento, barato no NVENC — e o vídeo único continua
+  stream-copy. Se a extração de inputs falhar, o render segue sem
+  overlay com aviso no `job.log`; desligado, o pipeline é idêntico
+  ao de antes (travado por teste).
+
+### Alterado
+
+- **demoinfocs-golang v5.3.0 → v6.0.0-rc.2** (pin exato, app e
+  core): a v5 não entregava os botões dos usercmds nas demos
+  atuais; a v6 entrega (parsing Full sob demanda, só com o overlay
+  ligado). Regressão na demo real: summary idêntico ao da v5
+  (mapa, rounds, kills, duração, top player e entityId).
+
 ## [0.4.1] - 2026-12-11
 
 ### Corrigido

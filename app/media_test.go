@@ -68,7 +68,7 @@ func TestFinalizeClipMuxesAudio(t *testing.T) {
 	a := testApp(dir)
 	job := &Job{ID: "job-test-mux"}
 	out := filepath.Join(dir, "clip.mp4")
-	if err := a.finalizeClip(context.Background(), job, take, out, normalizeSettings(a.store.settings)); err != nil {
+	if err := a.finalizeClip(context.Background(), job, take, out, normalizeSettings(a.store.settings), ""); err != nil {
 		t.Fatalf("finalizeClip: %v (logs: %s)", err, strings.Join(job.Logs, " | "))
 	}
 	info, err := probeMedia(context.Background(), out)
@@ -97,7 +97,7 @@ func TestFinalizeClipWithoutWavGetsSilentTrack(t *testing.T) {
 	a := testApp(dir)
 	job := &Job{ID: "job-test-silent"}
 	out := filepath.Join(dir, "clip.mp4")
-	if err := a.finalizeClip(context.Background(), job, take, out, normalizeSettings(a.store.settings)); err != nil {
+	if err := a.finalizeClip(context.Background(), job, take, out, normalizeSettings(a.store.settings), ""); err != nil {
 		t.Fatalf("finalizeClip: %v", err)
 	}
 	info, err := probeMedia(context.Background(), out)
@@ -127,7 +127,7 @@ func TestConcatOutputsSingleVideoWithAudio(t *testing.T) {
 		genWav(t, filepath.Join(take, "audio.wav"), secs)
 		out := filepath.Join(dir, "clip"+string(rune('1'+i))+".mp4")
 		job := &Job{ID: "job-test-clip"}
-		if err := a.finalizeClip(context.Background(), job, take, out, s); err != nil {
+		if err := a.finalizeClip(context.Background(), job, take, out, s, ""); err != nil {
 			t.Fatalf("finalize clip %d: %v", i, err)
 		}
 		clips = append(clips, out)

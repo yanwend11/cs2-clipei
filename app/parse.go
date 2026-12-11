@@ -1,15 +1,16 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"sort"
 	"strconv"
 
-	demoinfocs "github.com/markus-wa/demoinfocs-golang/v5/pkg/demoinfocs"
-	"github.com/markus-wa/demoinfocs-golang/v5/pkg/demoinfocs/common"
-	"github.com/markus-wa/demoinfocs-golang/v5/pkg/demoinfocs/events"
-	"github.com/markus-wa/demoinfocs-golang/v5/pkg/demoinfocs/msg"
+	demoinfocs "github.com/markus-wa/demoinfocs-golang/v6/pkg/demoinfocs"
+	"github.com/markus-wa/demoinfocs-golang/v6/pkg/demoinfocs/common"
+	"github.com/markus-wa/demoinfocs-golang/v6/pkg/demoinfocs/events"
+	"github.com/markus-wa/demoinfocs-golang/v6/pkg/demoinfocs/msg"
 )
 
 func teamName(t common.Team) string {
@@ -113,7 +114,7 @@ func parseDemo(path string) (DemoSummary, error) {
 		kills = append(kills, k)
 	})
 
-	if err := p.ParseToEnd(); err != nil {
+	if err := p.ParseToEnd(context.Background()); err != nil {
 		return DemoSummary{}, fmt.Errorf("parse: %w", err)
 	}
 	for _, pl := range p.GameState().Participants().All() {

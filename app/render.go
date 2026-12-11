@@ -172,18 +172,28 @@ func encoderPreset(s Settings) string {
 	if g := colorGradeFilter(s); g != "" {
 		vf = g + "," + vf
 	}
-	scale := "-vf " + vf
+	return "-vf " + vf + " " + encoderCodecArgs(s)
+}
+
+// encoderCodecArgs is só o codec/qualidade, sem -vf: o mux com
+// input overlay compõe via -filter_complex e não pode receber -vf
+// junto (e a correção de cor já foi aplicada na gravação).
+func encoderCodecArgs(s Settings) string {
+	crf := map[string]int{"leve": 23, "equilibrada": 18, "alta": 16, "maxima": 14}[s.Quality]
+	if crf == 0 {
+		crf = 18
+	}
 	switch s.Encoder {
 	case "nvenc":
-		return fmt.Sprintf("%s -c:v h264_nvenc -preset p5 -rc vbr -cq %d -b:v 0", scale, crf)
+		return fmt.Sprintf("-c:v h264_nvenc -preset p5 -rc vbr -cq %d -b:v 0", crf)
 	case "amf":
 		q := "balanced"
 		if s.Quality == "leve" || s.Quality == "equilibrada" {
 			q = "speed"
 		}
-		return fmt.Sprintf("%s -c:v h264_amf -quality %s -rc cqp -qp_i %d -qp_p %d", scale, q, crf, crf)
+		return fmt.Sprintf("-c:v h264_amf -quality %s -rc cqp -qp_i %d -qp_p %d", q, crf, crf)
 	case "qsv":
-		return fmt.Sprintf("%s -c:v h264_qsv -preset faster -global_quality %d", scale, crf)
+		return fmt.Sprintf("-c:v h264_qsv -preset faster -global_quality %d", crf)
 	default:
 		// Faster x264 presets at the same CRF: slightly larger files,
 		// much faster frame-by-frame recording (v0.1.7).
@@ -191,7 +201,7 @@ func encoderPreset(s Settings) string {
 		if preset == "" {
 			preset = "fast"
 		}
-		return fmt.Sprintf("%s -c:v libx264 -preset %s -crf %d", scale, preset, crf)
+		return fmt.Sprintf("-c:v libx264 -preset %s -crf %d", preset, crf)
 	}
 }
 
@@ -1151,7 +1161,9 @@ func recentRecordings(plan renderPlan, since time.Time) []string {
 // audio in the output folder. Written to a temp file and renamed only
 // after ffprobe validation (audio stream present), so the output
 // folder never holds a half-written or mute clip as the final result.
-func (a *App) finalizeClip(ctx context.Context, job *Job, clipDir, outputPath string, s Settings) error {
+// overlayList != "" compõe o input overlay no mux (re-encode);
+// "" é o pipeline de sempre (stream-copy do vídeo gravado).
+func (a *App) finalizeClip(ctx context.Context, job *Job, clipDir, outputPath string, s Settings, overlayList string) error {
 	mp4, frames, wav := findRecorded(clipDir)
 	a.jobLog(job, fmt.Sprintf("Gravação: mp4=%v, %d frames TGA, áudio=%v", mp4 != "", len(frames), wav != ""))
 	if mp4 == "" && len(frames) == 0 {
@@ -1177,14 +1189,20 @@ func (a *App) finalizeClip(ctx context.Context, job *Job, clipDir, outputPath st
 	tmp := outputPath + ".tmp.mp4"
 	a.setJobStatus(job, "encoding", 80)
 	var err error
-	if mp4 != "" {
+	if mp4 != "" && overlayList != "" {
+		err = a.runFFmpeg(ctx, job, "Mux vídeo+áudio+input overlay do clip (re-encode)", overlayMuxArgs(mp4, wav, overlayList, tmp, s))
+	} else if mp4 != "" {
 		err = a.runFFmpeg(ctx, job, "Mux vídeo+áudio do clip", muxArgs(mp4, wav, tmp))
 	} else {
 		listPath := filepath.Join(filepath.Dir(clipDir), filepath.Base(clipDir)+"-frames.txt")
 		if err := writeConcatList(frames, listPath); err != nil {
 			return err
 		}
-		err = a.runFFmpeg(ctx, job, "Encode dos frames do clip", encodeArgs(listPath, wav, tmp, s))
+		if overlayList != "" {
+			err = a.runFFmpeg(ctx, job, "Encode dos frames+input overlay do clip", overlayEncodeArgs(listPath, wav, overlayList, tmp, s))
+		} else {
+			err = a.runFFmpeg(ctx, job, "Encode dos frames do clip", encodeArgs(listPath, wav, tmp, s))
+		}
 	}
 	if err != nil {
 		_ = os.Remove(tmp)
@@ -1306,6 +1324,19 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	a.jobLog(jobs[0], "Plano da sessão: "+plan.JobDir+" (cfg em "+plan.CfgPath+")")
 	a.jobLog(jobs[0], "Pasta de gravação (onde o HLAE escreve e o app coleta): "+plan.RecordDir+" (record name relativo no cfg: "+plan.RecordCfgPath+")")
 	a.jobLog(jobs[0], "FFmpeg do HLAE: "+hlaeFFmpegPath)
+	// Input overlay (v0.5.0): extrai os usercmds do jogador nos
+	// ticks dos clips ANTES de abrir o CS2 (parse extra da demo).
+	// Falha aqui nunca quebra o render: segue sem overlay.
+	var inputTL *inputTimeline
+	if s.InputOverlay {
+		tl, err := extractInputs(entry.Summary.DemoPath, req.PlayerSteamID, req.PlayerName, plan.Sequences)
+		if err != nil {
+			a.jobLog(jobs[0], "Input overlay LIGADO, mas a extração de inputs falhou ("+err.Error()+"); renderizando SEM overlay.")
+		} else {
+			inputTL = tl
+			a.jobLog(jobs[0], fmt.Sprintf("Input overlay LIGADO: %d amostras de botões do jogador nos clips, %d presses subtick (jump/mouse), posição %s, tamanho %s, offset %d ms. Cada clip é re-encodado no mux para queimar o overlay; o vídeo único continua stream-copy.", tl.samples, len(tl.presses), overlayPosLabel(s), overlaySizeLabel(s), s.InputOverlayOffsetMs))
+		}
+	}
 
 	if !tcpPortFree(vconsolePort) {
 		a.jobLog(jobs[0], fmt.Sprintf("Porta %d (VConsole do CS2) ocupada; aguardando liberar para não travar no diálogo VConComm…", vconsolePort))
@@ -1571,7 +1602,17 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	for i, seq := range plan.Sequences {
 		job := jobBySeq[seq.ID]
 		a.setJobStatus(job, "encoding", 70)
-		if err := a.finalizeClip(ctx, job, plan.ClipDirs[i], plan.OutputPaths[i], s); err != nil {
+		overlayList := ""
+		if inputTL != nil {
+			list, states, err := prepareOverlay(inputTL, seq, entry.Summary.TickRate, s, filepath.Join(plan.JobDir, fmt.Sprintf("overlay-clip%02d", i+1)))
+			if err != nil {
+				a.jobLog(job, "Input overlay: falha ao gerar o overlay deste clip ("+err.Error()+"); finalizando SEM overlay.")
+			} else {
+				overlayList = list
+				a.jobLog(job, fmt.Sprintf("Input overlay do clip: %d estados únicos de teclas, offset %d ms.", states, s.InputOverlayOffsetMs))
+			}
+		}
+		if err := a.finalizeClip(ctx, job, plan.ClipDirs[i], plan.OutputPaths[i], s, overlayList); err != nil {
 			if watchdogErr != nil {
 				job.Error = watchdogErr.Error()
 			} else {

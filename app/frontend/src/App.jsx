@@ -535,6 +535,32 @@ export default function App() {
                     <option value="1">Ligado — sem soco da câmera/balanço da arma</option>
                   </select>
                 </label>
+                <label className="field">Input overlay (WASD + mouse)
+                  <select value={state.settings.inputOverlay ? '1' : '0'}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, inputOverlay: e.target.value === '1' } }))}>
+                    <option value="0">Desligado</option>
+                    <option value="1">Ligado — teclas do jogador no vídeo</option>
+                  </select>
+                </label>
+                <label className="field">Input overlay — posição
+                  <select value={state.settings.inputOverlayPos || ''}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, inputOverlayPos: e.target.value } }))}>
+                    <option value="">Canto inferior direito</option>
+                    <option value="esquerda">Canto inferior esquerdo</option>
+                  </select>
+                </label>
+                <label className="field">Input overlay — tamanho
+                  <select value={state.settings.inputOverlaySize || ''}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, inputOverlaySize: e.target.value } }))}>
+                    <option value="p">P</option>
+                    <option value="">M</option>
+                    <option value="g">G</option>
+                  </select>
+                </label>
+                <label className="field">Input overlay — offset de sincronia (ms)
+                  <input type="number" step="10" min="-500" max="500" value={state.settings.inputOverlayOffsetMs || 0}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, inputOverlayOffsetMs: Number(e.target.value) } }))} />
+                </label>
                 <label className="field">Correção de cor do vídeo
                   <select value={state.settings.colorGrade || ''}
                     onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, colorGrade: e.target.value } }))}>
@@ -547,7 +573,7 @@ export default function App() {
                   </select>
                 </label>
               </div>
-              <p className="muted">Tudo desligado por padrão — com tudo no padrão, a gravação é idêntica à de antes. Os efeitos valem com ou sem o mirv_pov. Cores de smoke/trails só pegam em granadas lançadas depois que o clip começa. A correção de cor é aplicada no vídeo inteiro, incluindo a HUD. Salve para aplicar.</p>
+              <p className="muted">Tudo desligado por padrão — com tudo no padrão, a gravação é idêntica à de antes. Os efeitos valem com ou sem o mirv_pov. Cores de smoke/trails só pegam em granadas lançadas depois que o clip começa. A correção de cor é aplicada no vídeo inteiro, incluindo a HUD. O input overlay lê as teclas dos usercmds da demo (WASD, mouse, Shift, Ctrl, Space — pulo no scroll acende com um flash) e é queimado no vídeo na pós-produção: cada clip é re-encodado (um pouco mais lento, barato no NVENC) e o vídeo único continua rápido. Se as teclas parecerem adiantadas/atrasadas, ajuste o offset em ms. Salve para aplicar.</p>
               <button className="primary" onClick={() => run('save', async () => {
                 const s = await api.saveSettings(state.settings)
                 setState((prev) => ({ ...prev, settings: s }))

@@ -91,6 +91,14 @@ type Settings struct {
 	Fog             string `json:"fog"`             // preset de fog/tint
 	CameraCleanup   bool   `json:"cameraCleanup"`   // view_punch_decay + sem bob novo
 	ColorGrade      string `json:"colorGrade"`      // preset FFmpeg eq no encode
+	// Input overlay (v0.5.0): WASD+mouse do jogador queimados no
+	// vídeo na pós-produção, a partir dos usercmds da demo.
+	// Desligado por padrão; ligado, cada clip é re-encodado no mux
+	// (sem stream-copy) e o concat continua stream-copy.
+	InputOverlay         bool   `json:"inputOverlay"`
+	InputOverlayPos      string `json:"inputOverlayPos"`      // ""|direita|esquerda (canto inferior)
+	InputOverlaySize     string `json:"inputOverlaySize"`     // ""|p|m|g
+	InputOverlayOffsetMs int    `json:"inputOverlayOffsetMs"` // ajuste fino de sincronia (-500..500)
 }
 
 type ToolStatus struct {
