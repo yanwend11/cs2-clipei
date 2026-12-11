@@ -96,7 +96,9 @@ type Settings struct {
 	// Desligado por padrão; ligado, cada clip é re-encodado no mux
 	// (sem stream-copy) e o concat continua stream-copy.
 	InputOverlay         bool   `json:"inputOverlay"`
-	InputOverlayPos      string `json:"inputOverlayPos"`      // ""|direita|esquerda (canto inferior)
+	InputOverlayPos      string `json:"inputOverlayPos"`      // ""|esquerda|sup-direita|sup-esquerda|personalizada
+	InputOverlayX        int    `json:"inputOverlayX"`        // personalizada: 0..100 (% do espaço livre, 0=esq, 100=dir)
+	InputOverlayY        int    `json:"inputOverlayY"`        // personalizada: 0..100 (0=topo, 100=base)
 	InputOverlaySize     string `json:"inputOverlaySize"`     // ""|p|m|g
 	InputOverlayOffsetMs int    `json:"inputOverlayOffsetMs"` // ajuste fino de sincronia (-500..500)
 }

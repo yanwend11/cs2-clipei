@@ -1,8 +1,12 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/yanwend11/cs2-clipei/core/sequences"
 )
 
 // Tudo desligado (padrão): nenhum comando visual, encode sem filtro.
@@ -99,4 +103,73 @@ func TestColorGradeEncode(t *testing.T) {
 	if strings.Contains(args, "eq=") {
 		t.Fatalf("concat re-encode aplicaria a cor duas vezes: %s", args)
 	}
+}
+
+// v0.5.1: fog reaplicado no tick do record start de TODOS os clips
+// do batch (o jogo pode resetar o fog do mapa no seek/round), e
+// settings de efeitos persistem em round-trip no disco.
+func TestFogReappliedEveryClipAndSettingsRoundTrip(t *testing.T) {
+	seqs := []sequences.Sequence{
+		{ID: "seq-001", StartTick: 6400, EndTick: 6912, Round: 3},
+		{ID: "seq-002", StartTick: 12800, EndTick: 13312, Round: 5},
+		{ID: "seq-003", StartTick: 13500, EndTick: 14012, Round: 5},
+	}
+	for _, mirv := range []bool{false, true} {
+		s := normalizeSettings(Settings{Fog: "escuro", MirvPov: mirv})
+		cfg := buildBatchRenderCfg("C:/demos/x.dem", "player", "76561198000000000", 6,
+			"cs2clipei-record/batch-1", seqs, s)
+		for _, seq := range seqs {
+			needle := "mirv_cmd addAtTick " + itoa(seq.StartTick) + " \""
+			idx := strings.Index(cfg, needle)
+			found := false
+			for idx >= 0 {
+				end := strings.Index(cfg[idx:], "\n")
+				if strings.Contains(cfg[idx:idx+end], "fog_color 22 26 36") {
+					found = true
+					break
+				}
+				next := strings.Index(cfg[idx+1:], needle)
+				if next < 0 {
+					break
+				}
+				idx += 1 + next
+			}
+			if !found {
+				t.Fatalf("mirv=%v fog não reaplicado no record start tick %d", mirv, seq.StartTick)
+			}
+		}
+	}
+	// Round-trip: salvar e reler settings mantém fog e posição.
+	dir := t.TempDir()
+	st := &store{dir: dir, settings: normalizeSettings(Settings{
+		Fog: "azul", InputOverlay: true, InputOverlayPos: "personalizada",
+		InputOverlayX: 20, InputOverlayY: 75})}
+	if err := st.saveSettings(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	// loadStore usa dataDir(); simula a leitura do mesmo arquivo.
+	b, err := os.ReadFile(filepath.Join(dir, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"fog": "azul"`) ||
+		!strings.Contains(string(b), `"inputOverlayPos": "personalizada"`) ||
+		!strings.Contains(string(b), `"inputOverlayX": 20`) {
+		t.Fatalf("settings.json sem os campos: %s", b)
+	}
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	digits := ""
+	for n > 0 {
+		digits = string(rune('0'+n%10)) + digits
+		n /= 10
+	}
+	return digits
 }

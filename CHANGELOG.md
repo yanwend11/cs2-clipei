@@ -5,6 +5,27 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.5.1] - 2026-12-11
+
+### Adicionado
+
+- **Posição do input overlay**: além dos cantos inferiores, agora
+  cantos superiores e posição personalizada com sliders X/Y em %
+  do espaço livre (0 encosta numa borda, 100 na outra, nunca sai
+  do frame), persistida nas settings. Padrão continua inferior
+  direito.
+
+### Corrigido
+
+- **Fog/skybox mudando de clip para clip** (relato do Yan): os
+  efeitos visuais agora são reaplicados no tick do record start de
+  todos os clips do batch — o jogo pode resetar o fog do mapa no
+  seek (`demo_gototick`) e na virada de round, depois dos prepares
+  pós-seek. Além disso, o app salva as configurações ao iniciar um
+  render: mudança não salva (ex.: trocar o fog e renderizar sem
+  clicar em Salvar) era descartada no refresh pós-render e parecia
+  "mudar sozinha".
+
 ## [0.5.0] - 2026-12-11
 
 ### Adicionado

@@ -292,14 +292,24 @@ func prepareOverlay(tl *inputTimeline, seq sequences.Sequence, tickRate float64,
 	return listPath, len(files), nil
 }
 
-// overlayXY é a posição do overlay no frame (canto inferior).
+// overlayXY é a posição do overlay no frame: quatro cantos ou
+// personalizada X/Y em % do espaço livre ((W-w)*X/100 — 0 encosta
+// na esquerda, 100 na direita, sem sair do frame em nenhum tamanho).
 func overlayXY(s Settings) string {
 	margin := overlayUnit("p", s.Height) / 2
+	if s.InputOverlayPos == "personalizada" {
+		return fmt.Sprintf("overlay=x=(W-w)*%d/100:y=(H-h)*%d/100:format=auto",
+			s.InputOverlayX, s.InputOverlayY)
+	}
 	x := fmt.Sprintf("W-w-%d", margin)
-	if s.InputOverlayPos == "esquerda" {
+	if s.InputOverlayPos == "esquerda" || s.InputOverlayPos == "sup-esquerda" {
 		x = strconv.Itoa(margin)
 	}
-	return fmt.Sprintf("overlay=x=%s:y=H-h-%d:format=auto", x, margin)
+	y := fmt.Sprintf("H-h-%d", margin)
+	if s.InputOverlayPos == "sup-direita" || s.InputOverlayPos == "sup-esquerda" {
+		y = strconv.Itoa(margin)
+	}
+	return fmt.Sprintf("overlay=x=%s:y=%s:format=auto", x, y)
 }
 
 // overlayFilter compõe o overlay (entrada ovIndex) sobre o vídeo
@@ -511,8 +521,15 @@ func drawLabel(img *image.NRGBA, x, y, w, h int, label string, c color.NRGBA) {
 }
 
 func overlayPosLabel(s Settings) string {
-	if s.InputOverlayPos == "esquerda" {
+	switch s.InputOverlayPos {
+	case "esquerda":
 		return "canto inferior esquerdo"
+	case "sup-direita":
+		return "canto superior direito"
+	case "sup-esquerda":
+		return "canto superior esquerdo"
+	case "personalizada":
+		return fmt.Sprintf("personalizada X=%d%% Y=%d%%", s.InputOverlayX, s.InputOverlayY)
 	}
 	return "canto inferior direito"
 }

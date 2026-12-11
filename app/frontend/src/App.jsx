@@ -91,6 +91,9 @@ export default function App() {
     r.includes(n) ? r.filter((x) => x !== n) : [...r, n].sort((a, b) => a - b))
 
   const doRenderBatch = () => run('render', async () => {
+    // Salva as settings atuais antes: mudança não salva (ex.: fog)
+    // era descartada no refresh pós-render e parecia "mudar sozinha".
+    await api.saveSettings(state.settings)
     await api.startRenderBatch({
       demoId: entry.id, playerSteamId: playerId, playerName: player?.name || '',
       playerEntityId: player?.entityId || 0,
@@ -102,6 +105,7 @@ export default function App() {
 
   const doRender = (seq) => run('render', async () => {
     const player = entry.summary.players.find((p) => p.steamId === playerId)
+    await api.saveSettings(state.settings)
     await api.startRender({
       demoId: entry.id, playerSteamId: playerId,
       playerName: player?.name || '', playerEntityId: player?.entityId || 0, sequence: seq,
@@ -547,7 +551,20 @@ export default function App() {
                     onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, inputOverlayPos: e.target.value } }))}>
                     <option value="">Canto inferior direito</option>
                     <option value="esquerda">Canto inferior esquerdo</option>
+                    <option value="sup-direita">Canto superior direito</option>
+                    <option value="sup-esquerda">Canto superior esquerdo</option>
+                    <option value="personalizada">Personalizada (X/Y abaixo)</option>
                   </select>
+                </label>
+                <label className="field">Input overlay — X personalizado (%)
+                  <input type="range" min="0" max="100" step="1" value={state.settings.inputOverlayX ?? 85}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, inputOverlayX: Number(e.target.value) } }))} />
+                  <small>{state.settings.inputOverlayX ?? 85}% — 0 esquerda, 100 direita (só na posição personalizada)</small>
+                </label>
+                <label className="field">Input overlay — Y personalizado (%)
+                  <input type="range" min="0" max="100" step="1" value={state.settings.inputOverlayY ?? 85}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, inputOverlayY: Number(e.target.value) } }))} />
+                  <small>{state.settings.inputOverlayY ?? 85}% — 0 topo, 100 base (só na posição personalizada)</small>
                 </label>
                 <label className="field">Input overlay — tamanho
                   <select value={state.settings.inputOverlaySize || ''}

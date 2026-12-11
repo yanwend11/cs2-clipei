@@ -77,7 +77,7 @@ func defaultSettings() Settings {
 		OutputDir: defaultOutputDir(), Pre: 5, Post: 3, MultiGap: 8, MergeGap: 2,
 		HudPreset: "pov", Killfeed: true, Xray: false,
 		Width: 1920, Height: 1080, FPS: 60, Quality: "equilibrada", Encoder: "x264", DisplayMode: "fullscreen",
-		Concat: true,
+		Concat: true, InputOverlayX: 85, InputOverlayY: 85,
 	}
 }
 
@@ -167,9 +167,21 @@ func normalizeSettings(s Settings) Settings {
 		s.ColorGrade = ""
 	}
 	switch s.InputOverlayPos {
-	case "", "direita", "esquerda":
+	case "", "direita", "esquerda", "sup-direita", "sup-esquerda", "personalizada":
 	default:
 		s.InputOverlayPos = ""
+	}
+	if s.InputOverlayX < 0 {
+		s.InputOverlayX = 0
+	}
+	if s.InputOverlayX > 100 {
+		s.InputOverlayX = 100
+	}
+	if s.InputOverlayY < 0 {
+		s.InputOverlayY = 0
+	}
+	if s.InputOverlayY > 100 {
+		s.InputOverlayY = 100
 	}
 	switch s.InputOverlaySize {
 	case "", "p", "m", "g":

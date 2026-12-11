@@ -197,3 +197,37 @@ func TestRealDemoSummaryAndInputs(t *testing.T) {
 	}
 	t.Logf("top=%s killTick=%d samples=%d presses=%d", top.Name, killTick, tl.samples, len(tl.presses))
 }
+
+// v0.5.1: quatro cantos + posição personalizada X/Y em %.
+func TestOverlayPositions(t *testing.T) {
+	base := normalizeSettings(Settings{InputOverlay: true, Width: 1280, Height: 960})
+	cases := map[string]string{
+		"":              "overlay=x=W-w-",
+		"esquerda":      ":y=H-h-",
+		"sup-direita":   "overlay=x=W-w-",
+		"sup-esquerda":  ":y=",
+		"personalizada": "overlay=x=(W-w)*20/100:y=(H-h)*75/100",
+	}
+	for pos, want := range cases {
+		s := base
+		s.InputOverlayPos = pos
+		s.InputOverlayX, s.InputOverlayY = 20, 75
+		if got := overlayXY(s); !strings.Contains(got, want) {
+			t.Fatalf("pos %q: %s sem %q", pos, got, want)
+		}
+	}
+	s := base
+	s.InputOverlayPos = "sup-esquerda"
+	if strings.Contains(overlayXY(s), "H-h") || strings.Contains(overlayXY(s), "W-w") {
+		t.Fatalf("sup-esquerda devia ser margem/margem: %s", overlayXY(s))
+	}
+	s.InputOverlayPos = "lixo"
+	if got := normalizeSettings(s).InputOverlayPos; got != "" {
+		t.Fatalf("pos inválida virou %q", got)
+	}
+	s.InputOverlayX, s.InputOverlayY = -5, 250
+	n := normalizeSettings(s)
+	if n.InputOverlayX != 0 || n.InputOverlayY != 100 {
+		t.Fatalf("X/Y clamp: %d/%d", n.InputOverlayX, n.InputOverlayY)
+	}
+}

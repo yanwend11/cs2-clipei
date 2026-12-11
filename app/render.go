@@ -355,7 +355,7 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 	var b strings.Builder
 	hud := hudCommands(s)
 	spec := specCommand(playerName, playerSteamID, playerEntityID)
-	prepareAt := func(tick int, nameCmd string) {
+	scheduleCmds := func(tick int, cmds []string) {
 		chunk := []string{}
 		chunkLen := 0
 		flush := func() {
@@ -365,7 +365,7 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 			fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"%s\"\n", tick, strings.Join(chunk, "; "))
 			chunk, chunkLen = nil, 0
 		}
-		for _, c := range append(append([]string{}, hud...), spec) {
+		for _, c := range cmds {
 			if chunkLen+len(c)+2 > 340 {
 				flush()
 			}
@@ -373,6 +373,9 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 			chunkLen += len(c) + 2
 		}
 		flush()
+	}
+	prepareAt := func(tick int, nameCmd string) {
+		scheduleCmds(tick, append(append([]string{}, hud...), spec))
 		if nameCmd != "" {
 			fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"%s\"\n", tick, nameCmd)
 		}
@@ -469,6 +472,16 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 			// antes do record; liga no tick 64, após o spec lock
 			// inicial (a linha é agendada depois das do lock).
 			fmt.Fprintf(&b, "mirv_cmd addAtTick 64 \"%s\"\n", mirvPovEnableCommand(s))
+		}
+		// v0.5.1 (relato do Yan): o fog/skybox parecia mudar de
+		// clip para clip no batch. O jogo pode resetar o fog do
+		// mapa no seek (demo_gototick recarrega o estado do
+		// env_fog_controller) e na virada de round, depois dos
+		// prepares pós-seek. Reaplicar os efeitos visuais no
+		// próprio tick do record start, antes do record, garante
+		// o mesmo preset em todos os clips.
+		if vc := visualCommands(s); len(vc) > 0 {
+			scheduleCmds(seq.StartTick, vc)
 		}
 		fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"%s\"\n", seq.StartTick, nameCmd)
 		fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"echo CS2CLIPEI_CLIP_START %d; mirv_streams record start\"\n", seq.StartTick, i+1)
