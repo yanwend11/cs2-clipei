@@ -62,8 +62,8 @@ var pinnedFFmpeg = pinnedTool{
 	StripPrefix: "ffmpeg-9.1-essentials_build/",
 }
 
-func hlaeExe() string   { return filepath.Join(toolsDir(), "hlae", pinnedHLAE.ExeRel) }
-func hlaeHook() string  { return filepath.Join(toolsDir(), "hlae", "x64", "AfxHookSource2.dll") }
+func hlaeExe() string  { return filepath.Join(toolsDir(), "hlae", pinnedHLAE.ExeRel) }
+func hlaeHook() string { return filepath.Join(toolsDir(), "hlae", "x64", "AfxHookSource2.dll") }
 func ffmpegExe() string {
 	if v := os.Getenv("CS2CLIPEI_FFMPEG"); v != "" {
 		return v
@@ -109,13 +109,14 @@ func (a *App) setupStatus() SetupStatus {
 	if !st.FFmpeg.Installed {
 		st.FFmpeg.Detail = "Baixa do espelho oficial no GitHub (GyanD) ou do gyan.dev, com hash conferido."
 	}
+	st.MirvPov = mirvPovStatus()
 	return st
 }
 
 // installTools downloads and extracts HLAE and FFmpeg into the app's own
 // tools folder (no admin). Progress is reported via log callback and,
 // during downloads, via progress callback (may be nil).
-func installTools(logf func(string), progress func(DownloadProgress)) error {
+func installTools(logf func(string), progress func(DownloadProgress), withMirvPov bool) error {
 	for _, t := range []pinnedTool{pinnedHLAE, pinnedFFmpeg} {
 		dest := filepath.Join(toolsDir(), strings.ToLower(t.Name))
 		if fileExists(filepath.Join(dest, t.ExeRel)) {
@@ -130,6 +131,13 @@ func installTools(logf func(string), progress func(DownloadProgress)) error {
 	}
 	if err := ensureHlaeFFmpeg(); err != nil {
 		logf("Aviso: não consegui copiar o FFmpeg para a pasta do HLAE: " + err.Error())
+	}
+	// mirv_pov experimental: só baixa (DLL AGPL do fork, pasta
+	// separada) quando a opção está ligada nas Configurações.
+	if withMirvPov {
+		if err := installMirvPov(logf, progress); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -150,7 +158,14 @@ func hlaeFFmpegExe() string {
 // would otherwise leave the preset without an encoder and every clip
 // would silently produce nothing.
 func ensureHlaeFFmpeg() error {
-	src, dst := ffmpegExe(), hlaeFFmpegExe()
+	return ensureFFmpegIn(filepath.Join(toolsDir(), "hlae"))
+}
+
+// ensureFFmpegIn copies our pinned FFmpeg into <hlaeDir>/ffmpeg/bin,
+// where HLAE's mirv_streams presets look for it. Used for both the
+// official HLAE folder and the separate mirv_pov folder.
+func ensureFFmpegIn(hlaeDir string) error {
+	src, dst := ffmpegExe(), filepath.Join(hlaeDir, "ffmpeg", "bin", "ffmpeg.exe")
 	// A same-size copy is trusted; a truncated/partial copy from an
 	// interrupted earlier run must not silently break every preset.
 	if ds, err := os.Stat(dst); err == nil {
@@ -177,6 +192,18 @@ var (
 // tool's URLs), verifies the SHA-256, and only then extracts. A partial
 // or corrupt download is discarded and never installed.
 func downloadAndExtract(t pinnedTool, dest string, logf func(string), progress func(DownloadProgress)) error {
+	return downloadAndExtractMode(t, dest, logf, progress, false)
+}
+
+// downloadAndExtractOverlay is downloadAndExtract extracting OVER an
+// existing folder without deleting its other files (the mirv_pov DLL
+// zip goes over the official HLAE copy in tools/hlae-pov/x64, whose
+// other files must survive). Hash is still verified before extract.
+func downloadAndExtractOverlay(t pinnedTool, dest string, logf func(string), progress func(DownloadProgress)) error {
+	return downloadAndExtractMode(t, dest, logf, progress, true)
+}
+
+func downloadAndExtractMode(t pinnedTool, dest string, logf func(string), progress func(DownloadProgress), overlay bool) error {
 	var lastErr error
 	for attempt := 1; attempt <= downloadMaxAttempts; attempt++ {
 		url := t.URLs[(attempt-1)%len(t.URLs)]
@@ -184,7 +211,7 @@ func downloadAndExtract(t pinnedTool, dest string, logf func(string), progress f
 			logf(fmt.Sprintf("Tentativa %d de %d para o %s: %s", attempt, downloadMaxAttempts, t.Name, url))
 			time.Sleep(downloadRetryBackoff)
 		}
-		err := downloadOnce(t, url, dest, attempt, logf, progress)
+		err := downloadOnce(t, url, dest, attempt, logf, progress, overlay)
 		if err == nil {
 			return nil
 		}
@@ -194,7 +221,7 @@ func downloadAndExtract(t pinnedTool, dest string, logf func(string), progress f
 	return fmt.Errorf("não consegui baixar depois de %d tentativas: %w", downloadMaxAttempts, lastErr)
 }
 
-func downloadOnce(t pinnedTool, url, dest string, attempt int, logf func(string), progress func(DownloadProgress)) error {
+func downloadOnce(t pinnedTool, url, dest string, attempt int, logf func(string), progress func(DownloadProgress), overlay bool) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -256,8 +283,11 @@ func downloadOnce(t pinnedTool, url, dest string, attempt int, logf func(string)
 		return fmt.Errorf("SHA-256 não confere (esperado %s, obtido %s); download descartado", t.SHA256, got)
 	}
 	logf(fmt.Sprintf("Hash SHA-256 do %s conferido.", t.Name))
-	// Extract to a staging folder and swap it in, so a failed extraction
-	// never leaves a half-installed tool behind.
+	// Extract to a staging folder first, so a failed extraction never
+	// leaves a half-installed tool behind. Normal mode swaps the
+	// whole folder in; overlay mode copies the staged files over the
+	// existing folder (mirv_pov DLL + licenses over the HLAE copy),
+	// preserving everything else already there.
 	staging := dest + ".tmp"
 	_ = os.RemoveAll(staging)
 	if err := extractZip(tmp.Name(), staging, t.StripPrefix); err != nil {
@@ -268,8 +298,12 @@ func downloadOnce(t pinnedTool, url, dest string, attempt int, logf func(string)
 		_ = os.RemoveAll(staging)
 		return fmt.Errorf("arquivo baixado não contém %s", t.ExeRel)
 	}
-	_ = os.RemoveAll(dest)
-	return os.Rename(staging, dest)
+	if !overlay {
+		_ = os.RemoveAll(dest)
+		return os.Rename(staging, dest)
+	}
+	defer os.RemoveAll(staging)
+	return copyTree(staging, dest)
 }
 
 // progressReader counts downloaded bytes, tracks activity for the
@@ -418,4 +452,24 @@ func cs2InLibrary(lib string) string {
 		return p
 	}
 	return ""
+}
+
+// copyTree copies every file under src over dest, creating folders
+// as needed and overwriting same-named files; other files in dest
+// are left untouched.
+func copyTree(src, dest string) error {
+	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dest, rel)
+		if info.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		return copyFile(path, target)
+	})
 }

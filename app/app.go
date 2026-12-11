@@ -171,12 +171,15 @@ func (a *App) findDemo(id string) (LibraryEntry, error) {
 	return LibraryEntry{}, fmt.Errorf("demo não encontrada na biblioteca")
 }
 
-// InstallTools downloads HLAE + FFmpeg (pinned, hash-checked).
+// InstallTools downloads HLAE + FFmpeg (pinned, hash-checked) and,
+// when the mirv_pov option is on, the fork DLL into its separate
+// folder (also pinned and hash-checked).
 // Only ever called from an explicit button in the UI.
 func (a *App) InstallTools() (SetupStatus, error) {
 	err := installTools(
 		func(line string) { a.emit("setup:log", line) },
 		func(p DownloadProgress) { a.emit("setup:progress", p) },
+		normalizeSettings(a.store.settings).MirvPov,
 	)
 	st := a.setupStatus()
 	a.emit("setup:changed", st)

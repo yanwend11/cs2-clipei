@@ -69,6 +69,17 @@ type Settings struct {
 	// cs2clipei_pov no console) como 2º -hookDllPath. Experimental, desligado
 	// por padrão; só reprodução de demo com -insecure.
 	PovPlugin bool `json:"povPlugin"`
+	// MirvPov: HUD POV de verdade via mirv_pov do fork aberto
+	// WangChuDi/advancedfx (AGPL-3.0-only, DLL baixada no setup com
+	// hash pinado, pasta separada tools/hlae-pov). Experimental,
+	// desligado por padrão; só demo com -insecure. Ligado, substitui
+	// o preset POV e o plugin próprio não é injetado.
+	MirvPov bool `json:"mirvPov"`
+	// MirvPovVoiceOff: desliga o roteamento de voz do time do
+	// mirv_pov (padrão do fork é "team": só a voz do time do
+	// jogador no áudio gravado). Invertido para o padrão (campo
+	// ausente em settings antigos) ser voz do time ligada.
+	MirvPovVoiceOff bool `json:"mirvPovVoiceOff"`
 }
 
 type ToolStatus struct {
@@ -83,6 +94,7 @@ type SetupStatus struct {
 	CS2      ToolStatus `json:"cs2"`
 	HLAE     ToolStatus `json:"hlae"`
 	FFmpeg   ToolStatus `json:"ffmpeg"`
+	MirvPov  ToolStatus `json:"mirvPov"`
 	DataDir  string     `json:"dataDir"`
 	ToolsDir string     `json:"toolsDir"`
 }

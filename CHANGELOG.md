@@ -5,6 +5,39 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.3.0] - 2026-12-11
+
+### Adicionado
+
+- **HUD POV (mirv_pov experimental)** — opção nova em Configurações
+  → Vídeo e HUD, **desligada por padrão**, que usa o `mirv_pov` do
+  fork aberto [WangChuDi/advancedfx](https://github.com/WangChuDi/advancedfx)
+  (baseado em MulNX_CS2, de Co1Swet) para HUD/radar/voz de POV de
+  verdade em demo GOTV: sem painéis de espectador, vida/munição/
+  loadout do jogador, radar de POV e voz só do time (configurável
+  para o áudio original da demo). Buy menu/scoreboard ficam
+  desligados. Análise aprovada pelo Yan em 2026-12-11: fork real e
+  ativo, binário compilado em CI pública a partir do código aberto,
+  fonte correspondente em cada release, sem sinais de malware na
+  inspeção estática.
+- **Licença AGPL-3.0-only respeitada no desenho**: a DLL do fork
+  nunca é embutida no executável/zip nem no repositório. O setup
+  baixa a prerelease-116 (commit `1426798be891`) direto do GitHub do
+  fork, com SHA-256 do zip pinado e conferido antes de extrair e
+  SHA-256 da DLL conferido depois e antes de cada sessão; os
+  arquivos de licença do zip ficam junto da DLL e a fonte
+  correspondente está linkada na UI, no LEIA-ME e no `job.log`.
+- **Pasta separada `tools/hlae-pov`**: cópia do HLAE oficial pinado
+  (2.193.2, release oficial vigente e compatível, com o snippet
+  `mirv_script_voice.js` que o mirv_pov carrega) + DLL do fork por
+  cima em `x64/`, sem tocar na instalação padrão `tools/hlae`.
+  Ligado, o plugin POV próprio não é injetado; o cfg liga
+  `mirv_pov 1` uma vez, após o spec lock pós-seek e antes do
+  primeiro `record start`, e `mirv_pov 0` no fim da sessão. Se o
+  download/hash falhar ou a sessão não gravar nada, o erro manda
+  desligar a opção e usar o caminho padrão. Desligado, cfg e linha
+  de lançamento são idênticos aos de antes (travado por teste).
+
 ## [0.2.3] - 2026-12-11
 
 ### Corrigido

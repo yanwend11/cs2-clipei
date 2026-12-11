@@ -48,6 +48,28 @@ func cfgQuote(s string) string {
 // Limitation: the spectator player cards themselves have no reliable
 // convar; if they still appear, that is documented in the LEIA-ME.
 func hudCommands(s Settings) []string {
+	if s.MirvPov {
+		// mirv_pov (fork WangChuDi/advancedfx) gerencia a HUD/radar/
+		// CVars de POV e salva/restaura o estado ao desligar. Não
+		// reaplicar o preset de espectador por cima a cada record:
+		// os panelstyle de opacidade e os convars de radar/loadout
+		// brigariam com o estado que o fork restaura. Só o básico:
+		// cheats liberado, telemetria fora e o x-ray escolhido.
+		cmds := []string{"mirv_cvar_unlock_sv_cheats", "sv_cheats 1",
+			"cl_hud_telemetry_frametime_show 0",
+			"cl_hud_telemetry_ping_show 0",
+			"cl_hud_telemetry_net_misdelivery_show 0",
+			"cl_hud_telemetry_serverrecvmargin_graph_show 0",
+			"r_show_build_info 0",
+			"mirv_endofmatch 1",
+		}
+		if s.Xray {
+			cmds = append(cmds, "spec_show_xray 1")
+		} else {
+			cmds = append(cmds, "spec_show_xray 0")
+		}
+		return cmds
+	}
 	cmds := []string{"mirv_cvar_unlock_sv_cheats", "sv_cheats 1"}
 	// Spectator-only elements off in every preset: none of this is
 	// part of what the player saw.
@@ -163,14 +185,14 @@ func gpuEncoderCodec(encoder string) string {
 // NVIDIA card, old driver, session limit) otherwise only surfaces
 // as an empty record folder after a full CS2 session. Returns the
 // FFmpeg output tail on failure for the job log.
-func testGPUEncoder(ctx context.Context, encoder string) (bool, string) {
+func testGPUEncoder(ctx context.Context, encoder, ffmpegPath string) (bool, string) {
 	codec := gpuEncoderCodec(encoder)
 	if codec == "" {
 		return true, ""
 	}
 	tctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(tctx, hlaeFFmpegExe(),
+	cmd := exec.CommandContext(tctx, ffmpegPath,
 		"-hide_banner", "-loglevel", "error",
 		"-f", "lavfi", "-i", "testsrc=size=320x240:rate=1",
 		"-frames:v", "1", "-c:v", codec, "-f", "null", "-")
@@ -320,6 +342,9 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 
 	b.WriteString("// Gerado pelo cs2-clipei - gravacao de demo, nao usar em partida.\n")
 	fmt.Fprintf(&b, "// Sessao unica: %d clip(s), HUD %s, %dx%d@%d, %s.\n", len(sorted), s.HudPreset, s.Width, s.Height, s.FPS, s.DisplayMode)
+	if s.MirvPov {
+		b.WriteString("// HUD POV via mirv_pov (fork WangChuDi/advancedfx, AGPL-3.0-only).\n")
+	}
 	b.WriteString("echo CS2CLIPEI_CFG_START\n")
 	b.WriteString("mirv_cvar_unhide_all\n")
 	for _, c := range hud {
@@ -360,6 +385,7 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 	// travou o jogo. Nao consultar status no cfg ate haver mecanismo
 	// de registro comprovado.
 
+	mirvPovEnabled := false
 	for i, seq := range sorted {
 		seekTick := seq.StartTick - 256 // ~4s de margem p/ carregar e travar
 		if seekTick < 0 {
@@ -388,7 +414,23 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 		for _, t := range []int{low + 32, seq.StartTick - 2} {
 			if t > low && t < seq.StartTick {
 				prepareAt(t, nameCmd)
+				// mirv_pov: liga uma única vez, depois do primeiro
+				// spec lock pós-seek e antes do primeiro record
+				// start (o fork exige primeira pessoa no jogador
+				// desejado; seek/troca de alvo têm limpeza própria
+				// nele). Não repetir por clip: alguns efeitos só
+				// aplicam no ciclo mirv_pov 0 -> 1.
+				if s.MirvPov && i == 0 && t == low+32 && t >= 64 {
+					fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"%s\"\n", t, mirvPovEnableCommand(s))
+					mirvPovEnabled = true
+				}
 			}
+		}
+		if s.MirvPov && i == 0 && !mirvPovEnabled {
+			// Clip colado no início da demo: sem ponto pós-seek válido
+			// antes do record; liga no tick 64, após o spec lock
+			// inicial (a linha é agendada depois das do lock).
+			fmt.Fprintf(&b, "mirv_cmd addAtTick 64 \"%s\"\n", mirvPovEnableCommand(s))
 		}
 		fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"%s\"\n", seq.StartTick, nameCmd)
 		fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"echo CS2CLIPEI_CLIP_START %d; mirv_streams record start\"\n", seq.StartTick, i+1)
@@ -401,6 +443,10 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 			}
 			// Close clips: no seek, playback continues into the next.
 		} else {
+			if s.MirvPov {
+				// Desliga o POV (restaura estado/CVars) antes de sair.
+				endCmd += "; echo CS2CLIPEI_MIRV_POV_OFF; mirv_pov 0"
+			}
 			endCmd += "; demo_pause; quit"
 		}
 		fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"%s\"\n", seq.EndTick, endCmd)
@@ -599,6 +645,43 @@ func findConsoleLogLine(plan renderPlan, since time.Time, needle string) (line, 
 		}
 	}
 	return "", ""
+}
+
+// consoleLogLinesContaining returns up to max lines containing
+// needle (case-insensitive) from the freshest console.log of this
+// session. Used to surface mirv_pov's own console output (enable
+// banner, unsupported-build warnings) in the job log.
+func consoleLogLinesContaining(plan renderPlan, since time.Time, needle string, max int) []string {
+	type cand struct {
+		path string
+		mod  time.Time
+	}
+	var cands []cand
+	for _, c := range consoleLogCandidates(plan) {
+		if st, err := os.Stat(c); err == nil && st.Size() > 0 && !st.ModTime().Before(since.Add(-10*time.Second)) {
+			cands = append(cands, cand{c, st.ModTime()})
+		}
+	}
+	sort.Slice(cands, func(i, j int) bool { return cands[i].mod.After(cands[j].mod) })
+	for _, c := range cands {
+		b, err := os.ReadFile(c.path)
+		if err != nil {
+			continue
+		}
+		var out []string
+		for _, l := range strings.Split(string(b), "\n") {
+			if strings.Contains(strings.ToLower(l), strings.ToLower(needle)) {
+				out = append(out, strings.TrimSpace(l))
+				if len(out) > max {
+					out = out[len(out)-max:]
+				}
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	return nil
 }
 
 // hlaeArgs builds the HLAE customLoader command line that launches CS2
@@ -1124,7 +1207,31 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		return "", true
 	}
 	s := normalizeSettings(a.store.settings)
-	if err := ensureHlaeFFmpeg(); err != nil {
+	// mirv_pov experimental (v0.3.0): pasta separada tools/hlae-pov
+	// (HLAE oficial + DLL do fork WangChuDi/advancedfx). Se ainda não
+	// estiver instalada, instala agora (download com hash pinado);
+	// falha aqui não lança nada e manda desligar a opção — o caminho
+	// padrão continua intacto. Desligado: exe/hook idênticos aos de
+	// sempre.
+	hlaeExePath, hookDLL, hlaeFFmpegPath := hlaeExe(), hlaeHook(), hlaeFFmpegExe()
+	hlaeDir := filepath.Join(toolsDir(), "hlae")
+	if s.MirvPov {
+		if !mirvPovInstalled() {
+			a.jobLog(jobs[0], "HUD POV (mirv_pov experimental) ligado e ainda não instalado; instalando na pasta separada "+hlaePovDir()+" …")
+			if err := installMirvPov(func(line string) { a.jobLog(jobs[0], line) }, nil); err != nil {
+				failAll(fmt.Errorf("mirv_pov experimental: %w. Desligue a opção \"HUD POV (mirv_pov experimental)\" em Configurações e renderize de novo pelo caminho padrão", err))
+				return "", true
+			}
+		}
+		hlaeExePath, hookDLL, hlaeFFmpegPath = hlaePovExe(), hlaePovHook(), hlaePovFFmpegExe()
+		hlaeDir = hlaePovDir()
+		voice := "team (só a voz do time do jogador)"
+		if s.MirvPovVoiceOff {
+			voice = "off (roteamento original)"
+		}
+		a.jobLog(jobs[0], fmt.Sprintf("HUD POV (mirv_pov experimental) LIGADO: fork WangChuDi/advancedfx %s, DLL %s (SHA-256 %s, AGPL-3.0-only, fonte correspondente em %s). Pasta separada %s; plugin próprio NÃO injetado neste modo. Voz: %s; buy menu/scoreboard desligados. Só demo com -insecure; pode quebrar em updates do CS2 — se falhar, desligue a opção e renderize pelo caminho padrão.", mirvPovVersion, hookDLL, mirvPovDLLSHA256, mirvPovSourceURL, hlaePovDir(), voice))
+	}
+	if err := ensureFFmpegIn(hlaeDir); err != nil {
 		failAll(fmt.Errorf("FFmpeg do HLAE ausente e não consegui copiar: %w (sem ele a gravação não gera arquivo)", err))
 		return "", true
 	}
@@ -1133,7 +1240,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	// it up front and fall back to x264 with a clear log line
 	// instead of burning a whole CS2 session to find out.
 	if gpuEncoderCodec(s.Encoder) != "" {
-		if ok, why := testGPUEncoder(ctx, s.Encoder); !ok {
+		if ok, why := testGPUEncoder(ctx, s.Encoder, hlaeFFmpegPath); !ok {
 			a.jobLog(jobs[0], fmt.Sprintf("Encoder %s nao funcionou no pre-teste (%s); usando x264 (CPU) nesta sessao. Confira placa/driver ou troque o encoder em Configuracoes.", s.Encoder, why))
 			s.Encoder = "x264"
 		} else {
@@ -1166,7 +1273,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	}
 	a.jobLog(jobs[0], "Plano da sessão: "+plan.JobDir+" (cfg em "+plan.CfgPath+")")
 	a.jobLog(jobs[0], "Pasta de gravação (onde o HLAE escreve e o app coleta): "+plan.RecordDir+" (record name relativo no cfg: "+plan.RecordCfgPath+")")
-	a.jobLog(jobs[0], "FFmpeg do HLAE: "+hlaeFFmpegExe())
+	a.jobLog(jobs[0], "FFmpeg do HLAE: "+hlaeFFmpegPath)
 
 	if !tcpPortFree(vconsolePort) {
 		a.jobLog(jobs[0], fmt.Sprintf("Porta %d (VConsole do CS2) ocupada; aguardando liberar para não travar no diálogo VConComm…", vconsolePort))
@@ -1197,7 +1304,10 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	// continua sendo o caminho padrão.
 	pluginDLL := ""
 	var pluginLogAt int64
-	if s.PovPlugin {
+	if s.PovPlugin && s.MirvPov {
+		a.jobLog(jobs[0], "Plugin POV próprio ignorado nesta sessão: com o mirv_pov ligado, só a DLL do fork entra no CS2.")
+	}
+	if s.PovPlugin && !s.MirvPov {
 		path, hash, err := ensurePovPlugin()
 		if err != nil {
 			failAll(fmt.Errorf("plugin POV experimental: %w. Desligue a opção \"Plugin POV (experimental)\" em Configurações e renderize de novo", err))
@@ -1207,7 +1317,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		pluginLogAt = pluginLogOffset()
 		a.jobLog(jobs[0], fmt.Sprintf("Plugin POV experimental LIGADO (%s): %s (SHA-256 %s). Modo seguro: a DLL carrega e loga, sem chamar interfaces do jogo nem registrar comando (registro via ICvar deu AV e travou o jogo na 0.2.1); HUD nao muda.", povPluginVersion, path, hash))
 	}
-	args := hlaeArgs(hlaeHook(), pluginDLL, st.CS2.Path, plan.CfgRoot, s)
+	args := hlaeArgs(hookDLL, pluginDLL, st.CS2.Path, plan.CfgRoot, s)
 	a.jobLog(jobs[0], fmt.Sprintf("Lançando CS2 via HLAE uma única vez para %d clip(s) (somente demo, -insecure)…", len(plan.Sequences)))
 	// The HLAE loader normally exits right after injecting, but run
 	// it async anyway: monitoring/watchdogs must not depend on the
@@ -1215,7 +1325,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	// loader only exited when CS2 closed, nothing was monitored
 	// while the game sat open).
 	started := time.Now()
-	cmd := exec.Command(hlaeExe(), args...)
+	cmd := exec.Command(hlaeExePath, args...)
 	hideWindow(cmd)
 	loaderOut := &strings.Builder{}
 	cmd.Stdout = loaderOut
@@ -1409,6 +1519,13 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	if recs := recentRecordings(plan, started); len(recs) > 0 {
 		a.jobLog(jobs[0], "Arquivos de gravação recentes na pasta do CS2 (destino padrão do HLAE): "+strings.Join(recs, "; "))
 	}
+	if s.MirvPov {
+		if lines := consoleLogLinesContaining(plan, started, "mirv_pov", 15); len(lines) > 0 {
+			a.jobLog(jobs[0], "Linhas do mirv_pov no console.log:\n"+strings.Join(lines, "\n"))
+		} else {
+			a.jobLog(jobs[0], "Nenhuma linha mirv_pov no console.log desta sessão — o comando pode não ter executado (DLL não carregou ou demo não chegou ao ponto de ligar). Se o vídeo saiu com HUD de demo, desligue \"HUD POV (mirv_pov experimental)\" e renderize pelo caminho padrão, e envie o job.log + console.log.")
+		}
+	}
 	if pluginDLL != "" {
 		if lines := readPluginLogSince(pluginLogAt); len(lines) > 0 {
 			a.jobLog(jobs[0], "Plugin POV: DLL carregou no CS2 ✔ ("+strings.Join(lines, " | ")+")")
@@ -1427,6 +1544,9 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 				job.Error = watchdogErr.Error()
 			} else {
 				job.Error = err.Error() + " Veja console.log em " + plan.JobDir
+			}
+			if s.MirvPov && !sawAny {
+				job.Error += " A sessão com mirv_pov não gravou nada: desligue \"HUD POV (mirv_pov experimental)\" em Configurações e renderize de novo pelo caminho padrão (HLAE oficial), que continua funcionando."
 			}
 			a.jobLog(job, "Erro: "+job.Error)
 			a.setJobStatus(job, "error", job.Progress)

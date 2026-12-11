@@ -321,7 +321,7 @@ export default function App() {
 
             <section className="card">
               <h2>Setup</h2>
-              {[state.setup.cs2, state.setup.hlae, state.setup.ffmpeg].map((t) => (
+              {[state.setup.cs2, state.setup.hlae, state.setup.ffmpeg, state.setup.mirvPov].filter(Boolean).map((t) => (
                 <div key={t.name} className="tool">
                   <span className={t.installed ? 'ok' : 'missing'}>{t.installed ? '✓' : '○'}</span>
                   <div>
@@ -435,6 +435,20 @@ export default function App() {
                     <option value="0">Ocultar</option>
                   </select>
                 </label>
+                <label className="field">HUD POV (mirv_pov experimental)
+                  <select value={state.settings.mirvPov ? '1' : '0'}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, mirvPov: e.target.value === '1' } }))}>
+                    <option value="0">Desligado (padrão — preset POV do app)</option>
+                    <option value="1">Ligado — HUD/radar/voz de POV de verdade</option>
+                  </select>
+                </label>
+                <label className="field">Voz no mirv_pov
+                  <select value={state.settings.mirvPovVoiceOff ? 'off' : 'team'}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, mirvPovVoiceOff: e.target.value === 'off' } }))}>
+                    <option value="team">Só o time do jogador (padrão do mirv_pov)</option>
+                    <option value="off">Original da demo (sem roteamento)</option>
+                  </select>
+                </label>
                 <label className="field">Plugin POV (experimental)
                   <select value={state.settings.povPlugin ? '1' : '0'}
                     onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, povPlugin: e.target.value === '1' } }))}>
@@ -443,6 +457,7 @@ export default function App() {
                   </select>
                 </label>
               </div>
+              <p className="muted">HUD POV (mirv_pov experimental): usa o mirv_pov do fork aberto WangChuDi/advancedfx (baseado em MulNX_CS2), que troca a HUD de demo pela HUD/radar/voz de POV de verdade. É código de terceiros sob licença AGPL-3.0-only: ao ligar e salvar, rode o setup para o app baixar a DLL direto do GitHub do fork (hash SHA-256 conferido, pasta separada, sem tocar no HLAE oficial) — a fonte correspondente fica em github.com/WangChuDi/advancedfx/releases. Só reprodução de demo com -insecure, nunca em partida; pode quebrar com atualizações do CS2. Se algo falhar, desligue e renderize de novo pelo caminho padrão.</p>
               <p className="muted">Plugin POV experimental: injeta a DLL própria do cs2-clipei no CS2 (junto do HLAE) para, nas próximas etapas, trocar a HUD de demo pela do POV. Nesta etapa ela registra o comando cs2clipei_pov {'<0|1|status>'} no console do CS2 e guarda o estado — ainda não muda a HUD. Só funciona em reprodução de demo com -insecure, nunca em partida; pode quebrar com atualizações do CS2 e antivírus pode implicar com a DLL. Se algo falhar, desligue e renderize de novo.</p>
               <p className="muted">Resolução personalizada: largura/altura livres (ajustadas para números pares ao salvar). Modo janela grava na resolução escolhida sem tomar a tela toda. FPS/resolução maiores = arquivo e tempo de render maiores. Encoder de GPU só funciona se sua placa suportar; na dúvida, x264. Salve para aplicar.</p>
               <button className="primary" onClick={() => run('save', async () => {
