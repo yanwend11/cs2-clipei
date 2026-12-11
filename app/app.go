@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -271,7 +272,10 @@ func (a *App) startBatch(req BatchRenderRequest) ([]Job, error) {
 }
 
 // runBatch records every selected clip in ONE CS2/HLAE session
-// (user requirement), then optionally concatenates the finished MP4s.
+// (user requirement), muxes each take into an MP4 with audio, then
+// joins all clips into ONE video with audio (the main delivery;
+// individual clips stay in the output folder too). Raw takes are
+// deleted only after that final video validates.
 func (a *App) runBatch(ctx context.Context, cancel context.CancelFunc, entry LibraryEntry, req BatchRenderRequest, jobs []*Job) {
 	defer cancel()
 	// One CS2 session at a time across all batches.
@@ -289,20 +293,32 @@ func (a *App) runBatch(ctx context.Context, cancel context.CancelFunc, entry Lib
 	for _, job := range jobs {
 		a.setJobStatus(job, "preparing", 5)
 	}
-	a.runBatchSession(ctx, jobs, req, entry)
+	recordDir, anyFailed := a.runBatchSession(ctx, jobs, req, entry)
 	if ctx.Err() != nil {
 		return
 	}
-	var outputs []string
-	for _, job := range jobs {
+	// Finished clips in demo order (start tick), not selection order.
+	type doneClip struct {
+		start  int
+		output string
+	}
+	var done []doneClip
+	for i, job := range jobs {
 		if job.Status == "done" && job.Output != "" {
-			outputs = append(outputs, job.Output)
+			done = append(done, doneClip{req.Sequences[i].StartTick, job.Output})
 		}
 	}
+	sort.Slice(done, func(i, j int) bool { return done[i].start < done[j].start })
+	outputs := make([]string, len(done))
+	for i, d := range done {
+		outputs[i] = d.output
+	}
+
+	concatOK := true
 	if req.Concat && len(outputs) > 1 {
 		job := &Job{
 			ID:        fmt.Sprintf("job-%d-concat", time.Now().UnixNano()),
-			Title:     fmt.Sprintf("%s · %s · vídeo único (%d clips)", entry.Summary.Map, req.PlayerName, len(outputs)),
+			Title:     fmt.Sprintf("%s · %s · vídeo único com todos os clips (%d, com áudio)", entry.Summary.Map, req.PlayerName, len(outputs)),
 			Status:    "encoding",
 			CreatedAt: time.Now().Format(time.RFC3339),
 			Logs:      []string{},
@@ -312,16 +328,29 @@ func (a *App) runBatch(ctx context.Context, cancel context.CancelFunc, entry Lib
 		a.jobs = append([]*Job{job}, a.jobs...)
 		a.mu.Unlock()
 		a.emit("job:changed", *job)
+		a.setJobStatus(job, "encoding", 10)
 		out, err := a.concatOutputs(ctx, job, outputs, entry.Summary.Map, req.PlayerName)
 		if err != nil {
-			job.Error = err.Error()
-			a.jobLog(job, "Erro: "+err.Error())
+			concatOK = false
+			job.Error = err.Error() + " Os clips individuais com áudio estão na pasta de saída."
+			a.jobLog(job, "Erro: "+job.Error)
 			a.setJobStatus(job, "error", job.Progress)
 		} else {
 			job.Output = out
 			a.setJobStatus(job, "done", 100)
 		}
 		a.writeJobLog(job)
+	}
+	// Raw takes (video.mp4 + audio.wav per clip) only go away once
+	// the final delivery is validated; on any failure they stay as
+	// evidence / manual-recovery material.
+	if recordDir != "" {
+		if concatOK && !anyFailed {
+			_ = os.RemoveAll(recordDir)
+		} else {
+			a.jobLog(jobs[0], "Takes brutos mantidos para diagnóstico: "+recordDir)
+			a.writeJobLog(jobs[0])
+		}
 	}
 }
 

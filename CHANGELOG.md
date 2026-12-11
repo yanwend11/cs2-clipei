@@ -5,6 +5,34 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.1.6] - 2026-12-11
+
+### Adicionado
+
+- **Vídeo único com todos os clips, com áudio** — pedido do teste
+  real: o HLAE grava cada take como `video.mp4` (sem som) +
+  `audio.wav` separados. Agora cada clip é entregue como **um MP4
+  com áudio AAC** (mux automático; se o WAV vier um pouco mais curto
+  ou mais longo que o vídeo, o áudio é completado/cortado na duração
+  do vídeo, sem truncar a imagem; se não houver WAV, entra uma trilha
+  silenciosa para o clip nunca sair mudo nem quebrar a junção). Ao
+  final do batch, com a opção **"vídeo único com todos os clips (com
+  áudio)"** marcada (padrão), o app gera automaticamente
+  `cs2-clipei-<mapa>-<jogador>-<data>.mp4` na pasta de saída, com
+  todos os clips na ordem da demo. Os clips individuais com áudio
+  continuam na pasta também.
+
+### Corrigido
+
+- **Junção dos clips validada, com fallback** — a concatenação tenta
+  stream-copy e valida o resultado com ffprobe (duração ≈ soma dos
+  clips e trilha de áudio presente); se não validar, re-encoda com
+  os settings escolhidos (e com x264 como último recurso). O vídeo
+  final só aparece na pasta de saída depois de validado, a Fila
+  mostra o progresso das etapas de mux/concat, e os takes brutos só
+  são apagados após a entrega final validada — em caso de falha eles
+  ficam guardados para diagnóstico/recuperação manual.
+
 ## [0.1.5] - 2026-12-11
 
 ### Corrigido

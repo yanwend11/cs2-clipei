@@ -64,7 +64,25 @@ var pinnedFFmpeg = pinnedTool{
 
 func hlaeExe() string   { return filepath.Join(toolsDir(), "hlae", pinnedHLAE.ExeRel) }
 func hlaeHook() string  { return filepath.Join(toolsDir(), "hlae", "x64", "AfxHookSource2.dll") }
-func ffmpegExe() string { return filepath.Join(toolsDir(), "ffmpeg", pinnedFFmpeg.ExeRel) }
+func ffmpegExe() string {
+	if v := os.Getenv("CS2CLIPEI_FFMPEG"); v != "" {
+		return v
+	}
+	return filepath.Join(toolsDir(), "ffmpeg", pinnedFFmpeg.ExeRel)
+}
+
+// ffprobeExe sits next to ffmpeg.exe in the gyan.dev essentials build;
+// used to validate muxed/concatenated outputs (duration + audio stream).
+func ffprobeExe() string {
+	if v := os.Getenv("CS2CLIPEI_FFPROBE"); v != "" {
+		return v
+	}
+	name := "ffprobe"
+	if strings.HasSuffix(strings.ToLower(ffmpegExe()), ".exe") {
+		name = "ffprobe.exe"
+	}
+	return filepath.Join(filepath.Dir(ffmpegExe()), name)
+}
 
 func fileExists(p string) bool {
 	st, err := os.Stat(p)

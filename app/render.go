@@ -581,20 +581,21 @@ func sanitizeFilename(s string) string {
 // findRecorded locates the recorded MP4 (direct FFmpeg preset), any TGA
 // frames (fallback) and the WAV under recordDir.
 func findRecorded(recordDir string) (mp4 string, frames []string, wav string) {
+	var mp4Size, wavSize int64
 	_ = filepath.Walk(recordDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() {
 			return nil
 		}
 		switch strings.ToLower(filepath.Ext(path)) {
 		case ".mp4":
-			if info.Size() > 0 && mp4 == "" {
-				mp4 = path
+			if info.Size() > mp4Size {
+				mp4, mp4Size = path, info.Size()
 			}
 		case ".tga":
 			frames = append(frames, path)
 		case ".wav":
-			if wav == "" && info.Size() > 0 {
-				wav = path
+			if info.Size() > wavSize {
+				wav, wavSize = path, info.Size()
 			}
 		}
 		return nil
@@ -614,14 +615,30 @@ func recordedBytes(recordDir string) int64 {
 	return total
 }
 
-// muxArgs combines the recorded MP4 video with the WAV audio.
+// audioArgs is the uniform audio encoding for every delivered clip:
+// AAC stereo 48 kHz, padded with silence (apad) and cut at the video
+// length (-shortest). The HLAE WAV (startmovie) can be a little
+// shorter or longer than the video; apad+-shortest keeps the clip at
+// exactly the video duration without truncating the picture, and the
+// uniform format is what lets the batch concat stream-copy.
+func audioArgs() []string {
+	return []string{"-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2", "-af", "apad", "-shortest"}
+}
+
+// muxArgs combines the recorded MP4 video (no audio: the HLAE preset
+// writes video.mp4) with the WAV audio into ONE MP4 with sound. When
+// HLAE produced no WAV, a silent AAC track is generated instead, so a
+// delivered clip never comes out mute-and-separate and every clip in
+// the batch has the same streams for concatenation.
 func muxArgs(mp4, wav, output string) []string {
 	args := []string{"-y", "-i", mp4}
 	if wav != "" {
-		args = append(args, "-i", wav, "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest")
+		args = append(args, "-i", wav)
 	} else {
-		args = append(args, "-c", "copy")
+		args = append(args, "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000")
 	}
+	args = append(args, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy")
+	args = append(args, audioArgs()...)
 	return append(args, "-movflags", "+faststart", output)
 }
 
@@ -631,12 +648,13 @@ func encodeArgs(listPath, wav, output string, s Settings) []string {
 	args := []string{"-y", "-r", strconv.Itoa(s.FPS), "-f", "concat", "-safe", "0", "-i", listPath}
 	if wav != "" {
 		args = append(args, "-i", wav)
+	} else {
+		args = append(args, "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000")
 	}
+	args = append(args, "-map", "0:v:0", "-map", "1:a:0")
 	args = append(args, strings.Fields(encoderPreset(s))...)
 	args = append(args, "-r", strconv.Itoa(s.FPS))
-	if wav != "" {
-		args = append(args, "-c:a", "aac", "-b:a", "160k", "-shortest")
-	}
+	args = append(args, audioArgs()...)
 	args = append(args, "-movflags", "+faststart", output)
 	return args
 }
@@ -649,10 +667,98 @@ func writeConcatList(frames []string, listPath string) error {
 	return os.WriteFile(listPath, []byte(b.String()), 0o644)
 }
 
-// concatOutputs joins finished clip MP4s into one video (stream copy:
-// same encoder settings for every clip in the batch).
+// mediaInfo is what ffprobe reports about a finished MP4.
+type mediaInfo struct {
+	duration float64
+	hasVideo bool
+	hasAudio bool
+}
+
+// probeMedia validates a finished file: duration and stream presence.
+// ffprobe ships next to ffmpeg.exe in the pinned essentials build.
+func probeMedia(ctx context.Context, path string) (mediaInfo, error) {
+	var info mediaInfo
+	cmd := exec.CommandContext(ctx, ffprobeExe(), "-v", "error",
+		"-show_entries", "stream=codec_type", "-show_entries", "format=duration",
+		"-of", "default=noprint_wrappers=1", path)
+	hideWindow(cmd)
+	b, err := cmd.Output()
+	if err != nil {
+		return info, fmt.Errorf("ffprobe em %s: %w", filepath.Base(path), err)
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case line == "codec_type=video":
+			info.hasVideo = true
+		case line == "codec_type=audio":
+			info.hasAudio = true
+		case strings.HasPrefix(line, "duration="):
+			info.duration, _ = strconv.ParseFloat(strings.TrimPrefix(line, "duration="), 64)
+		}
+	}
+	return info, nil
+}
+
+// runFFmpeg runs one FFmpeg command, logging the command and the tail
+// of its output on failure so the job.log is conclusive.
+func (a *App) runFFmpeg(ctx context.Context, job *Job, what string, args []string) error {
+	a.jobLog(job, what+": ffmpeg "+strings.Join(args, " "))
+	cmd := exec.CommandContext(ctx, ffmpegExe(), args...)
+	hideWindow(cmd)
+	if b, err := cmd.CombinedOutput(); err != nil {
+		a.jobLog(job, "FFmpeg: "+tailLines(string(b), 20))
+		return fmt.Errorf("%s falhou: %w", what, err)
+	}
+	return nil
+}
+
+// validateOutput probes a finished MP4 and checks it has video+audio
+// and (when expected > 0) roughly the expected duration. A missing
+// ffprobe only logs a warning — the file was still produced.
+func (a *App) validateOutput(ctx context.Context, job *Job, path string, expected float64) error {
+	info, err := probeMedia(ctx, path)
+	if err != nil {
+		a.jobLog(job, "Aviso: não consegui validar "+filepath.Base(path)+" com ffprobe ("+err.Error()+"); mantendo o arquivo.")
+		return nil
+	}
+	a.jobLog(job, fmt.Sprintf("Validação %s: %.1fs, vídeo=%v, áudio=%v", filepath.Base(path), info.duration, info.hasVideo, info.hasAudio))
+	if !info.hasVideo || !info.hasAudio || info.duration <= 0 {
+		return fmt.Errorf("%s inválido (duração %.1fs, vídeo=%v, áudio=%v)", filepath.Base(path), info.duration, info.hasVideo, info.hasAudio)
+	}
+	if expected > 0 {
+		tol := 1.5 + expected*0.05
+		if info.duration < expected-tol || info.duration > expected+tol {
+			return fmt.Errorf("%s com duração %.1fs, esperado ~%.1fs", filepath.Base(path), info.duration, expected)
+		}
+	}
+	return nil
+}
+
+func concatArgs(listPath, output string, s Settings, streamCopy bool) []string {
+	args := []string{"-y", "-f", "concat", "-safe", "0", "-i", listPath, "-map", "0:v:0", "-map", "0:a:0"}
+	if streamCopy {
+		args = append(args, "-c", "copy")
+	} else {
+		args = append(args, strings.Fields(encoderPreset(s))...)
+		args = append(args, "-r", strconv.Itoa(s.FPS), "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2")
+	}
+	return append(args, "-movflags", "+faststart", output)
+}
+
+// concatOutputs joins the finished clips (already muxed with audio,
+// in demo order) into ONE video in the output folder — the main
+// delivery. Stream copy first (same encoder settings for every clip);
+// if that fails or the result does not validate (duration ≈ sum of
+// clips, audio present), re-encode with the chosen settings, then
+// with x264 as last resort. Written to a temp file and only renamed
+// after validation, so a failed concat never leaves a broken video
+// looking like the final delivery.
 func (a *App) concatOutputs(ctx context.Context, job *Job, outputs []string, mapName, playerName string) (string, error) {
 	s := normalizeSettings(a.store.settings)
+	if err := os.MkdirAll(s.OutputDir, 0o755); err != nil {
+		return "", err
+	}
 	listPath := filepath.Join(dataDir(), "jobs", job.ID, "concat.txt")
 	if err := os.MkdirAll(filepath.Dir(listPath), 0o755); err != nil {
 		return "", err
@@ -660,16 +766,52 @@ func (a *App) concatOutputs(ctx context.Context, job *Job, outputs []string, map
 	if err := writeConcatList(outputs, listPath); err != nil {
 		return "", err
 	}
-	out := filepath.Join(s.OutputDir, fmt.Sprintf("%s_%s_completo.mp4", sanitizeFilename(mapName), sanitizeFilename(playerName)))
-	a.jobLog(job, fmt.Sprintf("Concatenando %d clips em %s…", len(outputs), out))
-	cmd := exec.CommandContext(ctx, ffmpegExe(), "-y", "-f", "concat", "-safe", "0", "-i", listPath, "-c", "copy", "-movflags", "+faststart", out)
-	hideWindow(cmd)
-	if b, err := cmd.CombinedOutput(); err != nil {
-		a.jobLog(job, "FFmpeg: "+tailLines(string(b), 20))
-		return "", fmt.Errorf("concatenação falhou: %w", err)
+	expected := 0.0
+	for _, o := range outputs {
+		if info, err := probeMedia(ctx, o); err == nil {
+			expected += info.duration
+		}
 	}
-	a.jobLog(job, "Vídeo único pronto: "+out)
-	return out, nil
+	out := filepath.Join(s.OutputDir, fmt.Sprintf("cs2-clipei-%s-%s-%s.mp4",
+		sanitizeFilename(mapName), sanitizeFilename(playerName), time.Now().Format("2006-01-02_1504")))
+	tmp := out + ".tmp.mp4"
+	a.jobLog(job, fmt.Sprintf("Juntando %d clips (com áudio) em um vídeo único: %s", len(outputs), out))
+
+	attempts := []struct {
+		what string
+		args []string
+	}{
+		{"Concat (stream copy)", concatArgs(listPath, tmp, s, true)},
+		{"Concat (re-encode " + s.Encoder + ")", concatArgs(listPath, tmp, s, false)},
+	}
+	if s.Encoder != "x264" {
+		sx := s
+		sx.Encoder = "x264"
+		attempts = append(attempts, struct {
+			what string
+			args []string
+		}{"Concat (re-encode x264)", concatArgs(listPath, tmp, sx, false)})
+	}
+	var lastErr error
+	for i, att := range attempts {
+		a.setJobStatus(job, "encoding", 30+i*25)
+		if err := a.runFFmpeg(ctx, job, att.what, att.args); err != nil {
+			lastErr = err
+			continue
+		}
+		if err := a.validateOutput(ctx, job, tmp, expected); err != nil {
+			a.jobLog(job, "Vídeo único não validou ("+err.Error()+"); tentando o próximo método…")
+			lastErr = err
+			continue
+		}
+		if err := os.Rename(tmp, out); err != nil {
+			return "", err
+		}
+		a.jobLog(job, "Vídeo único pronto (todos os clips, com áudio): "+out)
+		return out, nil
+	}
+	_ = os.Remove(tmp)
+	return "", fmt.Errorf("não consegui gerar o vídeo único: %w", lastErr)
 }
 
 // collectConsoleLog copies the CS2 console.log (from -condebug) into
@@ -731,29 +873,15 @@ func recentRecordings(plan renderPlan, since time.Time) []string {
 	return found
 }
 
-// finalizeClip muxes/encodes one recorded clip folder into its MP4.
+// finalizeClip muxes/encodes one recorded take folder (video.mp4
+// without sound + audio.wav, as HLAE writes them) into ONE MP4 with
+// audio in the output folder. Written to a temp file and renamed only
+// after ffprobe validation (audio stream present), so the output
+// folder never holds a half-written or mute clip as the final result.
 func (a *App) finalizeClip(ctx context.Context, job *Job, clipDir, outputPath string, s Settings) error {
 	mp4, frames, wav := findRecorded(clipDir)
 	a.jobLog(job, fmt.Sprintf("Gravação: mp4=%v, %d frames TGA, áudio=%v", mp4 != "", len(frames), wav != ""))
-	if mp4 != "" {
-		enc := exec.CommandContext(ctx, ffmpegExe(), muxArgs(mp4, wav, outputPath)...)
-		hideWindow(enc)
-		if b, err := enc.CombinedOutput(); err != nil {
-			a.jobLog(job, "FFmpeg: "+tailLines(string(b), 20))
-			return fmt.Errorf("FFmpeg falhou ao finalizar o MP4: %w", err)
-		}
-	} else if len(frames) > 0 {
-		listPath := filepath.Join(filepath.Dir(clipDir), filepath.Base(clipDir)+"-frames.txt")
-		if err := writeConcatList(frames, listPath); err != nil {
-			return err
-		}
-		enc := exec.CommandContext(ctx, ffmpegExe(), encodeArgs(listPath, wav, outputPath, s)...)
-		hideWindow(enc)
-		if b, err := enc.CombinedOutput(); err != nil {
-			a.jobLog(job, "FFmpeg: "+tailLines(string(b), 20))
-			return fmt.Errorf("FFmpeg falhou: %w", err)
-		}
-	} else {
+	if mp4 == "" && len(frames) == 0 {
 		found := []string{}
 		_ = filepath.Walk(clipDir, func(path string, info os.FileInfo, err error) error {
 			if err == nil && !info.IsDir() {
@@ -767,8 +895,37 @@ func (a *App) finalizeClip(ctx context.Context, job *Job, clipDir, outputPath st
 		}
 		return fmt.Errorf("nenhum vídeo gravado para este clip (encontrado em %s: %s)", clipDir, strings.Join(found, ", "))
 	}
+	if wav == "" {
+		a.jobLog(job, "Aviso: HLAE não gerou audio.wav para este clip; o MP4 sai com trilha de áudio silenciosa.")
+	}
+	if err := os.MkdirAll(filepath.Dir(outputPath), 0o755); err != nil {
+		return err
+	}
+	tmp := outputPath + ".tmp.mp4"
+	a.setJobStatus(job, "encoding", 80)
+	var err error
+	if mp4 != "" {
+		err = a.runFFmpeg(ctx, job, "Mux vídeo+áudio do clip", muxArgs(mp4, wav, tmp))
+	} else {
+		listPath := filepath.Join(filepath.Dir(clipDir), filepath.Base(clipDir)+"-frames.txt")
+		if err := writeConcatList(frames, listPath); err != nil {
+			return err
+		}
+		err = a.runFFmpeg(ctx, job, "Encode dos frames do clip", encodeArgs(listPath, wav, tmp, s))
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := a.validateOutput(ctx, job, tmp, 0); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, outputPath); err != nil {
+		return err
+	}
 	job.Output = outputPath
-	a.jobLog(job, "MP4 pronto: "+outputPath)
+	a.jobLog(job, "MP4 pronto (com áudio): "+outputPath)
 	return nil
 }
 
@@ -781,7 +938,10 @@ func (a *App) finalizeClip(ctx context.Context, job *Job, clipDir, outputPath st
 // 3 minutes, and a hard deadline bounds the whole session — on
 // watchdog kill, unfinished clips get a clear error instead of the
 // game hanging open.
-func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderRequest, entry LibraryEntry) {
+// Returns the raw-takes record dir and whether any clip failed; the
+// caller deletes the takes only after the single-video delivery is
+// validated (or immediately when no concat was requested).
+func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderRequest, entry LibraryEntry) (string, bool) {
 	st := a.setupStatus()
 	failAll := func(err error) {
 		for _, job := range jobs {
@@ -796,22 +956,22 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	}
 	if !st.CS2.Installed {
 		failAll(fmt.Errorf("CS2 não encontrado; confira o setup"))
-		return
+		return "", true
 	}
 	if !st.HLAE.Installed || !st.FFmpeg.Installed {
 		failAll(fmt.Errorf("HLAE/FFmpeg não instalados; rode o setup primeiro"))
-		return
+		return "", true
 	}
 	s := normalizeSettings(a.store.settings)
 	if err := ensureHlaeFFmpeg(); err != nil {
 		failAll(fmt.Errorf("FFmpeg do HLAE ausente e não consegui copiar: %w (sem ele a gravação não gera arquivo)", err))
-		return
+		return "", true
 	}
 	batchID := jobs[0].BatchID
 	plan, err := prepareBatchRender(batchID, entry.Summary.DemoPath, req.PlayerName, req.PlayerSteamID, req.PlayerEntityID, req.Sequences, s.OutputDir, entry.Summary.Map, st.CS2.Path, s)
 	if err != nil {
 		failAll(err)
-		return
+		return "", true
 	}
 	// Map sorted clip index -> job (by sequence ID).
 	jobBySeq := map[string]*Job{}
@@ -840,10 +1000,10 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		if !waitVConsolePortFree(ctx, 20*time.Second) {
 			if ctx.Err() != nil {
 				failAll(fmt.Errorf("cancelado pelo usuário"))
-				return
+				return plan.RecordDir, true
 			}
 			failAll(fmt.Errorf("a porta %d, que o CS2 usa para o VConsole, está ocupada por outro processo (pode ser o próprio cs2-clipei); feche e reabra o cs2-clipei e renderize de novo", vconsolePort))
-			return
+			return plan.RecordDir, true
 		}
 		a.jobLog(jobs[0], "Porta do VConsole liberada.")
 	}
@@ -856,7 +1016,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	before := cs2PIDs()
 	if len(before) > 0 {
 		failAll(fmt.Errorf("já existe um CS2 aberto; feche o CS2 e renderize de novo (a gravação precisa abrir a própria instância via HLAE)"))
-		return
+		return plan.RecordDir, true
 	}
 	args := hlaeArgs(hlaeHook(), st.CS2.Path, plan.CfgRoot, s)
 	a.jobLog(jobs[0], fmt.Sprintf("Lançando CS2 via HLAE uma única vez para %d clip(s) (somente demo, -insecure)…", len(plan.Sequences)))
@@ -873,7 +1033,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	cmd.Stderr = loaderOut
 	if err := cmd.Start(); err != nil {
 		failAll(fmt.Errorf("HLAE falhou ao lançar o CS2: %w", err))
-		return
+		return plan.RecordDir, true
 	}
 	loaderDone := make(chan error, 1)
 	go func() { loaderDone <- cmd.Wait() }()
@@ -922,7 +1082,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 				a.setJobStatus(job, "cancelled", job.Progress)
 				a.writeJobLog(job)
 			}
-			return
+			return plan.RecordDir, true
 		}
 		aliveNow := 0
 		for pid := range cs2PIDs() {
@@ -944,7 +1104,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 			} else {
 				failAll(fmt.Errorf("CS2 não abriu em 120s; confira o HLAE/CS2 e o log em %s", plan.JobDir))
 			}
-			return
+			return plan.RecordDir, true
 		}
 		for i := range plan.Sequences {
 			bytes := recordedBytes(plan.ClipDirs[i])
@@ -1015,9 +1175,10 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		}
 		a.writeJobLog(job)
 	}
-	// Keep the record folder when any clip failed: it is the primary
-	// evidence of what HLAE actually wrote (and where). Deleting it
-	// unconditionally destroyed that evidence on the v0.1.2 test.
+	// The raw takes are NOT deleted here: when any clip failed they
+	// are the primary evidence of what HLAE wrote, and even on success
+	// they are only removed after the single-video delivery validates
+	// (runBatch decides).
 	failed := false
 	for _, job := range jobs {
 		if job.Status == "error" {
@@ -1026,9 +1187,8 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	}
 	if failed {
 		a.jobLog(jobs[0], "Pasta de gravação mantida para diagnóstico: "+plan.RecordDir)
-	} else {
-		_ = os.RemoveAll(plan.RecordDir)
 	}
+	return plan.RecordDir, failed
 }
 
 func tailLines(s string, n int) string {

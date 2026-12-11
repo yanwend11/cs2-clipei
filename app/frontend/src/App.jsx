@@ -245,7 +245,7 @@ export default function App() {
                           <label className="inline-field">
                             <input type="checkbox" checked={!!state.settings.concat}
                               onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, concat: e.target.checked } }))} />
-                            vídeo único ao final
+                            vídeo único com todos os clips (com áudio)
                           </label>
                         </>
                       )}
