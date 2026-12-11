@@ -135,7 +135,7 @@ func TestFindConsoleLogLinePovResponse(t *testing.T) {
 	dir := t.TempDir()
 	plan := renderPlan{CfgRoot: dir}
 	logPath := filepath.Join(dir, "console.log")
-	content := "linha qualquer\ncs2clipei-pov 0.2.0: estado=off, etapa 2 (comando) - HUD ainda nao muda (registrado)\noutra linha\n"
+	content := "linha qualquer\ncs2clipei-pov 0.2.1: estado=off, etapa 2 (comando) - HUD ainda nao muda (registrado)\noutra linha\n"
 	if err := os.WriteFile(logPath, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -146,5 +146,29 @@ func TestFindConsoleLogLinePovResponse(t *testing.T) {
 	// Sessão "futura": o arquivo é anterior ao lançamento, não conta.
 	if line, _ := findConsoleLogLine(plan, time.Now().Add(2*time.Hour), povCommandResponseNeedle); line != "" {
 		t.Errorf("log antigo não deveria contar, achou %q", line)
+	}
+}
+
+// v0.2.1: GPU encoder preflight mapping (fallback to x264 happens in
+// runBatch when the test encode fails).
+func TestGPUEncoderCodec(t *testing.T) {
+	cases := map[string]string{"nvenc": "h264_nvenc", "amf": "h264_amf", "qsv": "h264_qsv", "x264": "", "": ""}
+	for in, want := range cases {
+		if got := gpuEncoderCodec(in); got != want {
+			t.Errorf("gpuEncoderCodec(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestKeysOfSorted(t *testing.T) {
+	got := keysOf(map[int]bool{308: true, 15192: true, 3864: true})
+	want := []int{308, 3864, 15192}
+	if len(got) != len(want) {
+		t.Fatalf("keysOf = %v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("keysOf = %v, want %v", got, want)
+		}
 	}
 }

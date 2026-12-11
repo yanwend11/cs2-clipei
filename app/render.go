@@ -145,6 +145,43 @@ func encoderPreset(s Settings) string {
 	}
 }
 
+// gpuEncoderCodec maps a settings encoder to its FFmpeg codec name.
+func gpuEncoderCodec(encoder string) string {
+	switch encoder {
+	case "nvenc":
+		return "h264_nvenc"
+	case "amf":
+		return "h264_amf"
+	case "qsv":
+		return "h264_qsv"
+	}
+	return ""
+}
+
+// testGPUEncoder encodes one synthetic frame with the chosen GPU
+// encoder using the HLAE FFmpeg. A broken/absent GPU encoder (no
+// NVIDIA card, old driver, session limit) otherwise only surfaces
+// as an empty record folder after a full CS2 session. Returns the
+// FFmpeg output tail on failure for the job log.
+func testGPUEncoder(ctx context.Context, encoder string) (bool, string) {
+	codec := gpuEncoderCodec(encoder)
+	if codec == "" {
+		return true, ""
+	}
+	tctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(tctx, hlaeFFmpegExe(),
+		"-hide_banner", "-loglevel", "error",
+		"-f", "lavfi", "-i", "testsrc=size=320x240:rate=1",
+		"-frames:v", "1", "-c:v", codec, "-f", "null", "-")
+	hideWindow(cmd)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return false, strings.TrimSpace(string(out)) + " (" + err.Error() + ")"
+	}
+	return true, ""
+}
+
 // estimateMB estimates the final MP4 size for the UI/log. Rough
 // bits-per-pixel model; only an estimate.
 func estimateMB(s Settings, seconds float64) float64 {
@@ -487,6 +524,18 @@ func consoleLogCandidates(plan renderPlan) []string {
 func consoleLogContains(plan renderPlan, substr string) bool {
 	for _, c := range consoleLogCandidates(plan) {
 		if b, err := os.ReadFile(c); err == nil && strings.Contains(string(b), substr) {
+			return true
+		}
+	}
+	return false
+}
+
+// consoleLogFresh reports whether any console.log candidate was
+// modified since the session launched — i.e. CS2 got far enough to
+// write its own log this session.
+func consoleLogFresh(plan renderPlan, since time.Time) bool {
+	for _, c := range consoleLogCandidates(plan) {
+		if st, err := os.Stat(c); err == nil && st.Size() > 0 && !st.ModTime().Before(since.Add(-10*time.Second)) {
 			return true
 		}
 	}
@@ -892,6 +941,15 @@ func (a *App) concatOutputs(ctx context.Context, job *Job, outputs []string, map
 	return "", fmt.Errorf("não consegui gerar o vídeo único: %w", lastErr)
 }
 
+func keysOf(m map[int]bool) []int {
+	out := make([]int, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Ints(out)
+	return out
+}
+
 // collectConsoleLog copies the CS2 console.log (from -condebug) into
 // the job folder and returns its tail plus where it was found. It
 // searches every real candidate location (see consoleLogCandidates)
@@ -1045,6 +1103,18 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		failAll(fmt.Errorf("FFmpeg do HLAE ausente e não consegui copiar: %w (sem ele a gravação não gera arquivo)", err))
 		return "", true
 	}
+	// GPU encoder preflight (v0.2.1): the first session that used
+	// NVENC died during startup and the encoder was a suspect; test
+	// it up front and fall back to x264 with a clear log line
+	// instead of burning a whole CS2 session to find out.
+	if gpuEncoderCodec(s.Encoder) != "" {
+		if ok, why := testGPUEncoder(ctx, s.Encoder); !ok {
+			a.jobLog(jobs[0], fmt.Sprintf("Encoder %s nao funcionou no pre-teste (%s); usando x264 (CPU) nesta sessao. Confira placa/driver ou troque o encoder em Configuracoes.", s.Encoder, why))
+			s.Encoder = "x264"
+		} else {
+			a.jobLog(jobs[0], fmt.Sprintf("Encoder %s aprovado no pre-teste.", s.Encoder))
+		}
+	}
 	batchID := jobs[0].BatchID
 	plan, err := prepareBatchRender(batchID, entry.Summary.DemoPath, req.PlayerName, req.PlayerSteamID, req.PlayerEntityID, req.Sequences, s.OutputDir, entry.Summary.Map, st.CS2.Path, s)
 	if err != nil {
@@ -1144,6 +1214,9 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	// left open in the menu). Track the set of new PIDs and only
 	// conclude CS2 exited after a grace period with none alive.
 	knownPIDs := map[int]bool{}
+	pidFirstSeen := map[int]time.Time{}
+	pidGoneLogged := map[int]bool{}
+	waitingReplacementLogged := false
 	var lastAlive time.Time
 	clipBytes := make([]int64, len(plan.Sequences))
 	clipStarted := make([]bool, len(plan.Sequences))
@@ -1159,8 +1232,14 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 				if out := strings.TrimSpace(loaderOut.String()); out != "" {
 					a.jobLog(jobs[0], "HLAE: "+out)
 				}
-				if loaderErr != nil && len(knownPIDs) == 0 {
-					a.jobLog(jobs[0], fmt.Sprintf("Loader do HLAE saiu com erro: %v (aguardando CS2 mesmo assim)", loaderErr))
+				// Always log how the loader exited (v0.2.1): in the
+				// 2026-12-11 08:59 failure the CS2 PID vanished during
+				// startup and the loader result was never recorded,
+				// leaving nothing to diagnose from.
+				if loaderErr != nil {
+					a.jobLog(jobs[0], fmt.Sprintf("Loader do HLAE terminou com erro apos %.0fs: %v (monitoramento continua)", time.Since(started).Seconds(), loaderErr))
+				} else {
+					a.jobLog(jobs[0], fmt.Sprintf("Loader do HLAE terminou OK apos %.0fs (injecao feita; monitoramento continua).", time.Since(started).Seconds()))
 				}
 			default:
 			}
@@ -1180,14 +1259,23 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 			return plan.RecordDir, true
 		}
 		aliveNow := 0
-		for pid := range cs2PIDs() {
+		currentPIDs := cs2PIDs()
+		for pid := range currentPIDs {
 			if before[pid] {
 				continue
 			}
 			aliveNow++
 			if !knownPIDs[pid] {
 				knownPIDs[pid] = true
-				a.jobLog(jobs[0], fmt.Sprintf("CS2 rodando (PID %d), carregando demo…", pid))
+				pidFirstSeen[pid] = time.Now()
+				waitingReplacementLogged = false
+				a.jobLog(jobs[0], fmt.Sprintf("CS2 rodando (PID %d) apos %.0fs, carregando demo…", pid, time.Since(started).Seconds()))
+			}
+		}
+		for pid := range knownPIDs {
+			if !currentPIDs[pid] && !pidGoneLogged[pid] {
+				pidGoneLogged[pid] = true
+				a.jobLog(jobs[0], fmt.Sprintf("Processo CS2 PID %d sumiu apos %.0fs de sessao (viveu ~%.0fs).", pid, time.Since(started).Seconds(), time.Since(pidFirstSeen[pid]).Seconds()))
 			}
 		}
 		if aliveNow > 0 {
@@ -1231,8 +1319,28 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		}
 		// Session over only when no new CS2 process has been alive
 		// for a grace period (bootstrap PID handoff, see above).
-		if len(knownPIDs) > 0 && aliveNow == 0 && time.Since(lastAlive) > 15*time.Second {
-			break
+		// v0.2.1: the initial grace is much longer. On 2026-12-11
+		// 08:59 the detected PID vanished during startup, no fresh
+		// console.log was written, and the old 15 s grace ended the
+		// session at 08:59:29 with "o jogo nem abriu" — also with
+		// the POV plugin OFF, so it was not a plugin crash. Before
+		// any recording/fresh console.log, wait up to 90 s for a
+		// replacement process (slow Steam/bootstrap handoff); once
+		// recording or logging, 15 s is enough. The monitor never
+		// kills CS2 on this path — it only concludes it exited.
+		grace := 15 * time.Second
+		if !sawAny && !consoleLogFresh(plan, started) {
+			grace = 90 * time.Second
+		}
+		if len(knownPIDs) > 0 && aliveNow == 0 {
+			if !waitingReplacementLogged {
+				waitingReplacementLogged = true
+				a.jobLog(jobs[0], fmt.Sprintf("Nenhum CS2 vivo no momento; aguardando processo substituto por ate %.0fs antes de concluir que o CS2 fechou (graca %s).", grace.Seconds(), map[bool]string{true: "inicial, sem gravacao/console.log novo", false: "pos-gravacao"}[grace > 15*time.Second]))
+			}
+			if time.Since(lastAlive) > grace {
+				a.jobLog(jobs[0], fmt.Sprintf("Concluindo sessao: nenhum CS2 vivo ha %.0fs (graca de %.0fs esgotada, PIDs vistos: %v, gravacao comecou: %v, console.log novo: %v). O monitoramento nao encerrou o jogo; ele saiu sozinho.", time.Since(lastAlive).Seconds(), grace.Seconds(), keysOf(knownPIDs), sawAny, consoleLogFresh(plan, started)))
+				break
+			}
 		}
 		if !sawAny && consoleLogContains(plan, "VConComm failed to listen") {
 			watchdogErr = fmt.Errorf("o CS2 não conseguiu abrir a porta %d do VConsole e mostrou um diálogo de erro; CS2 fechado pelo watchdog. Feche o diálogo se ele ainda estiver na tela e renderize de novo. Veja console.log em %s", vconsolePort, plan.JobDir)
@@ -1251,7 +1359,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		}
 		select {
 		case <-ctx.Done():
-		case <-time.After(2 * time.Second):
+		case <-time.After(1 * time.Second):
 		}
 	}
 	if tail, found := collectConsoleLog(plan, started); tail != "" {

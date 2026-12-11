@@ -5,6 +5,41 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.2.1] - 2026-12-11
+
+### Corrigido
+
+- **CS2 fechando durante a subida encerrava a sessão em ~16 s** — no
+  teste real de 2026-12-11 08:59, o PID detectado (308) sumiu
+  durante a inicialização, nenhum `console.log` novo foi escrito e a
+  graça de 15 s do monitoramento concluiu a sessão com erro ("o
+  jogo nem abriu"). Acontecia também com o plugin POV desligado, ou
+  seja, não era crash da DLL; e o monitoramento nunca matou o jogo
+  nesse caminho — ele saiu sozinho e o app desistiu cedo demais de
+  esperar um processo substituto. Agora, antes de qualquer gravação
+  ou `console.log` novo, a graça inicial é de **90 s**, com detecção
+  contínua de novos PIDs `cs2.exe`; depois que a gravação começa,
+  volta a 15 s. O `job.log` registra cada PID visto/sumido, como o
+  loader do HLAE terminou (sempre, com erro ou não) e o motivo de
+  concluir a sessão.
+- **Encoder GPU sem pré-teste** — a sessão que falhou era a primeira
+  com NVENC. Encoder GPU (NVENC/AMF/QSV) agora passa por um
+  pré-teste de encode de 1 frame com o FFmpeg do HLAE antes de
+  lançar o CS2; se falhar (placa/driver/limite de sessão), a sessão
+  usa x264 e o `job.log` explica, em vez de queimar uma sessão
+  inteira para descobrir.
+- **Inicialização do plugin POV defensiva (0.2.1)** — a DLL chamava
+  o ICvar a cada 250 ms desde o carregamento, de uma thread
+  estranha durante a inicialização do motor, e o log só tinha a
+  linha de carregamento quando algo morria no meio. Agora ela só
+  inicializa em `cs2.exe`, espera tier0+engine2+client carregados e
+  estáveis (sem tocar em interface nesse período), loga **cada
+  etapa** em `cs2clipei_pov.log` antes/depois de cada chamada ao
+  jogo, e cada chamada estrangeira roda sob guarda de exceção
+  (VEH+setjmp): exceção vira log + desistência do registro, nunca
+  crash. Sem `IsBadReadPtr`. A etapa 2 (comando responder no
+  console) continua aguardando validação no PC do Yan.
+
 ## [0.2.0] - 2026-12-11
 
 ### Adicionado

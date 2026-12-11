@@ -26,14 +26,14 @@ var povPluginDLL []byte
 // checked against the embedded bytes and against the extracted file
 // before every launch, so a corrupted/tampered DLL never gets
 // injected. Update it whenever plugin/build.sh regenerates the DLL.
-const povPluginSHA256 = "58746aa5d88e9d2e6b19b996a58e4ba2db65e1ef2efcf84c5b02c22eb0b3eee1"
+const povPluginSHA256 = "55dce63aadc4d47a629dcb6950242dd224c646983b7270200aed3747e6512b19"
 
-const povPluginVersion = "cs2clipei-pov 0.2.0 (etapa 2: comando)"
+const povPluginVersion = "cs2clipei-pov 0.2.1 (etapa 2: comando)"
 
 // povCommandResponseNeedle is the prefix of the plugin command's
 // console reply, searched in console.log after the session to
 // confirm cs2clipei_pov answered inside CS2.
-const povCommandResponseNeedle = "cs2clipei-pov 0.2.0: estado="
+const povCommandResponseNeedle = "cs2clipei-pov 0.2.1: estado="
 
 func povPluginDir() string {
 	return filepath.Join(toolsDir(), "plugin")

@@ -1,54 +1,56 @@
-// cs2clipei_pov — plugin POV do cs2-clipei (etapa 2: comando).
+// cs2clipei_pov — plugin POV do cs2-clipei (etapa 2: comando, 0.2.1).
 //
 // Injetado no CS2 como 2o -hookDllPath do HLAE customLoader (depois do
 // AfxHookSource2), somente em reproducao de demo com -insecure.
-// Etapa 1 (validada no PC do Yan) provou o carregamento. Nesta etapa
-// o plugin registra o comando de console `cs2clipei_pov <0|1|status>`
-// e guarda o estado ligado/desligado para a etapa 3 (HUD). Ainda NAO
-// muda a HUD.
+// Etapa 1 (validada) provou o carregamento. A etapa 2 registra o
+// comando `cs2clipei_pov <0|1|status>` e guarda o estado para a
+// etapa 3 (HUD). Ainda NAO muda a HUD.
 //
-// Mecanismo (pesquisado, implementacao nossa): o registro de comandos
-// no Source 2 atual e' handle-based via ICvar (interface
-// "VEngineCvar007" exportada por tier0.dll CreateInterface):
-//   ConCommandRef ICvar::RegisterConCommand(
-//       const ConCommandCreation_t& setup, uint64 nAdditionalFlags);
-// Layouts conferidos nos headers publicos do hl2sdk (branch cs2,
-// public/icvar.h, public/tier1/convar.h, public/tier1/utlvector.h,
-// public/tier1/utlvectormemory.h, public/appframework/IAppSystem.h).
-// O callback e' uma funcao C simples (FnCommandCallback_t), sem
-// vtable de interface cruzando a fronteira, entao o toolchain Zig
-// (mingw) basta — nao e' necessario MSVC nesta etapa.
+// 0.2.1 (hotfix): na v0.2.0 a thread de init chamava o ICvar a cada
+// 250 ms desde o DLL_PROCESS_ATTACH, ou seja, de uma thread estranha
+// durante a inicializacao do motor, antes de o sistema de cvars
+// estar pronto — e o "fail-closed" chamava FindConCommand("echo")
+// como teste, que e' justamente uma chamada estrangeira capaz de
+// derrubar o processo. O log da DLL so tinha a linha de
+// carregamento: morreu no meio, sem logar etapa nenhuma.
+// Agora:
+//   - so inicializa se o processo for cs2.exe;
+//   - espera tier0+engine2+client carregados e estaveis por 3 s e
+//     pelo menos 8 s desde o carregamento da DLL, sem tocar no
+//     ICvar nesse periodo (so GetModuleHandle);
+//   - loga CADA etapa imediatamente (arquivo aberto/fechado por
+//     linha = flush), antes e depois de cada chamada estrangeira;
+//   - cada chamada estrangeira (CreateInterface, FindConCommand,
+//     RegisterConCommand, Msg) roda sob guarda VEH+setjmp: uma
+//     excecao vira log + desistencia permanente, nao crash;
+//   - sem IsBadReadPtr (deprecado e capaz de faultar): VirtualQuery;
+//   - nao chama Msg no registro (so no callback do comando).
 //
-// Fail-closed: antes de registrar, validamos que a vtable do ICvar
-// aponta para dentro da imagem do tier0 e que FindConCommand("echo")
-// encontra um comando conhecido. Se qualquer checagem falhar, nada e'
-// registrado, o motivo vai para cs2clipei_pov.log e o jogo segue
-// normal (o app volta ao preset POV sem plugin).
+// Mecanismo: registro handle-based via ICvar ("VEngineCvar007" do
+// tier0.dll CreateInterface), layouts dos headers publicos do
+// hl2sdk (branch cs2). Callback e' funcao C simples, toolchain Zig
+// basta. Nenhum codigo de terceiros copiado.
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 
 #include <atomic>
+#include <csetjmp>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 
 namespace {
 
-constexpr const char* kVersion = "cs2clipei-pov 0.2.0 (etapa 2: comando)";
+constexpr const char* kVersion = "cs2clipei-pov 0.2.1 (etapa 2: comando)";
 constexpr const char* kInterfaceName = "CS2CLIPEI_POV_001";
 constexpr int kIfaceOk = 0;
 constexpr int kIfaceFailed = 1;
 
-// Indices na vtable do ICvar: IAppSystem tem 11 virtuais
-// (Connect..GetBuildType); depois, na ordem de public/icvar.h
-// (hl2sdk cs2): FindConVar=11 ... FindConCommand=17 ...
-// RegisterConCommand=42.
 constexpr int kVtableFindConCommand = 17;
 constexpr int kVtableRegisterConCommand = 42;
 constexpr uint16_t kInvalidCommandIndex = 0xFFFF;
-// FCVAR_CLIENTDLL (1<<3) | FCVAR_RELEASE (1<<19): comando de cliente,
-// visivel em build release (sem isso ele pode nascer oculto).
 constexpr uint64_t kCommandFlags = (1ull << 3) | (1ull << 19);
 
 class IPovPlugin {
@@ -66,17 +68,14 @@ PovPlugin g_plugin;
 HINSTANCE g_instance = nullptr;
 std::atomic<bool> g_enabled{false};
 std::atomic<bool> g_registered{false};
+std::atomic<bool> g_gaveUp{false};
 
-// Layouts minimos espelhados dos headers publicos (ver cabecalho).
-// ConCommandCreation_t : CVarCreationBase_t { nome, ajuda, flags }
-//   + ConCommandCallbackInfo_t { uniao de callback, bitfields }
-//   + CompletionCallbackInfo_t { uniao, bool }.
 struct ConCommandCreation {
     const char* name;
     const char* help;
     uint64_t flags;
-    void* callback;       // FnCommandCallback_t (funcao C simples)
-    uint8_t callbackKind; // bitfields: isInterface/isVoid/isContextLess = 0
+    void* callback;
+    uint8_t callbackKind;
     uint8_t reserved[7];
     void* completionCallback;
     bool completionIsInterface;
@@ -85,9 +84,6 @@ struct ConCommandCreation {
 static_assert(sizeof(ConCommandCreation) == 56, "ConCommandCreation_t layout");
 static_assert(offsetof(ConCommandCreation, callback) == 24, "callback offset");
 
-// CCommand: int m_nArgv0Size; CUtlVectorFixedGrowable<char,512> x2;
-// CUtlVectorFixedGrowable<char*,64> m_Args. Cada vetor fixo e'
-// { int m_Size; pad; T* m_pMemory; int alloc; int grow; T fixed[N] }.
 template <typename T, size_t N>
 struct FixedGrowable {
     int32_t size;
@@ -114,6 +110,8 @@ using MsgFn = void (*)(const char* fmt, ...);
 
 MsgFn g_msg = nullptr;
 
+// Log por linha com flush (abre, escreve, fecha): se o processo
+// morrer na chamada seguinte, a ultima etapa ja esta no arquivo.
 void LogLine(const char* text) {
     char dllPath[MAX_PATH] = {};
     DWORD n = GetModuleFileNameA(g_instance, dllPath, MAX_PATH);
@@ -129,9 +127,10 @@ void LogLine(const char* text) {
     char line[1024] = {};
     int len = std::snprintf(
         line, sizeof(line),
-        "%04d-%02d-%02d %02d:%02d:%02d %s (pid %lu)\r\n",
+        "%04d-%02d-%02d %02d:%02d:%02d.%03d %s (pid %lu)\r\n",
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
-        text, static_cast<unsigned long>(GetCurrentProcessId()));
+        st.wMilliseconds, text,
+        static_cast<unsigned long>(GetCurrentProcessId()));
     if (len <= 0) return;
     if (len >= static_cast<int>(sizeof(line))) len = static_cast<int>(sizeof(line)) - 1;
     HANDLE file = CreateFileA(logPath, FILE_APPEND_DATA, FILE_SHARE_READ,
@@ -140,32 +139,147 @@ void LogLine(const char* text) {
     if (file == INVALID_HANDLE_VALUE) return;
     DWORD written = 0;
     WriteFile(file, line, static_cast<DWORD>(len), &written, nullptr);
+    FlushFileBuffers(file);
     CloseHandle(file);
 }
 
-// Resposta do comando: vai para o console do CS2 (Msg do tier0, que
-// com -condebug cai no console.log que o app coleta) e para o log
-// da DLL. Texto ASCII de proposito, para casar no console.log.
+void LogFmt(const char* fmt, ...) {
+    char buf[768] = {};
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    LogLine(buf);
+}
+
+// ---- Guarda de excecao (VEH + setjmp) -----------------------------
+// O toolchain Zig/mingw nao tem __try/__except. Um handler vetorizado
+// instalado por nos captura AV/instrucao ilegal NA NOSSA thread
+// enquanto uma chamada estrangeira esta sob guarda e volta via
+// longjmp para o ponto de recuperacao. Fora da guarda, nao tocamos
+// em nada (CONTINUE_SEARCH).
+thread_local std::jmp_buf* g_guard = nullptr;
+thread_local volatile DWORD g_guardCode = 0;
+
+LONG WINAPI GuardHandler(EXCEPTION_POINTERS* info) {
+    if (g_guard == nullptr || info == nullptr ||
+        info->ExceptionRecord == nullptr) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    DWORD code = info->ExceptionRecord->ExceptionCode;
+    if (code != EXCEPTION_ACCESS_VIOLATION &&
+        code != EXCEPTION_ILLEGAL_INSTRUCTION &&
+        code != EXCEPTION_PRIV_INSTRUCTION &&
+        code != EXCEPTION_IN_PAGE_ERROR) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    g_guardCode = code;
+    std::longjmp(*g_guard, 1);
+    return EXCEPTION_CONTINUE_SEARCH; // inalcancavel
+}
+
+// Resultados das chamadas guardadas em globais: locais nao-volateis
+// modificados entre setjmp/longjmp tem valor indeterminado.
+void* g_callPtrResult = nullptr;
+uint64_t g_callU64Result = 0;
+
+bool GuardedCreateInterface(CreateInterfaceFn fn, const char* name) {
+    std::jmp_buf jb;
+    g_guard = &jb;
+    if (setjmp(jb) != 0) {
+        g_guard = nullptr;
+        LogFmt("EXCECAO 0x%08lx em CreateInterface(\"%s\") — desistindo do registro (fail-closed)",
+               static_cast<unsigned long>(g_guardCode), name);
+        return false;
+    }
+    g_callPtrResult = fn(name, nullptr);
+    g_guard = nullptr;
+    return true;
+}
+
+bool GuardedFind(FindConCommandFn fn, void* icvar, const char* name) {
+    std::jmp_buf jb;
+    g_guard = &jb;
+    if (setjmp(jb) != 0) {
+        g_guard = nullptr;
+        LogFmt("EXCECAO 0x%08lx em FindConCommand(\"%s\") — desistindo do registro (fail-closed)",
+               static_cast<unsigned long>(g_guardCode), name);
+        return false;
+    }
+    g_callU64Result = fn(icvar, name, false);
+    g_guard = nullptr;
+    return true;
+}
+
+bool GuardedRegister(RegisterConCommandFn fn, void* icvar,
+                     const ConCommandCreation* setup) {
+    std::jmp_buf jb;
+    g_guard = &jb;
+    if (setjmp(jb) != 0) {
+        g_guard = nullptr;
+        LogFmt("EXCECAO 0x%08lx em RegisterConCommand — desistindo do registro (fail-closed)",
+               static_cast<unsigned long>(g_guardCode));
+        return false;
+    }
+    g_callU64Result = fn(icvar, setup, 0);
+    g_guard = nullptr;
+    return true;
+}
+
+bool GuardedMsg(const char* text) {
+    std::jmp_buf jb;
+    g_guard = &jb;
+    if (setjmp(jb) != 0) {
+        g_guard = nullptr;
+        LogFmt("EXCECAO 0x%08lx em Msg do tier0 — resposta so no log da DLL",
+               static_cast<unsigned long>(g_guardCode));
+        g_msg = nullptr;
+        return false;
+    }
+    g_msg("%s\n", text);
+    g_guard = nullptr;
+    return true;
+}
+
 void PrintStatus(const char* note) {
     char line[512] = {};
     std::snprintf(line, sizeof(line),
-                  "cs2clipei-pov 0.2.0: estado=%s, etapa 2 (comando) - HUD ainda nao muda%s%s",
+                  "cs2clipei-pov 0.2.1: estado=%s, etapa 2 (comando) - HUD ainda nao muda%s%s",
                   g_enabled.load() ? "on" : "off",
                   note != nullptr ? " " : "",
                   note != nullptr ? note : "");
-    if (g_msg != nullptr) {
-        g_msg("%s\n", line);
-    }
     LogLine(line);
+    if (g_msg != nullptr) {
+        GuardedMsg(line);
+    }
 }
 
+// Leitura segura sem IsBadReadPtr: pagina commitada, legivel, sem
+// guard page. Continua sendo checagem pontual (TOCTOU), mas so
+// lemos memoria do proprio processo ja estabilizado.
 bool Readable(const void* ptr, size_t bytes) {
-    return ptr != nullptr && !IsBadReadPtr(ptr, bytes);
+    if (ptr == nullptr || bytes == 0) return false;
+    const uint8_t* p = static_cast<const uint8_t*>(ptr);
+    const uint8_t* end = p + bytes;
+    while (p < end) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (VirtualQuery(p, &mbi, sizeof(mbi)) == 0) return false;
+        if (mbi.State != MEM_COMMIT) return false;
+        DWORD prot = mbi.Protect & 0xFF;
+        if (prot == PAGE_NOACCESS || (mbi.Protect & PAGE_GUARD)) return false;
+        if (prot != PAGE_READONLY && prot != PAGE_READWRITE &&
+            prot != PAGE_WRITECOPY && prot != PAGE_EXECUTE_READ &&
+            prot != PAGE_EXECUTE_READWRITE && prot != PAGE_EXECUTE_WRITECOPY) {
+            return false;
+        }
+        const uint8_t* regionEnd =
+            static_cast<const uint8_t*>(mbi.BaseAddress) + mbi.RegionSize;
+        if (regionEnd <= p) return false;
+        p = regionEnd;
+    }
+    return true;
 }
 
-// Callback do comando: FnCommandCallback_t(const CCommandContext&,
-// const CCommand&). Lemos argc/argv do layout espelhado com checagens
-// defensivas; qualquer coisa estranha vira status, nunca crash.
 void CommandCallback(const void* /*context*/, const void* command) {
     const char* arg = nullptr;
     if (Readable(command, sizeof(CCommandLayout))) {
@@ -194,6 +308,7 @@ bool PointerInModule(const void* ptr, HMODULE module) {
     if (ptr == nullptr || module == nullptr) return false;
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(module);
     if (!Readable(dos, sizeof(*dos)) || dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
+    if (dos->e_lfanew <= 0 || dos->e_lfanew > 0x100000) return false;
     const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(
         reinterpret_cast<const uint8_t*>(module) + dos->e_lfanew);
     if (!Readable(nt, sizeof(*nt)) || nt->Signature != IMAGE_NT_SIGNATURE) return false;
@@ -209,79 +324,134 @@ void* VtableEntry(void* object, int index) {
     return vtable[index];
 }
 
-// Tenta registrar uma vez. Retorna true se registrou (ou ja estava),
-// false se ainda nao da (tier0/ICvar nao prontos) — o chamador tenta
-// de novo por um tempo. Falha definitiva tambem retorna false, mas
-// loga o motivo uma unica vez via `loggedFailure`.
-bool TryRegister(bool* loggedFailure) {
+bool ProcessIsCs2() {
+    char path[MAX_PATH] = {};
+    DWORD n = GetModuleFileNameA(nullptr, path, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return false;
+    const char* base = std::strrchr(path, '\\');
+    base = base != nullptr ? base + 1 : path;
+    LogFmt("init: processo=%s", base);
+    return _stricmp(base, "cs2.exe") == 0;
+}
+
+// Espera o motor subir sem tocar em nenhuma interface: so
+// GetModuleHandle. Pronto = tier0+engine2+client presentes e
+// estaveis por 3 s, e >= 8 s desde o carregamento da DLL.
+bool WaitEngineReady() {
+    const ULONGLONG start = GetTickCount64();
+    ULONGLONG stableSince = 0;
+    bool loggedWaiting = false;
+    while (GetTickCount64() - start < 120000) {
+        HMODULE tier0 = GetModuleHandleA("tier0.dll");
+        HMODULE engine2 = GetModuleHandleA("engine2.dll");
+        HMODULE client = GetModuleHandleA("client.dll");
+        ULONGLONG now = GetTickCount64();
+        if (tier0 != nullptr && engine2 != nullptr && client != nullptr) {
+            if (stableSince == 0) {
+                stableSince = now;
+                LogFmt("init: modulos presentes (tier0=%p engine2=%p client=%p), aguardando estabilizar",
+                       static_cast<void*>(tier0), static_cast<void*>(engine2),
+                       static_cast<void*>(client));
+            }
+            if (now - stableSince >= 3000 && now - start >= 8000) {
+                LogFmt("init: motor estavel apos %llu ms", now - start);
+                return true;
+            }
+        } else {
+            stableSince = 0;
+            if (!loggedWaiting) {
+                loggedWaiting = true;
+                LogFmt("init: aguardando modulos do motor (tier0=%p engine2=%p client=%p)",
+                       static_cast<void*>(tier0), static_cast<void*>(engine2),
+                       static_cast<void*>(client));
+            }
+        }
+        Sleep(500);
+    }
+    LogLine("init: motor nao estabilizou em 120 s — desistindo do registro (fail-closed)");
+    return false;
+}
+
+// Uma tentativa de registro, ja com o motor estavel. Cada chamada
+// estrangeira e' logada antes/depois e roda sob guarda.
+bool TryRegisterOnce() {
     HMODULE tier0 = GetModuleHandleA("tier0.dll");
-    if (tier0 == nullptr) return false;
+    if (tier0 == nullptr) {
+        LogLine("registro: tier0.dll sumiu — desistindo (fail-closed)");
+        return false;
+    }
     auto createInterface = reinterpret_cast<CreateInterfaceFn>(
         GetProcAddress(tier0, "CreateInterface"));
+    LogFmt("registro: tier0=%p CreateInterface=%p",
+           static_cast<void*>(tier0),
+           reinterpret_cast<void*>(createInterface));
     if (createInterface == nullptr) {
-        if (!*loggedFailure) {
-            *loggedFailure = true;
-            LogLine("comando NAO registrado: tier0.dll sem export CreateInterface (fail-closed)");
-        }
+        LogLine("registro: tier0 sem export CreateInterface — desistindo (fail-closed)");
         return false;
     }
     if (g_msg == nullptr) {
-        // Msg do tier0 (dbg.h), nome decorado MSVC; "Msg" puro como
-        // fallback. Sem Msg o comando ainda responde no log da DLL.
         g_msg = reinterpret_cast<MsgFn>(GetProcAddress(tier0, "?Msg@@YAXPEBDZZ"));
         if (g_msg == nullptr) {
             g_msg = reinterpret_cast<MsgFn>(GetProcAddress(tier0, "Msg"));
         }
+        if (g_msg != nullptr && !PointerInModule(reinterpret_cast<void*>(g_msg), tier0)) {
+            LogLine("registro: Msg resolvido fora do tier0 — ignorando Msg");
+            g_msg = nullptr;
+        }
+        LogFmt("registro: Msg=%p", reinterpret_cast<void*>(g_msg));
     }
-    void* icvar = createInterface("VEngineCvar007", nullptr);
-    if (icvar == nullptr) return false; // cvar system ainda nao subiu
-
+    LogLine("registro: chamando CreateInterface(\"VEngineCvar007\")");
+    if (!GuardedCreateInterface(createInterface, "VEngineCvar007")) return false;
+    void* icvar = g_callPtrResult;
+    LogFmt("registro: ICvar=%p", icvar);
+    if (icvar == nullptr || !Readable(icvar, sizeof(void*))) {
+        LogLine("registro: ICvar nulo/ilegivel — desistindo (fail-closed)");
+        return false;
+    }
     void* findPtr = VtableEntry(icvar, kVtableFindConCommand);
     void* registerPtr = VtableEntry(icvar, kVtableRegisterConCommand);
+    LogFmt("registro: vtable FindConCommand[%d]=%p RegisterConCommand[%d]=%p",
+           kVtableFindConCommand, findPtr,
+           kVtableRegisterConCommand, registerPtr);
     if (!PointerInModule(findPtr, tier0) || !PointerInModule(registerPtr, tier0)) {
-        if (!*loggedFailure) {
-            *loggedFailure = true;
-            LogLine("comando NAO registrado: vtable do ICvar fora do tier0.dll (assinatura nao bateu, fail-closed)");
-        }
+        LogLine("registro: vtable do ICvar fora do tier0 (assinatura nao bateu) — desistindo (fail-closed)");
         return false;
     }
     auto findCommand = reinterpret_cast<FindConCommandFn>(findPtr);
-    // Sanidade: um comando conhecido precisa existir antes de
-    // confiarmos no indice de registro.
-    uint64_t echoRef = findCommand(icvar, "echo", false);
+    LogLine("registro: chamando FindConCommand(\"echo\")");
+    if (!GuardedFind(findCommand, icvar, "echo")) return false;
+    uint64_t echoRef = g_callU64Result;
+    LogFmt("registro: FindConCommand(\"echo\") -> 0x%llx",
+           static_cast<unsigned long long>(echoRef));
     if (static_cast<uint16_t>(echoRef & 0xFFFF) == kInvalidCommandIndex) {
-        return false; // registry ainda vazio; tenta de novo
+        LogLine("registro: \"echo\" nao encontrado (registry ainda vazio?)");
+        return false; // chamador pode tentar de novo poucas vezes
     }
-    uint64_t existing = findCommand(icvar, "cs2clipei_pov", false);
-    if (static_cast<uint16_t>(existing & 0xFFFF) != kInvalidCommandIndex) {
+    LogLine("registro: chamando FindConCommand(\"cs2clipei_pov\")");
+    if (!GuardedFind(findCommand, icvar, "cs2clipei_pov")) return false;
+    if (static_cast<uint16_t>(g_callU64Result & 0xFFFF) != kInvalidCommandIndex) {
         g_registered.store(true);
-        LogLine("comando cs2clipei_pov ja estava registrado");
+        LogLine("registro: comando cs2clipei_pov ja estava registrado");
         return true;
     }
-
     ConCommandCreation setup{};
     setup.name = "cs2clipei_pov";
     setup.help = "cs2-clipei POV plugin (etapa 2): cs2clipei_pov <0|1|status>";
     setup.flags = kCommandFlags;
     setup.callback = reinterpret_cast<void*>(&CommandCallback);
     auto registerCommand = reinterpret_cast<RegisterConCommandFn>(registerPtr);
-    uint64_t ref = registerCommand(icvar, &setup, 0);
-    uint16_t index = static_cast<uint16_t>(ref & 0xFFFF);
+    LogLine("registro: chamando RegisterConCommand");
+    if (!GuardedRegister(registerCommand, icvar, &setup)) return false;
+    uint16_t index = static_cast<uint16_t>(g_callU64Result & 0xFFFF);
+    LogFmt("registro: RegisterConCommand -> indice %u", static_cast<unsigned>(index));
     if (index == kInvalidCommandIndex) {
-        if (!*loggedFailure) {
-            *loggedFailure = true;
-            LogLine("comando NAO registrado: RegisterConCommand retornou handle invalido (fail-closed)");
-        }
+        LogLine("registro: handle invalido — desistindo (fail-closed)");
         return false;
     }
     g_registered.store(true);
-    char line[256] = {};
-    std::snprintf(line, sizeof(line),
-                  "comando cs2clipei_pov registrado (indice %u, Msg %s)",
-                  static_cast<unsigned>(index),
-                  g_msg != nullptr ? "ok" : "indisponivel, resposta so no log");
-    LogLine(line);
-    PrintStatus("(registrado)");
+    LogFmt("comando cs2clipei_pov registrado (indice %u, Msg %s)",
+           static_cast<unsigned>(index),
+           g_msg != nullptr ? "ok" : "indisponivel, resposta so no log");
     return true;
 }
 
@@ -289,15 +459,31 @@ DWORD WINAPI InitThread(LPVOID) {
     char line[256] = {};
     std::snprintf(line, sizeof(line), "plugin carregado: %s", kVersion);
     LogLine(line);
-    bool loggedFailure = false;
-    // A DLL entra antes do cliente inicializar; espera o sistema de
-    // cvars subir (ate ~2 min) sem bloquear o jogo.
-    for (int attempt = 0; attempt < 480 && !g_registered.load(); ++attempt) {
-        if (TryRegister(&loggedFailure)) break;
-        Sleep(250);
+    if (!ProcessIsCs2()) {
+        LogLine("init: processo nao e cs2.exe (bootstrap/transitorio?) — nao inicializando");
+        return 0;
     }
-    if (!g_registered.load() && !loggedFailure) {
-        LogLine("comando NAO registrado: ICvar nao ficou pronto a tempo (fail-closed, jogo segue normal)");
+    void* veh = AddVectoredExceptionHandler(1, GuardHandler);
+    LogFmt("init: guarda VEH %s", veh != nullptr ? "instalada" : "FALHOU");
+    if (veh == nullptr) {
+        LogLine("init: sem guarda de excecao nao registro nada (fail-closed)");
+        return 0;
+    }
+    if (!WaitEngineReady()) {
+        g_gaveUp.store(true);
+        return 0;
+    }
+    // Poucas tentativas espacadas, so se o registry ainda estava
+    // vazio; excecao ou assinatura errada desiste na hora (o log
+    // dentro de TryRegisterOnce diz o motivo).
+    for (int attempt = 1; attempt <= 3 && !g_registered.load(); ++attempt) {
+        LogFmt("init: tentativa de registro %d/3", attempt);
+        if (TryRegisterOnce()) break;
+        if (attempt < 3) Sleep(5000);
+    }
+    if (!g_registered.load()) {
+        g_gaveUp.store(true);
+        LogLine("init: comando NAO registrado; jogo segue normal com o preset sem plugin (fail-closed)");
     }
     return 0;
 }
