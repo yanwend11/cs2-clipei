@@ -18,6 +18,10 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.27.5"
+      - name: placeholders dos embeds (binários não versionados)
+        run: |
+          mkdir -p app/frontend/dist app/plugin app/skin
+          touch app/frontend/dist/.gitkeep app/plugin/cs2clipei_pov.dll app/skin/cs2clipei-skins.exe
       - name: go vet + test (app e core)
         run: |
           (cd app && go vet ./... && GOOS=windows go vet ./... && go test ./...)
