@@ -8,6 +8,8 @@ sequences-*.json
 
 # Binários e builds gerados
 *.exe
+*.dll
+*.pdb
 *.zip
 dist/
 app/build/bin/

@@ -15,6 +15,11 @@ GO="${GO:-go}"
 OUT="$DIST/cs2-clipei.exe"
 MIN_SIZE=16500000
 
+if [ ! -f "$APP/plugin/cs2clipei_pov.dll" ]; then
+  echo "ERRO: app/plugin/cs2clipei_pov.dll ausente — gere com plugin/build.sh (requer zig) antes do build do app." >&2
+  exit 1
+fi
+
 echo "==> Frontend"
 (cd "$APP/frontend" && npm run build)
 

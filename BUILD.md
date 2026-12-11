@@ -38,3 +38,19 @@ O `build.sh` falha se qualquer uma destas condições ocorrer:
 - frontend não embutido (`frontend/dist/assets` ausente do binário).
 
 Pré-requisitos: Go e Node/npm no PATH (ou `GO=/caminho/do/go ./build.sh`).
+
+## Plugin POV (DLL embutida)
+
+Desde a v0.1.9 o app embute a DLL do plugin POV
+(`app/plugin/cs2clipei_pov.dll`, via `go:embed`). O binário não é
+versionado: gere-o antes do build do app com
+
+```bash
+./plugin/build.sh   # requer zig (ver plugin/poc/README.md)
+./build.sh
+```
+
+O `build.sh` falha com mensagem clara se a DLL estiver ausente. Se o
+código do plugin mudar, atualize também o hash pinado
+`povPluginSHA256` em `app/plugin.go` (o teste
+`TestEnsurePovPluginExtractsAndVerifies` cobra isso).

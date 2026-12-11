@@ -5,6 +5,28 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.1.9] - 2026-12-11
+
+### Adicionado
+
+- **Plugin POV (experimental) — etapa 1: carregamento** — nova
+  opção em Configurações → Vídeo e HUD, **desligada por padrão**.
+  Ligada, o app injeta a DLL própria `cs2clipei_pov.dll` no CS2
+  como 2º `-hookDllPath` do HLAE (depois do AfxHookSource2, mesmo
+  caminho do `pov_plugin` do CS Chrono). Nesta etapa a DLL ainda
+  não muda a HUD: ela só registra o carregamento em
+  `cs2clipei_pov.log`, e o app confirma no log da Fila/`job.log`
+  ("Plugin POV: DLL carregou no CS2 ✔"). A DLL vai embutida no
+  executável, é extraída para
+  `%LOCALAPPDATA%\cs2-clipei\tools\plugin` na primeira utilização
+  e tem o SHA-256 conferido antes de cada lançamento. Código-fonte
+  em `plugin/` (plano em `plugin/PLAN.md`); próximas etapas: comando
+  no console e a troca da HUD de demo pela do POV. Avisos: só
+  reprodução de demo com `-insecure`, nunca partida; atualizações
+  do CS2 podem quebrar o plugin; DLL sem assinatura. Se falhar,
+  desligue a opção — sem o plugin o render funciona como antes
+  (linha de lançamento idêntica, travada por teste).
+
 ## [0.1.8] - 2026-12-11
 
 ### Corrigido

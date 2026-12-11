@@ -494,7 +494,7 @@ func consoleLogContains(plan renderPlan, substr string) bool {
 // are accepted by CS2 via the HLAE customLoader.
 // Per the official HLAE Interfaces wiki: parameters are case
 // sensitive; -noConfig avoids touching HLAE's own saved settings.
-func hlaeArgs(hookDLL, cs2Exe, cfgRoot string, s Settings) []string {
+func hlaeArgs(hookDLL, pluginDLL, cs2Exe, cfgRoot string, s Settings) []string {
 	display := "-fullscreen"
 	switch s.DisplayMode {
 	case "windowed":
@@ -503,13 +503,22 @@ func hlaeArgs(hookDLL, cs2Exe, cfgRoot string, s Settings) []string {
 		display = "-sw -noborder"
 	}
 	cmdLine := fmt.Sprintf("-steam -insecure +sv_lan 1 -console -condebug -novid %s -w %d -h %d -afxDisableSteamStorage +exec cs2clipei_render", display, s.Width, s.Height)
-	return []string{
+	args := []string{
 		"-customLoader", "-noGui", "-autoStart", "-noConfig",
 		"-hookDllPath", hookDLL,
+	}
+	// Plugin POV experimental (etapa 1): 2º -hookDllPath, depois do
+	// AfxHookSource2 — mesmo caminho do pov_plugin do CS Chrono.
+	// Com a opção desligada (pluginDLL == ""), a linha é idêntica à
+	// de antes do plugin existir.
+	if pluginDLL != "" {
+		args = append(args, "-hookDllPath", pluginDLL)
+	}
+	return append(args,
 		"-programPath", cs2Exe,
 		"-cmdLine", cmdLine,
-		"-addEnv", "USRLOCALCSGO=" + cfgRoot,
-	}
+		"-addEnv", "USRLOCALCSGO="+cfgRoot,
+	)
 }
 
 type renderPlan struct {
@@ -1044,7 +1053,23 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		failAll(fmt.Errorf("já existe um CS2 aberto; feche o CS2 e renderize de novo (a gravação precisa abrir a própria instância via HLAE)"))
 		return plan.RecordDir, true
 	}
-	args := hlaeArgs(hlaeHook(), st.CS2.Path, plan.CfgRoot, s)
+	// Plugin POV experimental (etapa 1): extrai/verifica a DLL e
+	// injeta como 2º -hookDllPath. Se a extração falhar, não lança
+	// nada e o erro manda desligar a opção — render sem plugin
+	// continua sendo o caminho padrão.
+	pluginDLL := ""
+	var pluginLogAt int64
+	if s.PovPlugin {
+		path, hash, err := ensurePovPlugin()
+		if err != nil {
+			failAll(fmt.Errorf("plugin POV experimental: %w. Desligue a opção \"Plugin POV (experimental)\" em Configurações e renderize de novo", err))
+			return plan.RecordDir, true
+		}
+		pluginDLL = path
+		pluginLogAt = pluginLogOffset()
+		a.jobLog(jobs[0], fmt.Sprintf("Plugin POV experimental LIGADO (%s): %s (SHA-256 %s). Etapa 1: só valida o carregamento, ainda não muda a HUD.", povPluginVersion, path, hash))
+	}
+	args := hlaeArgs(hlaeHook(), pluginDLL, st.CS2.Path, plan.CfgRoot, s)
 	a.jobLog(jobs[0], fmt.Sprintf("Lançando CS2 via HLAE uma única vez para %d clip(s) (somente demo, -insecure)…", len(plan.Sequences)))
 	// The HLAE loader normally exits right after injecting, but run
 	// it async anyway: monitoring/watchdogs must not depend on the
@@ -1193,6 +1218,13 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	}
 	if recs := recentRecordings(plan, started); len(recs) > 0 {
 		a.jobLog(jobs[0], "Arquivos de gravação recentes na pasta do CS2 (destino padrão do HLAE): "+strings.Join(recs, "; "))
+	}
+	if pluginDLL != "" {
+		if lines := readPluginLogSince(pluginLogAt); len(lines) > 0 {
+			a.jobLog(jobs[0], "Plugin POV: DLL carregou no CS2 ✔ ("+strings.Join(lines, " | ")+")")
+		} else {
+			a.jobLog(jobs[0], "Plugin POV: NENHUMA evidência de carregamento em "+povPluginLogPath()+" — a DLL pode não ter carregado (antivírus/atualização do CS2?). Se o render falhar, desligue \"Plugin POV (experimental)\" em Configurações e tente de novo; sem o plugin o render funciona como antes.")
+		}
 	}
 
 	// Finalize each clip; failures are per-clip, finished ones kept.
