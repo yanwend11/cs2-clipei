@@ -252,7 +252,7 @@ func postYoutubeToken(ctx context.Context, form url.Values) (oauthTokenResponse,
 		if msg == "" {
 			msg = out.Error
 		}
-		return out, fmt.Errorf("Google recusou o token (HTTP %d): %s", resp.StatusCode, msg)
+		return out, fmt.Errorf("google recusou o token (HTTP %d): %s", resp.StatusCode, msg)
 	}
 	return out, nil
 }
