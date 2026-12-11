@@ -25,6 +25,9 @@ type App struct {
 	renderSem chan struct{}
 	// ytPending é o fluxo OAuth do YouTube em andamento (loopback).
 	ytPending *ytAuthPending
+	// captureDir é a pasta da sessão de captura para vídeo em
+	// andamento (modo captura, v0.21.0).
+	captureDir string
 }
 
 func NewApp() *App {

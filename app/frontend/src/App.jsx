@@ -481,7 +481,7 @@ function FaceitPanel({ settings, onSettings, onImported }) {
               onChange={(e) => onSettings({ faceitNickname: e.target.value })} />
           </label>
           <label>API key client-side (só fica neste PC)
-            <input type="password" placeholder="Cole sua chave" value={settings.faceitApiKey || ''}
+            <input type="password" data-capture-hide placeholder="Cole sua chave" value={settings.faceitApiKey || ''}
               onChange={(e) => onSettings({ faceitApiKey: e.target.value })} />
           </label>
         </div>
@@ -839,11 +839,11 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
           : yt?.detail || 'Conecte sua conta para enviar direto do app.'}</p>
         <div className="nums">
           <label className="field">Client ID (seu projeto no Google Cloud)
-            <input type="text" autoComplete="off" value={settings.youtubeClientId || ''}
+            <input type="text" autoComplete="off" data-capture-hide value={settings.youtubeClientId || ''}
               onChange={(e) => onSettings({ youtubeClientId: e.target.value.trim() })} />
           </label>
           <label className="field">Client secret
-            <input type="password" autoComplete="off" value={settings.youtubeClientSecret || ''}
+            <input type="password" autoComplete="off" data-capture-hide value={settings.youtubeClientSecret || ''}
               onChange={(e) => onSettings({ youtubeClientSecret: e.target.value.trim() })} />
           </label>
         </div>
@@ -926,6 +926,8 @@ export default function App() {
   const [extraWeapons, setExtraWeapons] = useState([]) // slots de arma vazios adicionados
   const [killMapOpen, setKillMapOpen] = useState(false)
   const [roundFocus, setRoundFocus] = useState(0)
+  const [captureBusy, setCaptureBusy] = useState('')
+  const [captureResult, setCaptureResult] = useState(null)
 
   const refresh = async () => {
     const s = await api.getState()
@@ -1037,6 +1039,81 @@ export default function App() {
       setSetupError(String(e?.message || e))
     } finally {
       setBusy(''); setSetupProgress(null)
+    }
+  }
+
+  // Modo captura: fotografa as telas com os dados reais já
+  // carregados, para o vídeo de apresentação. Navega sozinho,
+  // pula tela vazia (avisando no manifesto), esconde credenciais
+  // e restaura aba/tamanho da janela ao final. Nada é enviado —
+  // só gera a pasta local.
+  const doPromoCapture = async () => {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+    const scrollMain = (top) => document.querySelector('.main')?.scrollTo({ top })
+    const scrollToEl = (sel) => document.querySelector(sel)
+      ?.scrollIntoView({ block: 'start' })
+    const prev = { view, configTab, killMapOpen }
+    const shots = []
+    const skipped = []
+    setCaptureResult(null)
+    setError('')
+    let prevSize = null
+    try {
+      await api.startPromoCapture()
+      document.body.classList.add('capture-mode')
+      prevSize = await api.windowSize().catch(() => null)
+      api.setWindowSize(1920, 1080)
+      await wait(700)
+
+      const shoot = async (screen, label, prepare, ready, skipReason) => {
+        setCaptureBusy(label)
+        await prepare()
+        await wait(900)
+        if (ready && !ready()) {
+          skipped.push({ screen, reason: skipReason })
+          return
+        }
+        shots.push(await api.capturePromoScreen(screen))
+      }
+
+      await shoot('biblioteca', 'Capturando Biblioteca…', async () => {
+        setView('biblioteca'); setKillMapOpen(false); await wait(150); scrollMain(0)
+      }, () => !!entry, 'nenhuma demo selecionada na Biblioteca')
+
+      await shoot('momentos', 'Capturando Momentos de kill…', async () => {
+        setView('biblioteca'); setKillMapOpen(true); await wait(1400)
+        scrollToEl('.killmap-card'); await wait(300)
+      }, () => !!entry && !!document.querySelector('.killmap'),
+      'sem demo com posições de kill para o radar')
+
+      await shoot('downloads', 'Capturando Downloads…', async () => {
+        setView('downloads'); await wait(300); scrollToEl('.match-grid')
+      }, () => !!document.querySelector('.match-card'),
+      'partidas da FACEIT não listadas (liste antes de capturar)')
+
+      await shoot('skins', 'Capturando Skins…', async () => {
+        setView('config'); setConfigTab('skins'); await wait(300); scrollMain(0)
+      }, () => (state.settings.skinSlots || []).length > 0,
+      'nenhum slot de skin preenchido')
+
+      await shoot('efeitos', 'Capturando Efeitos visuais…', async () => {
+        setView('config'); setConfigTab('efeitos'); await wait(300); scrollMain(0)
+      })
+
+      await shoot('compilacao', 'Capturando Compilação…', async () => {
+        setView('compilacao'); await wait(300); scrollMain(0)
+      }, () => !!document.querySelector('.clip-card.active'),
+      'nenhum clip selecionado na Compilação')
+
+      const result = await api.finishPromoCapture(shots, skipped)
+      setCaptureResult(result)
+    } catch (e) {
+      setError(String(e?.message || e))
+    } finally {
+      document.body.classList.remove('capture-mode')
+      setView(prev.view); setConfigTab(prev.configTab); setKillMapOpen(prev.killMapOpen)
+      if (prevSize?.w && prevSize?.h) api.setWindowSize(prevSize.w, prevSize.h)
+      setCaptureBusy('')
     }
   }
 
@@ -1352,7 +1429,8 @@ export default function App() {
             <header className="head"><div><h1>Configurações</h1><p>Setup das ferramentas e preferências dos clips.</p></div></header>
             <div className="config-tabs" role="tablist">
               {[['setup', 'Setup'], ['video', 'Vídeo e HUD'], ['efeitos', 'Efeitos visuais'],
-                ['skins', 'Skins'], ['edicao', 'Edição automática'], ['saida', 'Clips e saída']].map(([id, label]) => (
+                ['skins', 'Skins'], ['edicao', 'Edição automática'], ['saida', 'Clips e saída'],
+                ['sobre', 'Sobre']].map(([id, label]) => (
                 <button key={id} role="tab" aria-selected={configTab === id}
                   className={configTab === id ? 'config-tab active' : 'config-tab'}
                   onClick={() => setConfigTab(id)}>{label}</button>
@@ -1774,6 +1852,41 @@ export default function App() {
                 setState((prev) => ({ ...prev, settings: s }))
               })}>Salvar</button>
               <p className="muted">Dados do app: {state.setup.dataDir || '—'}<br />Ferramentas: {state.setup.toolsDir || '—'}</p>
+            </section>)}
+            {configTab === 'sobre' && (
+            <section className="card">
+              <h2>Sobre</h2>
+              <p className="muted">cs2-clipei — da demo do CS2 ao fragmovie, tudo local, sem conta.</p>
+              <h3>Vídeo de apresentação</h3>
+              <p className="muted">Gera capturas em alta resolução das telas com os seus dados
+                reais (Biblioteca, Momentos de kill, Downloads, Skins, Efeitos e Compilação),
+                numa pasta pronta para enviar a quem vai montar o vídeo. O app navega sozinho
+                pelas telas e volta para onde estava. Tela vazia é pulada e anotada no
+                manifesto da pasta. Nada é enviado automaticamente, e campos de credencial
+                (chave da FACEIT, segredo do YouTube) são escondidos durante a captura.</p>
+              <p className="muted">Para sair completo, antes de capturar: selecione uma demo na
+                Biblioteca, liste as partidas nos Downloads, preencha os slots de Skins e
+                selecione clips na Compilação.</p>
+              <div className="row">
+                <button className="primary" onClick={doPromoCapture} disabled={!!captureBusy}>
+                  {captureBusy || 'Gerar capturas para vídeo'}
+                </button>
+                {captureBusy && <span className="muted capture-status">Não feche o app…</span>}
+              </div>
+              {captureResult && (
+                <div>
+                  <p className="muted">
+                    Pronto: {captureResult.manifest.shots.length} captura(s) em
+                    <br /><code>{captureResult.folder}</code>
+                  </p>
+                  {captureResult.manifest.skipped.length > 0 && (
+                    <p className="muted">Faltaram: {captureResult.manifest.skipped
+                      .map((s) => `${s.screen} (${s.reason})`).join('; ')}.
+                      Prepare a tela e gere de novo para completar.</p>
+                  )}
+                  <p className="muted">Confira as imagens e envie a pasta zipada para montar o vídeo.</p>
+                </div>
+              )}
             </section>)}
           </>
         )}

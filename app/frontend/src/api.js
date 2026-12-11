@@ -167,6 +167,32 @@ export async function cancelRender(jobId) {
   if (isDesktop()) await backend().CancelRender(jobId)
 }
 
+// Modo captura para o vídeo de apresentação: o backend cria a
+// pasta, fotografa a janela real e grava o manifesto. Nada é
+// enviado — só gera a pasta local.
+export async function startPromoCapture() {
+  if (!isDesktop()) throw new Error('Modo captura disponível no app desktop.')
+  return backend().StartPromoCapture()
+}
+
+export async function capturePromoScreen(screen) {
+  if (!isDesktop()) throw new Error('Modo captura disponível no app desktop.')
+  return backend().CapturePromoScreen(screen)
+}
+
+export async function finishPromoCapture(shots, skipped) {
+  if (!isDesktop()) throw new Error('Modo captura disponível no app desktop.')
+  return backend().FinishPromoCapture(shots, skipped)
+}
+
+export function windowSize() {
+  return window.runtime?.WindowGetSize ? window.runtime.WindowGetSize() : Promise.resolve(null)
+}
+
+export function setWindowSize(w, h) {
+  window.runtime?.WindowSetSize?.(w, h)
+}
+
 export function onEvent(name, cb) {
   if (window.runtime?.EventsOn) return window.runtime.EventsOn(name, cb)
   return () => {}

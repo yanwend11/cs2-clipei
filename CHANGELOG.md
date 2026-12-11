@@ -5,6 +5,29 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.21.0] - 2026-12-11
+
+### Adicionado
+
+- **Modo captura para o vídeo de apresentação** (Configurações →
+  Sobre → "Gerar capturas para vídeo"): fotografa a janela real do
+  app em alta resolução (janela ajustada para 1920×1080 durante a
+  captura) com os dados reais já carregados — Biblioteca,
+  Momentos de kill com radar, Downloads da FACEIT, Skins, Efeitos
+  visuais e Compilação — navegando sozinho pelas telas e
+  restaurando aba e tamanho da janela ao final. Gera uma pasta
+  `capturas-video-<data>` na pasta de saída com os PNGs,
+  `manifesto.json` (versão, telas, resolução) e um LEIA-ME curto,
+  pronta para zipar e enviar a quem monta o vídeo. Tela vazia
+  (sem demo, partidas não listadas, sem skins, sem clips
+  selecionados) é pulada e anotada no manifesto em vez de virar
+  captura vazia. Nada é enviado automaticamente e campos de
+  credencial (chave da FACEIT, ID/segredo do YouTube) são
+  escondidos durante a captura. Limitação: a foto é da janela
+  real (PrintWindow, com fallback BitBlt), então a resolução
+  final é a da janela no monitor — em tela menor que 1920×1080,
+  sai no tamanho que couber, registrado no manifesto.
+
 ## [0.20.0] - 2026-12-11
 
 ### Adicionado

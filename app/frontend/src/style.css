@@ -766,3 +766,10 @@ input, select, textarea { border-radius: 0 !important; }
 .comp-thumb { width: 96px; aspect-ratio: 16/9; object-fit: cover; flex: none; }
 .comp-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; }
+
+/* Modo captura (vídeo de apresentação): durante as fotos, campos
+   de credencial somem da tela — chave da FACEIT e segredo/ID do
+   YouTube nunca entram numa captura. */
+body.capture-mode input[type="password"],
+body.capture-mode [data-capture-hide] { visibility: hidden !important; }
+.capture-status { font-variant-numeric: tabular-nums; }
