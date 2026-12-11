@@ -4,10 +4,15 @@ import * as api from './api.js'
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`
 const fmtMB = (b) => `${(b / 1048576).toFixed(1).replace('.', ',')} MB`
 const fmtSpeed = (bps) => (bps > 0 ? `${(bps / 1048576).toFixed(1).replace('.', ',')} MB/s` : '…')
+// Placar da partida soma o TIME vencedor (winnerTeam), não o lado:
+// depois do halftime os times trocam de lado e somar CT/T mistura
+// os dois times (13:6 virava 9:10). Summaries antigos sem
+// winnerTeam caem no lado — reimportar a demo corrige.
+const roundTeam = (r) => r.winnerTeam || (r.winner === 'CT' ? 'team1' : r.winner === 'T' ? 'team2' : '')
 const score = (rounds) => {
-  let ct = 0, t = 0
-  for (const r of rounds || []) (r.winner === 'CT' ? ct++ : r.winner === 'T' ? t++ : null)
-  return `${ct}–${t}`
+  let a = 0, b = 0
+  for (const r of rounds || []) (roundTeam(r) === 'team1' ? a++ : roundTeam(r) === 'team2' ? b++ : null)
+  return `${a}–${b}`
 }
 
 
@@ -213,11 +218,11 @@ function KillMap({ entry, playerId, selectedRounds }) {
   const nameOf = (id) => summary.players.find((p) => p.steamId === id)?.name || '?'
   const roundStart = summary.rounds.find((r) => r.number === round)?.startTick || 0
   const allKills = summary.kills.map((k, i) => ({ ...k, idx: i })).filter((k) => k.hasPos)
-  // Marcadores: TODAS as kills do round em foco.
-  const kills = allKills.filter((k) => k.round === round)
-  // Momentos: kills do jogador (ou todas) agrupadas por round.
-  const moments = allKills.filter((k) =>
-    !onlyMine || k.attackerSteamId === playerId || k.assisterSteamId === playerId)
+  // "Só do jogador": kills e assistências do jogador selecionado.
+  // Vale para a lista E para os marcadores do radar.
+  const isMine = (k) => k.attackerSteamId === playerId || k.assisterSteamId === playerId
+  const kills = allKills.filter((k) => k.round === round && (!onlyMine || isMine(k)))
+  const moments = allKills.filter((k) => !onlyMine || isMine(k))
   const momentRounds = summary.rounds
     .map((r) => ({ round: r, kills: moments.filter((k) => k.round === r.number) }))
     .filter((g) => g.kills.length > 0)
@@ -703,12 +708,12 @@ export default function App() {
   const weaponIcons = useWeaponIcons()
   // Placar acumulado até cada round (para os cards visuais).
   const scoreAt = (n) => {
-    let ct = 0, t = 0
+    let a = 0, b = 0
     for (const r of entry?.summary.rounds || []) {
       if (r.number > n) break
-      if (r.winner === 'CT') ct++; else if (r.winner === 'T') t++
+      if (roundTeam(r) === 'team1') a++; else if (roundTeam(r) === 'team2') b++
     }
-    return `${ct}–${t}`
+    return `${a}–${b}`
   }
   const playerKillsInRound = (n) => entry ? entry.summary.kills.filter(
     (k) => k.round === n && k.attackerSteamId === playerId && k.attackerSteamId !== k.victimSteamId) : []
@@ -838,7 +843,7 @@ export default function App() {
                     <div className="detail-head">
                       <div className="detail-title">
                         <h2>{prettyMap(entry.summary.map)}</h2>
-                        <span className="detail-score"><span className="score-ct">{entry.summary.rounds.filter((r) => r.winner === 'CT').length}</span><span className="score-dash">–</span><span className="score-t">{entry.summary.rounds.filter((r) => r.winner === 'T').length}</span></span>
+                        <span className="detail-score"><span className="score-ct">{entry.summary.rounds.filter((r) => roundTeam(r) === 'team1').length}</span><span className="score-dash">–</span><span className="score-t">{entry.summary.rounds.filter((r) => roundTeam(r) === 'team2').length}</span></span>
                         <span className="muted">{entry.summary.rounds.length} rounds · {entry.summary.kills.length} kills</span>
                       </div>
                       <button className="ghost small" onClick={() => run('remove', async () => { await api.removeDemo(entry.id); setSelectedId(null); await refresh() })}>
@@ -1008,17 +1013,18 @@ export default function App() {
           </>
         )}
 
-        {view === 'downloads' && (
-          <>
-            <header className="head"><div><h1>Downloads</h1><p>Suas partidas da FACEIT, direto para a Biblioteca.</p></div></header>
-            <FaceitPanel settings={state.settings} onSettings={setSettings}
-              onImported={() => refresh()} />
-            <div className="empty">
-              <h2>Valve (share code)</h2>
-              <p>Download por share code da Valve ainda não está implementado. Por enquanto, baixe a demo e importe o arquivo <code>.dem</code> na Biblioteca.</p>
-            </div>
-          </>
-        )}
+        {/* Downloads fica montado (só escondido) para a lista de
+            partidas e o estado da aba persistirem ao trocar de aba,
+            sem nova chamada à API ao voltar. */}
+        <div style={{ display: view === 'downloads' ? 'block' : 'none' }}>
+          <header className="head"><div><h1>Downloads</h1><p>Suas partidas da FACEIT, direto para a Biblioteca.</p></div></header>
+          <FaceitPanel settings={state.settings} onSettings={setSettings}
+            onImported={() => refresh()} />
+          <div className="empty">
+            <h2>Valve (share code)</h2>
+            <p>Download por share code da Valve ainda não está implementado. Por enquanto, baixe a demo e importe o arquivo <code>.dem</code> na Biblioteca.</p>
+          </div>
+        </div>
 
         {view === 'fila' && (
           <>

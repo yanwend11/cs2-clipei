@@ -51,7 +51,7 @@ func TestFaceitListParsing(t *testing.T) {
 	mux.HandleFunc("/players/p1/history", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"items":[
 			{"match_id":"m1","status":"FINISHED","started_at":%d,"finished_at":%d,
-			 "faceit_url":"https://www.faceit.com/en/cs2/room/m1",
+			 "faceit_url":"https://www.faceit.com/en/{lang}/cs2/room/m1",
 			 "teams":{"faction1":{"nickname":"Time A","players":[{"player_id":"p1"}]},"faction2":{"nickname":"Time B","players":[{"player_id":"p2"}]}},
 			 "results":{"winner":"faction1","score":{"faction1":13,"faction2":9}}},
 			{"match_id":"m2","status":"FINISHED","started_at":%d,"finished_at":%d,
@@ -101,6 +101,9 @@ func TestFaceitListParsing(t *testing.T) {
 	}
 	if res.Matches[1].PlayerFaction != "faction2" || res.Matches[1].Team2 != "Time A" {
 		t.Errorf("m2 faction/times inesperados: %+v", res.Matches[1])
+	}
+	if m1.FaceitURL != "https://www.faceit.com/en/cs2/room/m1" {
+		t.Errorf("faceitUrl com {lang} não normalizada: %q", m1.FaceitURL)
 	}
 	if res.Matches[1].DemoState != "expired" {
 		t.Errorf("m2 estado = %q, want expired", res.Matches[1].DemoState)
@@ -239,5 +242,20 @@ func TestFaceitMatchStatsCache(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Errorf("stats buscadas %d vezes, want 1 (cache)", calls)
+	}
+}
+
+func TestNormalizeFaceitURL(t *testing.T) {
+	cases := map[string]string{
+		"https://www.faceit.com/en/{lang}/cs2/room/1-abc":     "https://www.faceit.com/en/cs2/room/1-abc",
+		"https://www.faceit.com/en/%7Blang%7D/cs2/room/1-abc": "https://www.faceit.com/en/cs2/room/1-abc",
+		"https://www.faceit.com/{lang}/cs2/room/1-abc":        "https://www.faceit.com/en/cs2/room/1-abc",
+		"https://www.faceit.com/en/cs2/room/1-abc":            "https://www.faceit.com/en/cs2/room/1-abc",
+		"  https://www.faceit.com/pt/{lang}/cs2/room/x  ":     "https://www.faceit.com/pt/en/cs2/room/x",
+	}
+	for in, want := range cases {
+		if got := normalizeFaceitURL(in); got != want {
+			t.Errorf("normalizeFaceitURL(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

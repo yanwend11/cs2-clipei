@@ -5,6 +5,34 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.19.1] - 2026-12-11
+
+### Corrigido
+
+- **Botão "Baixar demo" da FACEIT abria página 404**: a Data API
+  devolve o `faceit_url` com o placeholder `{lang}` no caminho
+  (`/en/{lang}/cs2/room/...`), que virava `%7Blang%7D` no
+  navegador. A URL da sala agora é normalizada para o formato real
+  `/en/cs2/room/<match_id>` antes de abrir.
+- **Lista de partidas sumia ao trocar de aba**: a aba Downloads
+  era desmontada ao sair dela e a lista precisava ser buscada de
+  novo. Ela agora fica montada (só escondida), então partidas,
+  estatísticas abertas e estado persistem sem nova chamada à API.
+- **Placar da Biblioteca errado depois do halftime**: o placar
+  somava vitórias por LADO (CT/T), misturando os times depois da
+  troca de lados (uma partida 13:6 aparecia como 9:10). O parse
+  agora segue a identidade de cada time através da troca
+  (`TeamSideSwitch`) e o placar soma o time vencedor. Demos já
+  importadas com placar errado: reimportar o `.dem` corrige.
+- **Jogador fantasma "Operator"**: o slot de operador/caster do
+  GOTV (comum em demos da FACEIT) entrava na lista de jogadores
+  como um sexto jogador. Pseudo-jogadores (Operator, DemoRecorder)
+  não aparecem mais na Biblioteca.
+- **Filtro "só do jogador" nos Momentos de kill**: a lista já
+  filtrava, mas os marcadores do radar mostravam as kills de
+  todos os jogadores do round. Com a opção marcada, lista e mapa
+  mostram só kills e assistências do jogador selecionado.
+
 ## [0.19.0] - 2026-12-11
 
 ### Alterado

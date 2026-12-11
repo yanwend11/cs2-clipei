@@ -13,10 +13,18 @@ type Player struct {
 }
 
 type Round struct {
-	Number    int    `json:"number"`
-	StartTick int    `json:"startTick"`
-	EndTick   int    `json:"endTick"`
-	Winner    string `json:"winner"`
+	Number    int `json:"number"`
+	StartTick int `json:"startTick"`
+	EndTick   int `json:"endTick"`
+	// Winner é o LADO vencedor do round ("CT"|"T").
+	Winner string `json:"winner"`
+	// WinnerTeam é o TIME vencedor ("team1"|"team2"), seguindo a
+	// identidade do time através da troca de lados: team1 é o time
+	// que terminou a partida de CT, team2 o que terminou de T. O
+	// placar da partida soma WinnerTeam — somar Winner (lado)
+	// mistura os times depois do halftime. Vazio em summaries
+	// antigos (reimportar a demo corrige).
+	WinnerTeam string `json:"winnerTeam"`
 }
 
 type Kill struct {

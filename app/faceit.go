@@ -331,7 +331,7 @@ func (a *App) ListFaceitMatches(nickname, apiKey string) (FaceitListResult, erro
 		m := FaceitMatch{
 			MatchID: it.MatchID, Status: it.Status,
 			StartedAt: it.StartedAt, FinishedAt: it.FinishedAt,
-			FaceitURL: it.FaceitURL, Winner: it.Results.Winner,
+			FaceitURL: normalizeFaceitURL(it.FaceitURL), Winner: it.Results.Winner,
 			Score:  faceitScore(it.Results.Score),
 			Score1: it.Results.Score["faction1"], Score2: it.Results.Score["faction2"],
 			Team1: it.Teams["faction1"].displayName(), Team2: it.Teams["faction2"].displayName(),
@@ -361,7 +361,7 @@ func (a *App) ListFaceitMatches(nickname, apiKey string) (FaceitListResult, erro
 				matches[idx].Map = det.Voting.Map.Pick[0]
 			}
 			if matches[idx].FaceitURL == "" {
-				matches[idx].FaceitURL = det.FaceitURL
+				matches[idx].FaceitURL = normalizeFaceitURL(det.FaceitURL)
 			}
 			if matches[idx].Team1 == "" {
 				matches[idx].Team1 = det.Teams["faction1"].displayName()
@@ -553,10 +553,26 @@ func (a *App) GetFaceitMatchStats(matchID, nickname, apiKey string) (FaceitMatch
 	return out, nil
 }
 
+// normalizeFaceitURL corrige o placeholder {lang} que a Data API
+// devolve no faceit_url (ex.: /en/{lang}/cs2/room/...), que vira
+// %7Blang%7D no navegador e dá 404. O formato real da sala é
+// /en/cs2/room/<match_id>.
+func normalizeFaceitURL(raw string) string {
+	u := strings.TrimSpace(raw)
+	u = strings.ReplaceAll(u, "{lang}", "en")
+	u = strings.ReplaceAll(u, "%7Blang%7D", "en")
+	u = strings.ReplaceAll(u, "%7blang%7d", "en")
+	// /en/en/ (placeholder depois do idioma) colapsa para /en/.
+	for strings.Contains(u, "/en/en/") {
+		u = strings.ReplaceAll(u, "/en/en/", "/en/")
+	}
+	return u
+}
+
 // OpenFaceitMatch abre a sala da partida no navegador padrão para o
 // usuário baixar a demo logado normalmente ("Watch demo").
 func (a *App) OpenFaceitMatch(faceitURL string) error {
-	u, err := url.Parse(strings.TrimSpace(faceitURL))
+	u, err := url.Parse(normalizeFaceitURL(faceitURL))
 	if err != nil || u.Scheme != "https" ||
 		!(u.Host == "faceit.com" || strings.HasSuffix(u.Host, ".faceit.com")) {
 		return fmt.Errorf("URL da partida inválida")

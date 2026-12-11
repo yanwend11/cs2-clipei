@@ -44,8 +44,80 @@ func TestParseRealDemo(t *testing.T) {
 			t.Fatalf("kill without teams: %+v", k)
 		}
 	}
+	// Placar por time (winnerTeam) e sem pseudo-jogadores.
+	team1, team2 := 0, 0
+	for _, r := range s.Rounds {
+		switch r.WinnerTeam {
+		case "team1":
+			team1++
+		case "team2":
+			team2++
+		}
+	}
+	t.Logf("placar por time: %d-%d, jogadores=%d", team1, team2, len(s.Players))
+	if team1+team2 == 0 {
+		t.Fatal("nenhum round com winnerTeam (placar por time quebrado)")
+	}
+	for _, pl := range s.Players {
+		if isPseudoPlayer(pl.Name) {
+			t.Fatalf("pseudo-jogador na lista: %q", pl.Name)
+		}
+	}
 	t.Logf("kills with position: %d/%d", withPos, len(s.Kills))
 	if withPos < len(s.Kills)*9/10 {
 		t.Fatalf("too few kills with position: %d/%d", withPos, len(s.Kills))
+	}
+}
+
+func TestWinnerTeamIdentityAcrossHalftime(t *testing.T) {
+	// Time A começa de CT e vence 8 rounds no 1º tempo; depois da
+	// troca (A de T) vence mais 5: placar real 13:6. Somar por
+	// LADO daria CT=9, T=10 — o bug reportado.
+	type win struct {
+		side    string
+		swapped bool
+	}
+	var wins []win
+	for i := 0; i < 8; i++ {
+		wins = append(wins, win{"CT", false}) // A vence de CT
+	}
+	for i := 0; i < 4; i++ {
+		wins = append(wins, win{"T", false}) // B vence de T
+	}
+	for i := 0; i < 5; i++ {
+		wins = append(wins, win{"T", true}) // A vence de T (2º tempo)
+	}
+	for i := 0; i < 2; i++ {
+		wins = append(wins, win{"CT", true}) // B vence de CT (2º tempo)
+	}
+	a, b := 0, 0
+	for _, w := range wins {
+		switch winnerTeamIdentity(w.side, w.swapped) {
+		case "A":
+			a++
+		case "B":
+			b++
+		default:
+			t.Fatalf("identidade vazia para %+v", w)
+		}
+	}
+	if a != 13 || b != 6 {
+		t.Errorf("placar por time = %d:%d, want 13:6", a, b)
+	}
+	if got := winnerTeamIdentity("", false); got != "" {
+		t.Errorf("sem vencedor = %q, want vazio", got)
+	}
+}
+
+func TestIsPseudoPlayer(t *testing.T) {
+	for _, name := range []string{"Operator", "operator", " DemoRecorder ", "GOTV"} {
+		if !isPseudoPlayer(name) {
+			t.Errorf("%q deveria ser pseudo-jogador", name)
+		}
+	}
+	for _, name := range []string{"JogadorTeste", "OperatorX", ""} {
+		if isPseudoPlayer(name) {
+			t.Errorf("%q não deveria ser pseudo-jogador", name)
+		}
 	}
 }
