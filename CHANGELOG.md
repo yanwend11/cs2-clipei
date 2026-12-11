@@ -5,6 +5,25 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.6.0] - 2026-12-11
+
+### Adicionado
+
+- **Trocar skin na demo (experimental)**, desligado por padrão:
+  troca o finish (paint kit/seed/wear) de uma arma ou faca que já
+  tem skin na demo, reescrevendo uma cópia temporária da demo com
+  sidecar Rust próprio (`skins/`, source2-demo MIT/Apache;
+  abordagem FragLight MIT com atribuição), embutido com hash
+  conferido. A demo original nunca é tocada e a cópia é apagada no
+  fim da sessão; falha = renderiza a original com aviso no
+  `job.log`. Catálogo de skins do ByMykel/CSGO-API (MIT) baixado
+  em runtime com cache local de 7 dias — nenhum asset da Valve no
+  app/repo. Subconjunto honesto: sem skin em item default, sem
+  trocar modelo de faca/luva e sem agentes; luva só finish do
+  mesmo modelo (validado: Hydra Mangrove → Emerald). Spike validado na demo real: AK-47
+  Asiimov (801) → Slate (1035), cópia parseando idêntica no
+  demoinfocs (mapa/rounds/kills iguais), original intacta.
+
 ## [0.5.1] - 2026-12-11
 
 ### Adicionado

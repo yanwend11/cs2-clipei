@@ -1,0 +1,192 @@
+package main
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Skins (v0.6.0): troca o finish (paint kit/seed/wear) de uma arma
+// ou faca que JÁ tem skin na demo, reescrevendo uma CÓPIA temporária
+// da demo com o sidecar Rust próprio (skins/, source2-demo
+// MIT/Apache; abordagem FragLight MIT com atribuição no fonte).
+// A demo original nunca é tocada; falha em qualquer passo =
+// renderiza a original com aviso no job.log. Subconjunto honesto:
+// sem skin em item default, sem trocar modelo de faca, sem agentes;
+// luva só finish do mesmo modelo (m_EconGloves no pawn, validado).
+// Catálogo de nomes/paints: ByMykel/CSGO-API (MIT), baixado em
+// runtime com cache local — nenhum asset da Valve no app/repo.
+
+//go:embed skin/cs2clipei-skins.exe
+var skinSidecarExe []byte
+
+const skinSidecarSHA256 = "2852ad67efdc4c0a580cc72d7622471cf34d3906943a3bd6db9813c4a9b59330"
+
+const skinCatalogURL = "https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en/skins.json"
+
+// weaponDefByName mapeia o nome da arma no catálogo para o
+// defindex do item no jogo (só armas/facas cujo finish dá para
+// trocar sem trocar o modelo).
+var weaponDefByName = map[string]int{
+	"Desert Eagle": 1, "Dual Berettas": 2, "Five-SeveN": 3, "Glock-18": 4,
+	"AK-47": 7, "AUG": 8, "AWP": 9, "FAMAS": 10, "G3SG1": 11, "Galil AR": 13,
+	"M249": 14, "M4A4": 16, "MAC-10": 17, "P90": 19, "MP5-SD": 23,
+	"UMP-45": 24, "XM1014": 25, "PP-Bizon": 26, "MAG-7": 27, "Negev": 28,
+	"Sawed-Off": 29, "Tec-9": 30, "P2000": 32, "MP7": 33, "MP9": 34,
+	"Nova": 35, "P250": 36, "SCAR-20": 38, "SG 553": 39, "SSG 08": 40,
+	"M4A1-S": 60, "USP-S": 61, "CZ75-Auto": 63, "R8 Revolver": 64,
+	"Bayonet": 500, "Flip Knife": 505, "Gut Knife": 506, "Karambit": 507,
+	"M9 Bayonet": 508, "Huntsman Knife": 509, "Falchion Knife": 512,
+	"Bowie Knife": 514, "Butterfly Knife": 515, "Shadow Daggers": 516,
+	"Paracord Knife": 517, "Survival Knife": 518, "Ursus Knife": 519,
+	"Navaja Knife": 520, "Nomad Knife": 521, "Stiletto Knife": 522,
+	"Talon Knife": 523, "Classic Knife": 503, "Skeleton Knife": 525,
+	"Kukri Knife":       526,
+	"Bloodhound Gloves": 5027, "Sport Gloves": 5030, "Driver Gloves": 5031,
+	"Hand Wraps": 5032, "Moto Gloves": 5033, "Specialist Gloves": 5034,
+	"Hydra Gloves": 5035, "Broken Fang Gloves": 5036,
+}
+
+type SkinOption struct {
+	Name       string  `json:"name"`
+	WeaponName string  `json:"weaponName"`
+	DefIndex   int     `json:"defIndex"`
+	Paint      int     `json:"paint"`
+	MinFloat   float64 `json:"minFloat"`
+	MaxFloat   float64 `json:"maxFloat"`
+}
+
+type catalogEntry struct {
+	Name   string `json:"name"`
+	Weapon struct {
+		Name string `json:"name"`
+	} `json:"weapon"`
+	PaintIndex string  `json:"paint_index"`
+	MinFloat   float64 `json:"min_float"`
+	MaxFloat   float64 `json:"max_float"`
+}
+
+func parseSkinCatalog(b []byte) ([]SkinOption, error) {
+	var entries []catalogEntry
+	if err := json.Unmarshal(b, &entries); err != nil {
+		return nil, err
+	}
+	var out []SkinOption
+	for _, e := range entries {
+		def, ok := weaponDefByName[e.Weapon.Name]
+		if !ok {
+			continue
+		}
+		paint, err := strconv.Atoi(e.PaintIndex)
+		if err != nil || paint <= 0 {
+			continue
+		}
+		out = append(out, SkinOption{Name: e.Name, WeaponName: e.Weapon.Name,
+			DefIndex: def, Paint: paint, MinFloat: e.MinFloat, MaxFloat: e.MaxFloat})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// ListSkinCatalog baixa (com cache de 7 dias) o catálogo público de
+// skins e devolve só as trocáveis pelo subconjunto suportado.
+func (a *App) ListSkinCatalog() ([]SkinOption, error) {
+	cache := filepath.Join(dataDir(), "skins-catalog.json")
+	if fi, err := os.Stat(cache); err == nil && time.Since(fi.ModTime()) < 7*24*time.Hour {
+		if b, err := os.ReadFile(cache); err == nil {
+			if out, err := parseSkinCatalog(b); err == nil && len(out) > 0 {
+				return out, nil
+			}
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, skinCatalogURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("baixar catálogo de skins: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("baixar catálogo de skins: HTTP %d", resp.StatusCode)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	if err != nil {
+		return nil, err
+	}
+	out, err := parseSkinCatalog(b)
+	if err != nil {
+		return nil, fmt.Errorf("catálogo de skins inválido: %w", err)
+	}
+	_ = os.MkdirAll(dataDir(), 0o755)
+	_ = os.WriteFile(cache, b, 0o644)
+	return out, nil
+}
+
+func ensureSkinSidecar() (string, error) {
+	if got := sha256Hex(skinSidecarExe); got != skinSidecarSHA256 {
+		return "", fmt.Errorf("sidecar de skins embutido com hash inesperado; reinstale o cs2-clipei")
+	}
+	dir := filepath.Join(toolsDir(), "skin")
+	path := filepath.Join(dir, "cs2clipei-skins.exe")
+	if b, err := os.ReadFile(path); err == nil && sha256Hex(b) == skinSidecarSHA256 {
+		return path, nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(path, skinSidecarExe, 0o755); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// rewriteDemoSkin gera a cópia temporária da demo com o finish
+// trocado. Devolve o caminho da cópia; o chamador apaga depois.
+func rewriteDemoSkin(ctx context.Context, demoPath, playerSteamID, outPath string, s Settings) (string, error) {
+	account := accountID(playerSteamID)
+	if account == "" {
+		return "", fmt.Errorf("SteamID do jogador inválido para trocar a skin")
+	}
+	exe, err := ensureSkinSidecar()
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		return "", err
+	}
+	args := []string{"rewrite", demoPath, outPath,
+		strconv.Itoa(s.SkinDefIndex), account,
+		strconv.Itoa(s.SkinPaint), strconv.Itoa(s.SkinSeed),
+		strconv.FormatFloat(s.SkinWear, 'f', -1, 64)}
+	cmd := exec.CommandContext(ctx, exe, args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("sidecar de skins: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	if fi, err := os.Stat(outPath); err != nil || fi.Size() == 0 {
+		return "", fmt.Errorf("sidecar de skins não gerou a cópia da demo")
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func skinSummary(s Settings) string {
+	name := s.SkinName
+	if name == "" {
+		name = fmt.Sprintf("def %d paint %d", s.SkinDefIndex, s.SkinPaint)
+	}
+	return fmt.Sprintf("%s (seed %d, wear %.3f)", name, s.SkinSeed, s.SkinWear)
+}

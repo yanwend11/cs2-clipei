@@ -39,18 +39,15 @@ O `build.sh` falha se qualquer uma destas condições ocorrer:
 
 Pré-requisitos: Go e Node/npm no PATH (ou `GO=/caminho/do/go ./build.sh`).
 
-## Plugin POV (DLL embutida)
+## Sidecar de skins (Rust)
 
-Desde a v0.1.9 o app embute a DLL do plugin POV
-(`app/plugin/cs2clipei_pov.dll`, via `go:embed`). O binário não é
-versionado: gere-o antes do build do app com
+A troca de skin usa um sidecar Rust próprio em `skins/` (source2-demo
+MIT/Apache; abordagem FragLight MIT com atribuição no fonte),
+embutido no app via `go:embed` como `app/skin/cs2clipei-skins.exe`
+(binário gerado, fora do repo — igual à DLL do plugin). Para gerar:
 
 ```bash
-./plugin/build.sh   # requer zig (ver plugin/poc/README.md)
-./build.sh
+cd skins && ./build-windows.sh   # cargo-zigbuild + zig, ver o script
+cp target/x86_64-pc-windows-gnu/release/cs2clipei-skins.exe ../app/skin/
+# atualizar skinSidecarSHA256 em app/skin.go com o sha256 do exe
 ```
-
-O `build.sh` falha com mensagem clara se a DLL estiver ausente. Se o
-código do plugin mudar, atualize também o hash pinado
-`povPluginSHA256` em `app/plugin.go` (o teste
-`TestEnsurePovPluginExtractsAndVerifies` cobra isso).

@@ -1308,7 +1308,21 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		}
 	}
 	batchID := jobs[0].BatchID
-	plan, err := prepareBatchRender(batchID, entry.Summary.DemoPath, req.PlayerName, req.PlayerSteamID, req.PlayerEntityID, req.Sequences, s.OutputDir, entry.Summary.Map, st.CS2.Path, s)
+	// Skins (v0.6.0): reescreve uma cópia temporária da demo com o
+	// finish trocado e renderiza nela; original intacta, cópia
+	// apagada no fim da sessão. Falha = original + aviso.
+	demoPath := entry.Summary.DemoPath
+	if s.SkinSwap && s.SkinDefIndex > 0 && s.SkinPaint > 0 {
+		copyPath := filepath.Join(dataDir(), "jobs", batchID, "demo-skin.dem")
+		if detail, err := rewriteDemoSkin(ctx, demoPath, req.PlayerSteamID, copyPath, s); err != nil {
+			a.jobLog(jobs[0], "Troca de skin LIGADA, mas falhou ("+err.Error()+"); renderizando a demo ORIGINAL.")
+		} else {
+			defer os.Remove(copyPath)
+			demoPath = copyPath
+			a.jobLog(jobs[0], "Troca de skin LIGADA: "+skinSummary(s)+" numa cópia temporária da demo ("+detail+"). A original não foi tocada; a cópia é apagada no fim. Só funciona se a arma/faca já tinha skin na demo.")
+		}
+	}
+	plan, err := prepareBatchRender(batchID, demoPath, req.PlayerName, req.PlayerSteamID, req.PlayerEntityID, req.Sequences, s.OutputDir, entry.Summary.Map, st.CS2.Path, s)
 	if err != nil {
 		failAll(err)
 		return "", true

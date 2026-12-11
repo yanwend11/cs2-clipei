@@ -101,6 +101,14 @@ type Settings struct {
 	InputOverlayY        int    `json:"inputOverlayY"`        // personalizada: 0..100 (0=topo, 100=base)
 	InputOverlaySize     string `json:"inputOverlaySize"`     // ""|p|m|g
 	InputOverlayOffsetMs int    `json:"inputOverlayOffsetMs"` // ajuste fino de sincronia (-500..500)
+	// Skins (v0.6.0): troca o finish de arma/faca que já tem skin,
+	// reescrevendo uma cópia temporária da demo. Desligado padrão.
+	SkinSwap     bool    `json:"skinSwap"`
+	SkinName     string  `json:"skinName"`     // rótulo do catálogo (só exibição/log)
+	SkinDefIndex int     `json:"skinDefIndex"` // defindex da arma/faca
+	SkinPaint    int     `json:"skinPaint"`    // paint kit novo
+	SkinSeed     int     `json:"skinSeed"`     // 0..1000
+	SkinWear     float64 `json:"skinWear"`     // 0..1
 }
 
 type ToolStatus struct {

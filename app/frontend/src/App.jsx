@@ -24,6 +24,8 @@ export default function App() {
   const [selectedRounds, setSelectedRounds] = useState([])
   const [minRoundKills, setMinRoundKills] = useState(0)
   const [minClipKills, setMinClipKills] = useState(0)
+  const [skinCatalog, setSkinCatalog] = useState([])
+  const [skinSearch, setSkinSearch] = useState('')
 
   const refresh = async () => {
     const s = await api.getState()
@@ -589,7 +591,46 @@ export default function App() {
                     <option value="pb">Preto e branco</option>
                   </select>
                 </label>
+                <label className="field">Trocar skin na demo (experimental)
+                  <select value={state.settings.skinSwap ? '1' : '0'}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, skinSwap: e.target.value === '1' } }))}>
+                    <option value="0">Desligado</option>
+                    <option value="1">Ligado — finish novo numa cópia da demo</option>
+                  </select>
+                </label>
+                <label className="field">Skin — buscar no catálogo
+                  <input type="text" placeholder="Ex.: AK-47 Slate, Karambit Doppler" value={skinSearch}
+                    onChange={(e) => setSkinSearch(e.target.value)} />
+                  <small>Catálogo público ByMykel/CSGO-API, baixado ao clicar em carregar (cache local).</small>
+                </label>
+                <label className="field">Skin escolhida
+                  <select value={state.settings.skinPaint ? `${state.settings.skinDefIndex}|${state.settings.skinPaint}` : ''}
+                    onChange={(e) => {
+                      const opt = skinCatalog.find((o) => `${o.defIndex}|${o.paint}` === e.target.value)
+                      if (opt) setState((prev) => ({ ...prev, settings: { ...prev.settings, skinName: opt.name, skinDefIndex: opt.defIndex, skinPaint: opt.paint } }))
+                    }}>
+                    <option value="">{state.settings.skinName || 'Carregue o catálogo e escolha…'}</option>
+                    {skinCatalog
+                      .filter((o) => !skinSearch || o.name.toLowerCase().includes(skinSearch.toLowerCase()))
+                      .slice(0, 200)
+                      .map((o) => <option key={`${o.defIndex}|${o.paint}|${o.name}`} value={`${o.defIndex}|${o.paint}`}>{o.name}</option>)}
+                  </select>
+                </label>
+                <label className="field">Skin — seed (0–1000)
+                  <input type="number" min="0" max="1000" step="1" value={state.settings.skinSeed || 0}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, skinSeed: Number(e.target.value) } }))} />
+                </label>
+                <label className="field">Skin — wear/float (0–1)
+                  <input type="number" min="0" max="1" step="0.01" value={state.settings.skinWear ?? 0.01}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, skinWear: Number(e.target.value) } }))} />
+                </label>
               </div>
+              <div className="row">
+                <button className="ghost" onClick={() => run('skins', async () => setSkinCatalog(await api.listSkinCatalog()))}>
+                  Carregar catálogo de skins{skinCatalog.length ? ` (${skinCatalog.length})` : ''}
+                </button>
+              </div>
+              <p className="muted">Trocar skin: reescreve uma cópia temporária da demo com o finish novo (a original nunca é tocada; a cópia é apagada depois). Só funciona se a arma/faca já tinha skin na demo — não coloca skin em item default, não troca o modelo da faca/luva e sem agentes nesta versão. Se falhar, renderiza a demo original e avisa no log.</p>
               <p className="muted">Tudo desligado por padrão — com tudo no padrão, a gravação é idêntica à de antes. Os efeitos valem com ou sem o mirv_pov. Cores de smoke/trails só pegam em granadas lançadas depois que o clip começa. A correção de cor é aplicada no vídeo inteiro, incluindo a HUD. O input overlay lê as teclas dos usercmds da demo (WASD, mouse, Shift, Ctrl, Space — pulo no scroll acende com um flash) e é queimado no vídeo na pós-produção: cada clip é re-encodado (um pouco mais lento, barato no NVENC) e o vídeo único continua rápido. Se as teclas parecerem adiantadas/atrasadas, ajuste o offset em ms. Salve para aplicar.</p>
               <button className="primary" onClick={() => run('save', async () => {
                 const s = await api.saveSettings(state.settings)

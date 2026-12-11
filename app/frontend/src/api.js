@@ -67,6 +67,11 @@ export async function startRenderBatch(req) {
   return backend().StartRenderBatch(req)
 }
 
+export async function listSkinCatalog() {
+  if (!isDesktop()) return []
+  return backend().ListSkinCatalog()
+}
+
 export async function cancelRender(jobId) {
   if (isDesktop()) await backend().CancelRender(jobId)
 }

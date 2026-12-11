@@ -194,5 +194,26 @@ func normalizeSettings(s Settings) Settings {
 	if s.InputOverlayOffsetMs > 500 {
 		s.InputOverlayOffsetMs = 500
 	}
+	if s.SkinDefIndex < 0 || s.SkinDefIndex > 10000 {
+		s.SkinDefIndex = 0
+	}
+	if s.SkinPaint < 0 || s.SkinPaint > 100000 {
+		s.SkinPaint = 0
+	}
+	if s.SkinSeed < 0 {
+		s.SkinSeed = 0
+	}
+	if s.SkinSeed > 1000 {
+		s.SkinSeed = 1000
+	}
+	if s.SkinWear < 0 {
+		s.SkinWear = 0
+	}
+	if s.SkinWear > 1 {
+		s.SkinWear = 1
+	}
+	if len(s.SkinName) > 120 {
+		s.SkinName = s.SkinName[:120]
+	}
 	return s
 }
