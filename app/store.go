@@ -238,10 +238,10 @@ func normalizeSettings(s Settings) Settings {
 		default:
 			sl.Slot = skinSlotOf(sl.DefIndex)
 		}
-		if seenSlot[sl.Slot] {
+		if seenSlot[skinSlotKey(sl)] {
 			continue
 		}
-		seenSlot[sl.Slot] = true
+		seenSlot[skinSlotKey(sl)] = true
 		if sl.DefIndex < 0 || sl.DefIndex > 10000 {
 			sl.DefIndex = 0
 		}

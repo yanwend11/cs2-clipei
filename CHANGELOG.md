@@ -5,6 +5,35 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.18.0] - 2026-12-11
+
+### Adicionado
+
+- **Skins para várias armas ao mesmo tempo**: além de faca e luva,
+  agora dá para adicionar um slot por arma (AK-47, M4A4, M4A1-S,
+  AWP, Desert Eagle e qualquer outra do catálogo) pelo seletor
+  "+ Adicionar arma", cada um com imagem, seed e wear próprios.
+  Todas as trocas entram no mesmo render, em cadeia sobre a cópia
+  temporária da demo. Limite honesto mantido: arma/luva só trocam
+  o finish de item que já tinha skin na demo, mesmo modelo; a faca
+  troca de modelo. Escolhas salvas das versões anteriores são
+  migradas sem perda.
+- **Sub-abas em Configurações**: Setup, Vídeo e HUD, Efeitos
+  visuais, Skins, Edição automática e Clips e saída viraram abas
+  dentro de Configurações, sem rolagem longa. Nenhuma opção foi
+  removida e nenhum padrão mudou.
+
+### Corrigido
+
+- **Ícones de M4A1 e HE Grenade nos Momentos de kill**: o nome que
+  a demo traz ("M4A1", "HE Grenade", "CZ75 Auto") não batia com o
+  nome do catálogo de ícones ("M4A1-S", "High Explosive Grenade",
+  "CZ75-Auto"), então apareciam em texto. Mapeamento auditado
+  contra a lista completa de armas/utilidades que a demo pode
+  trazer, com regressão cobrindo todos os nomes; o que não tem
+  ícone de killfeed (World, colete, kit) cai num chip legível com
+  o nome, em vez de texto solto.
+
 ## [0.17.1] - 2026-12-11
 
 ### Corrigido

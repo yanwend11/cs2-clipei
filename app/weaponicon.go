@@ -30,37 +30,17 @@ type baseWeaponEntry struct {
 
 // weaponIconAliases traduz o nome que o demoinfocs devolve em
 // Kill.Weapon para o nome no catálogo, quando diferem.
+// Nomes que o demoinfocs devolve em Kill.Weapon (eqElementToName)
+// que diferem do nome no catálogo base_weapons. Auditado contra a
+// lista completa do demoinfocs v6 e do catálogo (2026-12-11):
+// "M4A1" é a M4A1-S, "HE Grenade" é "High Explosive Grenade" e
+// "CZ75 Auto" leva hífen no catálogo. World/Kevlar/Helmet/Defuse
+// Kit/UNKNOWN não têm ícone de killfeed — fallback visual na UI.
 var weaponIconAliases = map[string]string{
-	"USP-S":              "USP-S",
-	"P2000":              "P2000",
-	"CZ75-Auto":          "CZ75-Auto",
-	"R8 Revolver":        "R8 Revolver",
-	"Desert Eagle":       "Desert Eagle",
-	"Dual Berettas":      "Dual Berettas",
-	"Five-SeveN":         "Five-SeveN",
-	"Glock-18":           "Glock-18",
-	"AK-47":              "AK-47",
-	"M4A4":               "M4A4",
-	"M4A1-S":             "M4A1-S",
-	"SSG 08":             "SSG 08",
-	"SG 553":             "SG 553",
-	"SCAR-20":            "SCAR-20",
-	"G3SG1":              "G3SG1",
-	"Galil AR":           "Galil AR",
-	"MP5-SD":             "MP5-SD",
-	"UMP-45":             "UMP-45",
-	"PP-Bizon":           "PP-Bizon",
-	"MAG-7":              "MAG-7",
-	"XM1014":             "XM1014",
-	"HE Grenade":         "HE Grenade",
-	"Flashbang":          "Flashbang",
-	"Smoke Grenade":      "Smoke Grenade",
-	"Molotov":            "Molotov",
-	"Incendiary Grenade": "Incendiary Grenade",
-	"Decoy Grenade":      "Decoy Grenade",
-	"Knife":              "Knife",
-	"Zeus x27":           "Zeus x27",
-	"C4":                 "C4 Explosive",
+	"M4A1":       "M4A1-S",
+	"HE Grenade": "High Explosive Grenade",
+	"CZ75 Auto":  "CZ75-Auto",
+	"C4":         "C4 Explosive",
 }
 
 func parseBaseWeapons(b []byte) (map[string]string, error) {

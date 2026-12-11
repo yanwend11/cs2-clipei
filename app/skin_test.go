@@ -47,15 +47,30 @@ func TestSkinNormalizeClamps(t *testing.T) {
 }
 
 func TestActiveSkinSlotsMultiple(t *testing.T) {
+	// Várias armas ao mesmo tempo (AK + AWP + Deagle), faca e luva
+	// únicas, duplicado da mesma arma ignorado, vazio fora.
 	s := normalizeSettings(Settings{SkinSwap: true, SkinSlots: []SkinSlot{
 		{Slot: "luva", DefIndex: 5035, Paint: 10057, Seed: 1, Wear: 0.2},
-		{Slot: "arma", DefIndex: 7, Paint: 1035, Seed: 42, Wear: 0.01},
-		{Slot: "arma", DefIndex: 9, Paint: 344}, // duplicado: ignorado
-		{Slot: "faca", DefIndex: 503, Paint: 0}, // vazio: fora
+		{Slot: "arma", DefIndex: 9, Paint: 344},   // AWP
+		{Slot: "arma", DefIndex: 7, Paint: 1035, Seed: 42, Wear: 0.01}, // AK
+		{Slot: "arma", DefIndex: 7, Paint: 801},   // AK duplicada: ignorada
+		{Slot: "arma", DefIndex: 1, Paint: 37},    // Desert Eagle
+		{Slot: "arma", DefIndex: 60, Paint: 430},  // M4A1-S
+		{Slot: "faca", DefIndex: 515, Paint: 415}, // Butterfly
+		{Slot: "faca", DefIndex: 507, Paint: 415}, // segunda faca: ignorada
 	}})
 	got := activeSkinSlots(s)
-	if len(got) != 2 || got[0].Slot != "arma" || got[1].Slot != "luva" {
+	want := []int{1, 7, 9, 60, 515, 5035}
+	if len(got) != len(want) {
 		t.Fatalf("slots ativos = %+v", got)
+	}
+	for i, def := range want {
+		if got[i].DefIndex != def {
+			t.Fatalf("slot %d def = %d, want %d (%+v)", i, got[i].DefIndex, def, got)
+		}
+	}
+	if got[1].Paint != 1035 {
+		t.Fatalf("AK duplicada sobrescreveu a primeira: %+v", got[1])
 	}
 	off := normalizeSettings(Settings{})
 	if len(activeSkinSlots(off)) != 0 {

@@ -170,20 +170,34 @@ func ensureSkinSidecar() (string, error) {
 	return path, nil
 }
 
-// activeSkinSlots devolve os slots preenchidos (paint > 0), na
-// ordem arma/faca/luva, sem duplicar slot.
+// skinSlotKey identifica um slot para deduplicação: faca e luva
+// são únicas; arma é uma por defindex (AK + M4 + AWP + Deagle...).
+func skinSlotKey(sl SkinSlot) string {
+	if sl.Slot == "arma" && sl.DefIndex > 0 {
+		return "arma:" + strconv.Itoa(sl.DefIndex)
+	}
+	return sl.Slot
+}
+
+// activeSkinSlots devolve os slots preenchidos (paint > 0): todas
+// as armas escolhidas (uma por defindex), depois faca e luva.
 func activeSkinSlots(s Settings) []SkinSlot {
 	seen := map[string]bool{}
-	var out []SkinSlot
-	for _, want := range []string{"arma", "faca", "luva"} {
-		for _, sl := range s.SkinSlots {
-			if sl.Slot == want && sl.DefIndex > 0 && sl.Paint > 0 && !seen[want] {
-				seen[want] = true
-				out = append(out, sl)
-			}
+	var armas, resto []SkinSlot
+	for _, sl := range s.SkinSlots {
+		if sl.DefIndex <= 0 || sl.Paint <= 0 || seen[skinSlotKey(sl)] {
+			continue
+		}
+		seen[skinSlotKey(sl)] = true
+		if sl.Slot == "arma" {
+			armas = append(armas, sl)
+		} else {
+			resto = append(resto, sl)
 		}
 	}
-	return out
+	sort.Slice(armas, func(i, j int) bool { return armas[i].DefIndex < armas[j].DefIndex })
+	sort.Slice(resto, func(i, j int) bool { return resto[i].Slot < resto[j].Slot })
+	return append(armas, resto...)
 }
 
 // rewriteDemoSkins aplica todas as trocas em cadeia sobre cópias

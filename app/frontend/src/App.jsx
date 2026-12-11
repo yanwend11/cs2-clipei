@@ -18,10 +18,10 @@ const Details = ({ children }) => (
 // Slot visual de skin (arma/faca/luva): busca no catálogo, grade com
 // imagem, seed/wear e limpar. Imagens vêm da URL do catálogo em
 // runtime — nada redistribuído no app.
-function SkinSlotCard({ title, icon, slot, value, catalog, onChange }) {
+function SkinSlotCard({ title, icon, slot, weaponName, value, catalog, onChange }) {
   const [search, setSearch] = useState('')
   const results = catalog
-    .filter((o) => o.slot === slot && (!search || o.name.toLowerCase().includes(search.toLowerCase())))
+    .filter((o) => o.slot === slot && (!weaponName || o.weaponName === weaponName) && (!search || o.name.toLowerCase().includes(search.toLowerCase())))
     .slice(0, 24)
   return (
     <div className="skin-slot">
@@ -127,7 +127,7 @@ const weaponIcon = (icons, weapon) => {
 }
 function WeaponIcon({ icons, weapon, size = 34 }) {
   const src = weaponIcon(icons, weapon)
-  if (!src) return <span className="weapon-name">{weapon}</span>
+  if (!src) return <span className="weapon-chip" title={weapon}>{weapon}</span>
   return <img className="weapon-icon" src={src} alt={weapon} title={weapon}
     style={{ width: size }} loading="lazy" draggable={false} />
 }
@@ -631,6 +631,8 @@ export default function App() {
   const [minRoundKills, setMinRoundKills] = useState(0)
   const [minClipKills, setMinClipKills] = useState(0)
   const [skinCatalog, setSkinCatalog] = useState([])
+  const [configTab, setConfigTab] = useState('setup')
+  const [extraWeapons, setExtraWeapons] = useState([]) // slots de arma vazios adicionados
   const [killMapOpen, setKillMapOpen] = useState(false)
   const [roundFocus, setRoundFocus] = useState(0)
 
@@ -758,6 +760,19 @@ export default function App() {
     const rest = (state.settings.skinSlots || []).filter((x) => x.slot !== slot)
     setSettings({ skinSlots: val ? [...rest, val] : rest })
   }
+  // Várias armas ao mesmo tempo: um slot por arma (defindex).
+  const weaponSlots = (state.settings.skinSlots || []).filter((x) => x.slot === 'arma')
+  const setWeaponSlot = (weaponName, val) => {
+    const rest = (state.settings.skinSlots || []).filter(
+      (x) => !(x.slot === 'arma' && x.weaponName === weaponName))
+    setSettings({ skinSlots: val ? [...rest, val] : rest })
+    if (!val) setExtraWeapons((w) => w.filter((n) => n !== weaponName))
+  }
+  const catalogWeapons = [...new Set(skinCatalog.filter((o) => o.slot === 'arma').map((o) => o.weaponName))]
+  const knownWeapons = catalogWeapons.length ? catalogWeapons
+    : ['AK-47', 'M4A4', 'M4A1-S', 'AWP', 'Desert Eagle', 'USP-S', 'Glock-18', 'SSG 08']
+  const shownWeapons = [...new Set([...weaponSlots.map((x) => x.weaponName).filter(Boolean), ...extraWeapons])]
+  const addableWeapons = knownWeapons.filter((n) => !shownWeapons.includes(n))
   const saveSettings = () => run('save', async () => {
     const s = await api.saveSettings(state.settings)
     setState((prev) => ({ ...prev, settings: s }))
@@ -1034,7 +1049,16 @@ export default function App() {
         {view === 'config' && (
           <>
             <header className="head"><div><h1>Configurações</h1><p>Setup das ferramentas e preferências dos clips.</p></div></header>
+            <div className="config-tabs" role="tablist">
+              {[['setup', '⚙️ Setup'], ['video', '🎬 Vídeo e HUD'], ['efeitos', '✨ Efeitos visuais'],
+                ['skins', '🎨 Skins'], ['edicao', '🎬 Edição automática'], ['saida', '📦 Clips e saída']].map(([id, label]) => (
+                <button key={id} role="tab" aria-selected={configTab === id}
+                  className={configTab === id ? 'config-tab active' : 'config-tab'}
+                  onClick={() => setConfigTab(id)}>{label}</button>
+              ))}
+            </div>
 
+            {configTab === 'setup' && (
             <section className="card">
               <h2>⚙️ Setup</h2>
               {[state.setup.cs2, state.setup.hlae, state.setup.ffmpeg, state.setup.mirvPov].filter(Boolean).map((t) => (
@@ -1072,8 +1096,8 @@ export default function App() {
               )}
               {setupError && <p className="error-inline">Não consegui concluir o setup: {setupError} Confira sua conexão e clique em “Tentar de novo” — o que já foi instalado é mantido.</p>}
               {setupLogs.length > 0 && <pre className="logs">{setupLogs.join('\n')}</pre>}
-            </section>
-
+            </section>)}
+            {configTab === 'video' && (
             <section className="card">
               <h2>🎬 Vídeo e HUD</h2>
               <div className="nums">
@@ -1182,9 +1206,8 @@ export default function App() {
                 const s = await api.saveSettings(state.settings)
                 setState((prev) => ({ ...prev, settings: s }))
               })}>Salvar vídeo/HUD</button>
-            </section>
-
-
+            </section>)}
+            {configTab === 'efeitos' && (
             <section className="card">
               <h2>✨ Efeitos visuais</h2>
               <div className="nums">
@@ -1300,8 +1323,8 @@ export default function App() {
                 <p className="muted">Tudo desligado por padrão — com tudo no padrão, a gravação é idêntica à de antes. Os efeitos valem com ou sem o mirv_pov. Cores de smoke/trails só pegam em granadas lançadas depois que o clip começa. A correção de cor é aplicada no vídeo inteiro, incluindo a HUD. O input overlay lê as teclas dos usercmds da demo (WASD, mouse, Shift, Ctrl, Space — pulo no scroll acende com um flash) e é queimado no vídeo na pós-produção: cada clip é re-encodado (um pouco mais lento, barato no NVENC) e o vídeo único continua rápido. Se as teclas parecerem adiantadas/atrasadas, ajuste o offset em ms. Motion blur usa o sampler do HLAE: o CS2 renderiza a 300/600/900 FPS e mistura os frames gerando o clip no seu FPS — visual cinematográfico, mas o render fica ~5×/10×/15× mais lento (a 60 FPS) e a HUD também borra em movimentos rápidos. Comece com 300 num clip curto.</p>
               </Details>
               <button className="primary" onClick={saveSettings}>Salvar efeitos</button>
-            </section>
-
+            </section>)}
+            {configTab === 'edicao' && (
             <section className="card">
               <h2>🎬 Edição automática</h2>
               <div className="row between">
@@ -1385,8 +1408,8 @@ export default function App() {
                 <p className="muted">Tudo desligado por padrão. Ligado, cada clip renderizado ganha um arquivo adicional ao lado do original — <code>-vertical.mp4</code> (1080×1920) ou <code>-editado.mp4</code> — com o que você ligou aqui; o clip original e o vídeo único continuam iguais. “Pronto para postar” liga vertical com fundo desfocado + textos de kill de uma vez. A música toca só sob o clip (intro/outro em silêncio), repete se for curta e usa só arquivos seus — confira os direitos antes de postar. Se a edição falhar, o clip original é entregue igual e o aviso fica no log do job. Salve para aplicar.</p>
               </Details>
               <button className="primary" onClick={saveSettings}>Salvar edição</button>
-            </section>
-
+            </section>)}
+            {configTab === 'skins' && (
             <section className="card">
               <h2>🎨 Skins na demo</h2>
               <div className="row between">
@@ -1400,19 +1423,32 @@ export default function App() {
                 </button>
               </div>
               <div className="skin-slots">
-                <SkinSlotCard title="Arma" icon="🔫" slot="arma" catalog={skinCatalog}
-                  value={skinSlot('arma')} onChange={(v) => setSkinSlot('arma', v)} />
+                {shownWeapons.map((name) => (
+                  <SkinSlotCard key={name} title={name} icon="🔫" slot="arma" weaponName={name}
+                    catalog={skinCatalog}
+                    value={weaponSlots.find((x) => x.weaponName === name) || null}
+                    onChange={(v) => setWeaponSlot(name, v)} />
+                ))}
                 <SkinSlotCard title="Faca" icon="🔪" slot="faca" catalog={skinCatalog}
                   value={skinSlot('faca')} onChange={(v) => setSkinSlot('faca', v)} />
                 <SkinSlotCard title="Luva" icon="🧤" slot="luva" catalog={skinCatalog}
                   value={skinSlot('luva')} onChange={(v) => setSkinSlot('luva', v)} />
               </div>
+              {addableWeapons.length > 0 && (
+                <div className="row">
+                  <select className="skin-add" defaultValue=""
+                    onChange={(e) => { if (e.target.value) setExtraWeapons((w) => [...w, e.target.value]); e.target.value = '' }}>
+                    <option value="">+ Adicionar arma (M4, AWP, Desert Eagle…)</option>
+                    {addableWeapons.map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </div>
+              )}
               <Details>
                 <p className="muted">Reescreve uma cópia temporária da demo com os finishes novos (a original nunca é tocada; a cópia é apagada depois). Várias trocas de uma vez; se uma falhar, as outras seguem e o log avisa. A faca troca até de modelo (ex.: Classic → Butterfly Doppler). Arma e luva: só finish de item que já tinha skin na demo, mesmo modelo; sem agentes nesta versão. Catálogo e imagens: ByMykel/CSGO-API (MIT), baixados em runtime com cache local.</p>
               </Details>
               <button className="primary" onClick={saveSettings}>Salvar skins</button>
-            </section>
-
+            </section>)}
+            {configTab === 'saida' && (
             <section className="card">
               <h2>📦 Clips e saída</h2>
               <label className="field">Pasta de saída
@@ -1437,7 +1473,7 @@ export default function App() {
                 setState((prev) => ({ ...prev, settings: s }))
               })}>Salvar</button>
               <p className="muted">Dados do app: {state.setup.dataDir || '—'}<br />Ferramentas: {state.setup.toolsDir || '—'}</p>
-            </section>
+            </section>)}
           </>
         )}
       </main>
