@@ -5,6 +5,29 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.4.1] - 2026-12-11
+
+### Corrigido
+
+- **Fog/clima sem efeito perceptível**: no teste real da v0.4.0,
+  FOV 100, viewmodel compacto, DOF forte e cor vívido funcionaram,
+  mas a "Névoa escura" não apareceu (céu azul limpo). Causa: o CS2
+  tem dois sistemas de fog — o app só configurava o override do
+  mundo (`fog_override_*`, sem flag clientdll na lista de convars
+  atual), enquanto o fog que o cliente de demo desenha é o
+  clássico `fog_*` (clientdll cheat), que com `fog_override 1` usa
+  `fog_color`/`fog_start`/`fog_end`/`fog_maxdensity` e os
+  `*skybox` — todos no padrão -1 (valores do mapa). Os presets
+  também eram sutis demais (start 300/end 2200/densidade 0.55 com
+  exponent 2 = <8% de fog a 1000 unidades; céu nunca afetado sem
+  fog de skybox). Agora os dois sistemas recebem os mesmos
+  valores, incluindo skybox, com `fog_override_exponent 1`
+  (linear) e presets mais fortes (escuro: start 80/end 1300/
+  densidade 0.88). Desligado continua idêntico a antes, travado
+  por teste; regressões atualizadas em `app/visual_test.go`.
+  DOF "suave" conferido e mantido (far_crisp 180/far_blurry 2000;
+  o forte funcionou no teste e o suave é o meio-termo esperado).
+
 ## [0.4.0] - 2026-12-11
 
 ### Adicionado

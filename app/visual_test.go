@@ -20,7 +20,7 @@ func TestVisualDefaultsOff(t *testing.T) {
 	cfg := buildBatchRenderCfg("C:/demos/x.dem", "player", "76561198000000000", 6,
 		"cs2clipei-record/batch-1", mirvPovSeqs(), s)
 	for _, bad := range []string{"mirv_fov", "mirv_viewmodel", "mirv_deathmsg colors",
-		"mirv_colors", "r_dof_override", "fog_override", "view_punch_decay", "eq="} {
+		"mirv_colors", "r_dof_override", "fog_override", "fog_color", "view_punch_decay", "eq="} {
 		if strings.Contains(cfg, bad) {
 			t.Fatalf("cfg padrão contém %q", bad)
 		}
@@ -46,7 +46,14 @@ func TestVisualCommandsBothModes(t *testing.T) {
 			"mirv_deathmsg colors t red", "mirv_deathmsg colors ct blue",
 			"mirv_colors smokes t red", "mirv_colors trails ct blue",
 			"mirv_colors glow t red", "mirv_colors teamid ct blue",
-			"r_dof_override 1", "fog_override_color 70 110 170",
+			"r_dof_override 1",
+			// Fog nos DOIS sistemas (v0.4.1): clássico do cliente
+			// (fog_*) + override do mundo (fog_override_*), com skybox.
+			"fog_override 1", "fog_enable 1", "fog_color 60 100 165",
+			"fog_start 120", "fog_end 1500", "fog_maxdensity 0.8",
+			"fog_enableskybox 1", "fog_colorskybox 60 100 165",
+			"fog_override_enable 1", "fog_override_color 60 100 165",
+			"fog_override_exponent 1",
 			"view_punch_decay 999", "eq=saturation=1.35",
 		} {
 			if !strings.Contains(cfg, want) {

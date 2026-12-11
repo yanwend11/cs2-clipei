@@ -71,11 +71,38 @@ func visualCommands(s Settings) []string {
 			"r_dof_override_far_crisp 100", "r_dof_override_far_blurry 800")
 	}
 	if fog, ok := fogPresets[s.Fog]; ok {
-		cmds = append(cmds, "fog_override 1", "fog_override_enable 1",
+		// v0.4.1 (teste real do Yan, 2026-12-11): "Névoa escura"
+		// não teve efeito perceptível — céu azul limpo. Causa: o
+		// CS2 tem DOIS sistemas de fog e só configurávamos um.
+		// fog_override_* (sem flag clientdll na lista de convars
+		// atual) é o override do fog do mundo/servidor; o fog que
+		// o cliente de demo desenha é o clássico fog_* (clientdll
+		// cheat: fog_color/fog_start/fog_end/fog_maxdensity e os
+		// *skybox), que com fog_override 1 usa esses valores — e
+		// eles estavam no padrão -1 (= valores do mapa). Além
+		// disso os presets eram sutis demais: start 300/end 2200/
+		// densidade 0.55 com exponent 2 dá <8% de fog a 1000
+		// unidades, e o céu nunca é afetado sem fog de skybox.
+		// Agora os dois sistemas recebem os mesmos valores, com
+		// exponent 1 (linear) e distâncias/densidade que aparecem
+		// de verdade sem apagar o clip.
+		cmds = append(cmds,
+			"fog_override 1", "fog_enable 1",
+			"fog_color "+fog.color,
+			"fog_start "+fog.start,
+			"fog_end "+fog.end,
+			"fog_maxdensity "+fog.density,
+			"fog_enableskybox 1",
+			"fog_colorskybox "+fog.color,
+			"fog_startskybox 0",
+			"fog_endskybox 600",
+			"fog_maxdensityskybox "+fog.density,
+			"fog_override_enable 1",
 			"fog_override_color "+fog.color,
 			"fog_override_start "+fog.start,
 			"fog_override_end "+fog.end,
-			"fog_override_max_density "+fog.density)
+			"fog_override_max_density "+fog.density,
+			"fog_override_exponent 1")
 	}
 	if s.CameraCleanup {
 		// Sem o "soco" da câmera ao atirar e sem o bob novo da arma.
@@ -94,11 +121,15 @@ var elementColorPresets = map[string][2]string{
 
 type fogPreset struct{ color, start, end, density string }
 
+// Distâncias em unidades do jogo: um bombsite tem ~500-1000 de
+// profundidade visível, então end 1300-1600 com densidade alta e
+// exponent linear tinge o fundo de forma clara sem esconder o
+// jogador (start curto mantém o primeiro plano limpo).
 var fogPresets = map[string]fogPreset{
-	"claro":  {"200 205 215", "400", "3000", "0.35"},
-	"escuro": {"25 28 38", "300", "2200", "0.55"},
-	"azul":   {"70 110 170", "400", "2800", "0.4"},
-	"quente": {"190 140 95", "400", "2800", "0.4"},
+	"claro":  {"205 212 222", "120", "1600", "0.75"},
+	"escuro": {"22 26 36", "80", "1300", "0.88"},
+	"azul":   {"60 100 165", "120", "1500", "0.8"},
+	"quente": {"195 145 95", "120", "1500", "0.8"},
 }
 
 // colorGradeFilter is the FFmpeg eq fragment for the color preset,
