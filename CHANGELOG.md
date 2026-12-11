@@ -5,6 +5,35 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.1.5] - 2026-12-11
+
+### Corrigido
+
+- **Gravação ia para o lugar errado e o app não coletava** — o
+  `console.log` real da v0.1.4 mostrou a gravação acontecendo, mas
+  em `game\bin\win64\C\take0013` a `take0016`: o caminho absoluto
+  do `mirv_streams record name` dentro do comando agendado
+  (`mirv_cmd addAtTick`) quebra no dois-pontos do drive e vira
+  caminho relativo `C`. Agora o record name é relativo e sem
+  dois-pontos/espaços (`cs2clipei-record/<batch>/clipNN`), o HLAE
+  escreve sob `game\bin\win64` e o app coleta exatamente de lá
+  (incluindo as subpastas `takeNNNN`), removendo a pasta do batch
+  após coletar. As gravações do teste anterior ficaram em
+  `D:\SteamLibrary\steamapps\common\Counter-Strike Global Offensive\game\bin\win64\C\`
+  (`take0013`–`take0016`), caso queira aproveitar ou apagar.
+- **Spam de `spec_player` e HUD POV** — o mesmo log tinha 24.406
+  linhas `spec_player 7` e 24.406 avisos de buffer de comandos
+  cheio, gerados pelo `mirv_script_spec_lock` a cada frame; buffer
+  cheio pode engolir os comandos de HUD agendados, mantendo a HUD
+  de espectador. O lock agora é `spec_lock_to_accountid` + um
+  `spec_player` por clip (o log prova que ele trava no jogador), e
+  os painéis de espectador do Panorama (`HudSpectator`/
+  `HudSpecPlayer`) são ocultados via `mirv_panorama`, além dos
+  comandos de espectador já existentes, reaplicados após o load e
+  antes de cada gravação. Limitação honesta: se a Valve renomear
+  os painéis numa atualização, algum elemento de espectador pode
+  voltar — nesse caso mande o `job.log`.
+
 ## [0.1.4] - 2026-12-11
 
 ### Corrigido

@@ -12,7 +12,7 @@ import (
 
 func TestBuildRenderCfg(t *testing.T) {
 	seq := sequences.Sequence{ID: "seq-001", Type: "multi-kill", Round: 7, StartTick: 10000, EndTick: 11000, Events: []int{10320, 10600}, Enabled: true}
-	cfg := buildRenderCfg(`C:\demos\match.dem`, "jogador", "76561198000000001", 5, `C:\jobs\record`, seq, normalizeSettings(Settings{}))
+	cfg := buildRenderCfg(`C:\demos\match.dem`, "jogador", "76561198000000001", 5, `cs2clipei-record/batch-1`, seq, normalizeSettings(Settings{}))
 	for _, want := range []string{
 		"mirv_cvar_unhide_all",
 		"mirv_streams record screen enabled 1",
@@ -20,12 +20,12 @@ func TestBuildRenderCfg(t *testing.T) {
 		"CS2CLIPEI_RECORD_SETUP",
 		"mirv_streams record fps 60",
 
-		`mirv_script_load "mirv_script_spec_lock.js"`,
+		"spec_player 6",
 		"demo_gototick 9744; demo_resume",
-		`mirv_streams record name C:\jobs\record\clip01`,
+		`mirv_streams record name cs2clipei-record/batch-1/clip01`,
 		"CS2CLIPEI_CLIP_START 1",
-		"mirv_script_spec_lock 6",
-		`mirv_cmd addAtTick 11000 "echo CS2CLIPEI_CLIP_END 1; mirv_streams record end; mirv_script_spec_lock 0; demo_pause; quit"`,
+		"spec_lock_to_accountid",
+		`mirv_cmd addAtTick 11000 "echo CS2CLIPEI_CLIP_END 1; mirv_streams record end; demo_pause; quit"`,
 		`playdemo "C:/demos/match.dem"`,
 		"cl_draw_only_deathnotices 0",
 		"spec_show_xray 0",
@@ -131,7 +131,7 @@ func TestSanitizeFilename(t *testing.T) {
 
 func TestCfgSeekNotImmediate(t *testing.T) {
 	seq := sequences.Sequence{ID: "seq-001", StartTick: 10000, EndTick: 11000, Events: []int{10320}, Enabled: true}
-	cfg := buildRenderCfg(`C:\demos\match.dem`, "p", "76561198000000001", 5, `C:\jobs\record`, seq, normalizeSettings(Settings{}))
+	cfg := buildRenderCfg(`C:\demos\match.dem`, "p", "76561198000000001", 5, `cs2clipei-record/batch-1`, seq, normalizeSettings(Settings{}))
 	lines := strings.Split(strings.TrimSpace(cfg), "\n")
 	if !strings.HasPrefix(lines[len(lines)-1], "playdemo") {
 		t.Errorf("playdemo should be last line, got %q", lines[len(lines)-1])
@@ -201,23 +201,23 @@ func TestBatchCfgSingleSession(t *testing.T) {
 		{ID: "seq-001", Round: 1, StartTick: 10000, EndTick: 10500, Events: []int{10200}, Enabled: true},
 		{ID: "seq-003", Round: 3, StartTick: 30800, EndTick: 31200, Events: []int{31000}, Enabled: true},
 	}
-	cfg := buildBatchRenderCfg(`C:\demos\match.dem`, "jogador", "76561198000000001", 5, `C:\jobs\record`, seqs, normalizeSettings(Settings{}))
+	cfg := buildBatchRenderCfg(`C:\demos\match.dem`, "jogador", "76561198000000001", 5, `cs2clipei-record/batch-1`, seqs, normalizeSettings(Settings{}))
 	// Sorted by start tick; one playdemo; per-clip record names.
 	if strings.Count(cfg, "playdemo") != 1 {
 		t.Errorf("expected one playdemo:\n%s", cfg)
 	}
 	for _, want := range []string{
 		"demo_gototick 9744; demo_resume",
-		`mirv_streams record name C:\jobs\record\clip01`,
-		`mirv_streams record name C:\jobs\record\clip02`,
-		`mirv_streams record name C:\jobs\record\clip03`,
+		`mirv_streams record name cs2clipei-record/batch-1/clip01`,
+		`mirv_streams record name cs2clipei-record/batch-1/clip02`,
+		`mirv_streams record name cs2clipei-record/batch-1/clip03`,
 		"CS2CLIPEI_CLIP_START 1", "CS2CLIPEI_CLIP_START 2", "CS2CLIPEI_CLIP_START 3",
 		// Far clip: seek forward at previous end tick.
 		`mirv_cmd addAtTick 10500 "echo CS2CLIPEI_CLIP_END 1; mirv_streams record end; demo_gototick 29744; demo_resume"`,
 		// Close clip (300 ticks later): no seek back, just record end.
 		`mirv_cmd addAtTick 30500 "echo CS2CLIPEI_CLIP_END 2; mirv_streams record end"`,
 		// Last clip quits.
-		`mirv_cmd addAtTick 31200 "echo CS2CLIPEI_CLIP_END 3; mirv_streams record end; mirv_script_spec_lock 0; demo_pause; quit"`,
+		`mirv_cmd addAtTick 31200 "echo CS2CLIPEI_CLIP_END 3; mirv_streams record end; demo_pause; quit"`,
 		// HUD re-applied before record starts (spectator elements off).
 		"cl_spec_show_bindings 0", "cl_spec_stats 0", "cl_drawhud_specvote 0",
 		"cl_radar_show_all_players_when_spectating 0", "trueview_row",
@@ -329,7 +329,7 @@ func TestBatchCfgLimits(t *testing.T) {
 	}
 	s := normalizeSettings(Settings{Width: 1280, Height: 960, FPS: 60, Quality: "alta", Encoder: "x264", HudPreset: "pov", Killfeed: true, DisplayMode: "windowed"})
 	cfg := buildBatchRenderCfg(`C:\Users\Nome Com Espaco\Downloads\match.dem`, "jogador1", "76561198000000001", 6,
-		`C:\Users\YANWEN~1\AppData\Roaming\cs2-clipei\jobs\batch-1\record`, seqs, s)
+		`cs2clipei-record/batch-1`, seqs, s)
 	for _, line := range strings.Split(cfg, "\n") {
 		if len(line) > 500 {
 			t.Errorf("cfg line too long (%d chars): %s", len(line), line)
@@ -360,7 +360,7 @@ func TestBatchCfgLimits(t *testing.T) {
 	if setupIdx < 0 || startIdx < 0 || setupIdx > startIdx {
 		t.Error("record setup re-apply must precede first record start")
 	}
-	if !strings.Contains(cfg, "cl_spec_show_bindings 0") || !strings.Contains(cfg, "mirv_script_spec_lock 7") {
+	if !strings.Contains(cfg, "cl_spec_show_bindings 0") || !strings.Contains(cfg, "spec_player 7") {
 		t.Error("inline HUD/spec commands missing")
 	}
 	parts := splitCfg(cfg, 9000)
@@ -377,7 +377,7 @@ func TestBatchCfgLimits(t *testing.T) {
 	}
 	// 6 clips (the failing case) must now be a small cfg.
 	cfg6 := buildBatchRenderCfg(`C:\demos\match.dem`, "jogador1", "76561198000000001", 6,
-		`C:\jobs\record`, seqs[:6], s)
+		`cs2clipei-record/batch-1`, seqs[:6], s)
 	// Inline HUD/spec makes the full cfg larger, but splitCfg keeps
 	// every part <=9 KB and playdemo in the last part (checked above
 	// for 26 clips); assert the same for the 6-clip case.
@@ -399,5 +399,50 @@ func TestConsoleLogCandidatesIncludeGameFolder(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Errorf("candidates missing %q:\n%s", want, joined)
 		}
+	}
+}
+
+// TestRecordNameRelative locks the v0.1.5 fix: the v0.1.4
+// console.log proved an absolute record name inside mirv_cmd breaks
+// at the drive colon (HLAE recorded into bin\win64\C\take0013..).
+// Record names must be relative, colon/space/quote free; the spec
+// lock must not use mirv_script_spec_lock (24k spec_player spam +
+// command-buffer-full warnings in the same log).
+func TestRecordNameRelativeAndNoSpecSpam(t *testing.T) {
+	seq := sequences.Sequence{ID: "seq-001", StartTick: 10000, EndTick: 11000, Enabled: true}
+	cfg := buildRenderCfg(`C:\demos\match.dem`, "jogador", "76561198000000001", 6,
+		`C:\Users\Nome Com Espaco\record`, seq, normalizeSettings(Settings{HudPreset: "pov"}))
+	for _, line := range strings.Split(cfg, "\n") {
+		if strings.Contains(line, "record name") {
+			if strings.Contains(line, ":") && !strings.Contains(line, "addAtTick") {
+				t.Errorf("record name with colon: %s", line)
+			}
+			// After the addAtTick tick, no drive colon/space in name.
+			name := line[strings.Index(line, "record name")+len("record name "):]
+			name = strings.Trim(name, `"`)
+			if strings.ContainsAny(name, `: \`) {
+				t.Errorf("record name not relative/clean: %q (%s)", name, line)
+			}
+		}
+	}
+	if strings.Contains(cfg, "mirv_script_spec_lock") {
+		t.Error("mirv_script_spec_lock spam must not return")
+	}
+	if got := cleanRecordName(`C:\Users\Nome Com Espaco\record`); strings.ContainsAny(got, `: \`) {
+		t.Errorf("cleanRecordName = %q", got)
+	}
+	// HUD spectator panels + commands present, applied post-load
+	// (scheduled via mirv_cmd, not only in the menu section).
+	if !strings.Contains(cfg, "panelId=HudSpectator") || !strings.Contains(cfg, "cl_spec_show_bindings 0") {
+		t.Error("spectator HUD removal missing")
+	}
+	scheduled := 0
+	for _, line := range strings.Split(cfg, "\n") {
+		if strings.HasPrefix(line, "mirv_cmd addAtTick") && strings.Contains(line, "cl_spec_show_bindings 0") {
+			scheduled++
+		}
+	}
+	if scheduled == 0 {
+		t.Error("HUD must be re-applied after load via mirv_cmd")
 	}
 }

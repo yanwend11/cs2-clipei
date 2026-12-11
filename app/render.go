@@ -59,6 +59,15 @@ func hudCommands(s Settings) []string {
 		"cl_radar_square_when_spectating 0",
 		"cl_trueview_show_status 0",
 		"mirv_panorama panelstyle panelId=trueview_row opacity=0",
+		// Spectator overlay panels (player cards / bars). Panel ids
+		// from CS2 Panorama HUD layout (HudSpectator in hud.xml);
+		// mirv_panorama only sets opacity and is a no-op for a panel
+		// that does not exist in the current build, so listing the
+		// known ids is safe. This is best-effort: Valve can rename
+		// panels in an update (documented in LEIA-ME).
+		"mirv_panorama panelstyle panelId=HudSpectator opacity=0",
+		"mirv_panorama panelstyle panelId=HudSpecPlayer opacity=0",
+		"mirv_panorama panelstyle panelId=spectator opacity=0",
 	)
 	switch s.HudPreset {
 	case "clean":
@@ -121,23 +130,29 @@ func estimateMB(s Settings, seconds float64) float64 {
 	return bits / 8 / 1048576
 }
 
-// specCommand builds the camera-lock command chain. HLAE's own
-// mirv_script_spec_lock snippet (userId = entity index + 1) is first
-// because CS2's spec_* console commands have been unreliable since
-// build 1.41.6.2 (advancedfx issue #1172); natives stay as fallback.
+// specCommand builds the camera-lock command chain.
+//
+// v0.1.5: mirv_script_spec_lock was REMOVED. On the real-PC v0.1.4
+// console.log it issued "spec_player 7" every frame — 24,406 times
+// in one session, with 24,406 "WARNING: Command buffer full...
+// ignoring!" lines. A flooded command buffer can swallow the HUD
+// and record commands scheduled at the same ticks, which matches
+// the spectator HUD staying on screen. spec_lock_to_accountid +
+// one spec_player per prepare point (after seek, before record)
+// keeps the lock without the spam; the v0.1.4 log proves spec_player
+// itself works on the current build (TrueView locked on the player).
 func specCommand(playerName, playerSteamID string, playerEntityID int) string {
 	spec := []string{}
-	if playerEntityID > 0 {
-		spec = append(spec, fmt.Sprintf("mirv_script_spec_lock %d", playerEntityID+1))
-	}
 	if acc := accountID(playerSteamID); acc != "" {
 		spec = append(spec, "spec_lock_to_accountid "+acc)
 	}
-	// spec_player only as a bare token: this chain is embedded in
-	// quoted mirv_cmd/alias strings, where inner quotes would break
-	// the console tokenizer. Names with spaces rely on the entity
-	// lock + accountid above.
-	if playerName != "" && !strings.ContainsAny(playerName, " \t\";") {
+	// spec_player by entity slot (entityId+1 is the userId the HLAE
+	// snippet used; log shows "spec_player 7" locking correctly),
+	// falling back to a bare player name token. No quotes: this chain
+	// is embedded in quoted mirv_cmd strings.
+	if playerEntityID > 0 {
+		spec = append(spec, fmt.Sprintf("spec_player %d", playerEntityID+1))
+	} else if playerName != "" && !strings.ContainsAny(playerName, " \t\";") {
 		spec = append(spec, "spec_player "+playerName)
 	}
 	spec = append(spec, "spec_mode 1")
@@ -148,6 +163,22 @@ func specCommand(playerName, playerSteamID string, playerEntityID int) string {
 // record dir: clip01, clip02, ... (no name collisions between clips).
 func clipRecordDir(recordDir string, i int) string {
 	return filepath.Join(recordDir, fmt.Sprintf("clip%02d", i+1))
+}
+
+// cleanRecordName enforces the record-name invariant learned from
+// the v0.1.4 console.log: relative, forward slashes, no drive colon,
+// no spaces, no quotes — anything else breaks inside mirv_cmd.
+func cleanRecordName(name string) string {
+	name = strings.ReplaceAll(name, `\`, "/")
+	name = strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '/':
+			return r
+		default:
+			return -1
+		}
+	}, name)
+	return strings.Trim(name, "/")
 }
 
 // buildBatchRenderCfg returns ONE CS2 console config that records every
@@ -170,7 +201,7 @@ func clipRecordDir(recordDir string, i int) string {
 //   - After the last clip: record end, unlock spec, quit. A safety
 //     quit is scheduled 30s of demo time later; the Go watchdog also
 //     applies. Echo markers land in console.log for diagnosis.
-func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntityID int, recordDir string, seqs []sequences.Sequence, s Settings) string {
+func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntityID int, recordName string, seqs []sequences.Sequence, s Settings) string {
 	demo := strings.ReplaceAll(cfgQuote(demoPath), `\`, "/")
 	sorted := append([]sequences.Sequence{}, seqs...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].StartTick < sorted[j].StartTick })
@@ -231,7 +262,6 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 	for _, c := range hud {
 		b.WriteString(c + "\n")
 	}
-	b.WriteString("mirv_script_load \"mirv_script_spec_lock.js\"\n")
 	b.WriteString("engine_no_focus_sleep 0\n")
 	// v0.1.4: use the documented screen-recording path, NOT the
 	// primitive multiple-streams system. Until v0.1.3 the cfg did
@@ -267,18 +297,17 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 		if seekTick < 0 {
 			seekTick = 0
 		}
-		// Backslashes, as in the wiki's record name example
-		// ("C:\example\path"); the path is space-free (short path
-		// or volume-root fallback, see prepareBatchRender), so it
-		// needs no quotes inside the mirv_cmd string.
-		rec := strings.ReplaceAll(cfgQuote(shortPath(clipRecordDir(recordDir, i))), "/", `\`)
-		nameCmd := "mirv_streams record name " + rec
-		if strings.Contains(rec, " ") {
-			// Short-path lookup failed; quoted form is the fallback
-			// (nested quotes inside mirv_cmd are unreliable, but a
-			// space-free path is the norm on Windows).
-			nameCmd = fmt.Sprintf(`mirv_streams record name "%s"`, rec)
-		}
+		// v0.1.5 (real-PC v0.1.4 console.log): an ABSOLUTE record
+		// name inside a mirv_cmd addAtTick string breaks at the
+		// drive colon — "C:\...\clip01" was recorded as relative
+		// "C" under game\\bin\\win64 (takes take0013..take0016 in
+		// bin\\win64\\C\\), so the app found its clip folders empty.
+		// The record name is therefore RELATIVE and colon/space
+		// free ("cs2clipei-record/<batch>/clip01"); HLAE writes it
+		// under game\\bin\\win64 and prepareBatchRender points the
+		// physical clip folders at exactly that place for
+		// collection. cleanRecordName guarantees the invariant.
+		nameCmd := "mirv_streams record name " + cleanRecordName(recordName) + fmt.Sprintf("/clip%02d", i+1)
 		if i == 0 {
 			prepareAt(64, "")
 			fmt.Fprintf(&b, "mirv_cmd addAtTick 64 \"demo_gototick %d; demo_resume\"\n", seekTick)
@@ -304,7 +333,7 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 			}
 			// Close clips: no seek, playback continues into the next.
 		} else {
-			endCmd += "; mirv_script_spec_lock 0; demo_pause; quit"
+			endCmd += "; demo_pause; quit"
 		}
 		fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"%s\"\n", seq.EndTick, endCmd)
 	}
@@ -340,8 +369,8 @@ func splitCfg(cfg string, maxBytes int) []string {
 }
 
 // buildRenderCfg is the single-clip case of the batch cfg.
-func buildRenderCfg(demoPath, playerName, playerSteamID string, playerEntityID int, recordDir string, seq sequences.Sequence, s Settings) string {
-	return buildBatchRenderCfg(demoPath, playerName, playerSteamID, playerEntityID, recordDir, []sequences.Sequence{seq}, s)
+func buildRenderCfg(demoPath, playerName, playerSteamID string, playerEntityID int, recordName string, seq sequences.Sequence, s Settings) string {
+	return buildBatchRenderCfg(demoPath, playerName, playerSteamID, playerEntityID, recordName, []sequences.Sequence{seq}, s)
 }
 
 // vconsolePort is the fixed TCP port CS2 (Source 2) listens on for
@@ -481,41 +510,33 @@ func prepareBatchRender(batchID, demoPath, playerName, playerSteamID string, pla
 	sorted := append([]sequences.Sequence{}, seqs...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].StartTick < sorted[j].StartTick })
 	jobDir := filepath.Join(dataDir(), "jobs", batchID)
-	recordDir := filepath.Join(jobDir, "record")
 	cfgRoot := filepath.Join(jobDir, "mmcfg")
 	cfgDir := filepath.Join(cfgRoot, "cfg")
-	for _, d := range []string{recordDir, cfgDir, outputDir} {
+	for _, d := range []string{cfgDir, outputDir} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return renderPlan{}, err
 		}
 	}
-	// Clip dirs must exist before the cfg is built so shortPath
-	// (GetShortPathName) can resolve space-free record paths.
+	// v0.1.5: the cfg record name is relative
+	// ("cs2clipei-record/<batch>/clipNN") because an absolute path
+	// breaks at the drive colon inside mirv_cmd (v0.1.4 log: HLAE
+	// recorded into game\\bin\\win64\\C\\take0013..). HLAE resolves
+	// the relative name under game\\bin\\win64 (the CS2 exe folder),
+	// so the physical clip folders live there and collection reads
+	// exactly where HLAE writes, takeNNNN subfolders included
+	// (findRecorded walks recursively). The batch folder is removed
+	// after successful collection; kept on failure for diagnosis.
+	recordName := cleanRecordName("cs2clipei-record/" + batchID)
+	recordDir := filepath.Join(jobDir, "record")
+	if cs2Exe != "" {
+		recordDir = filepath.Join(filepath.Dir(cs2Exe), filepath.FromSlash(recordName))
+	}
 	for i := range sorted {
 		if err := os.MkdirAll(clipRecordDir(recordDir, i), 0o755); err != nil {
 			return renderPlan{}, err
 		}
 	}
-	// The record path goes inside quoted mirv_cmd strings, where a
-	// space would need nested quotes that break the console
-	// tokenizer — and with it possibly the record start in the same
-	// string. The 8.3 short path is space-free only when the volume
-	// has 8.3 names enabled; GetShortPathName silently returns the
-	// long path (with the space from e.g. "C:\\Users\\<nome com espaco>")
-	// when it does not. If that happens, record under a space-free
-	// folder at the volume root instead.
-	if strings.Contains(shortPath(recordDir), " ") {
-		if vol := filepath.VolumeName(jobDir); vol != "" {
-			rootRecord := filepath.Join(vol+string(filepath.Separator), "cs2clipei-record", batchID)
-			if err := os.MkdirAll(rootRecord, 0o755); err == nil {
-				recordDir = rootRecord
-				for i := range sorted {
-					_ = os.MkdirAll(clipRecordDir(recordDir, i), 0o755)
-				}
-			}
-		}
-	}
-	cfg := buildBatchRenderCfg(demoPath, playerName, playerSteamID, playerEntityID, recordDir, sorted, s)
+	cfg := buildBatchRenderCfg(demoPath, playerName, playerSteamID, playerEntityID, recordName, sorted, s)
 	parts := splitCfg(cfg, 9000)
 	cfgPath := filepath.Join(cfgDir, "cs2clipei_render.cfg")
 	for i, part := range parts {
@@ -535,7 +556,7 @@ func prepareBatchRender(batchID, demoPath, playerName, playerSteamID string, pla
 	if safePlayer == "" {
 		safePlayer = "jogador"
 	}
-	plan := renderPlan{JobDir: jobDir, RecordDir: recordDir, CfgRoot: cfgRoot, CfgPath: cfgPath, CS2Exe: cs2Exe, RecordCfgPath: shortPath(recordDir), Sequences: sorted}
+	plan := renderPlan{JobDir: jobDir, RecordDir: recordDir, CfgRoot: cfgRoot, CfgPath: cfgPath, CS2Exe: cs2Exe, RecordCfgPath: recordName, Sequences: sorted}
 	for i, seq := range sorted {
 		plan.ClipDirs = append(plan.ClipDirs, clipRecordDir(recordDir, i))
 		outName := fmt.Sprintf("%s_%s_round%02d_%s.mp4", sanitizeFilename(mapName), safePlayer, seq.Round, seq.ID)
@@ -806,12 +827,12 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 			i+1, len(plan.Sequences), seq.Round, secs, s.Width, s.Height, s.FPS, s.DisplayMode, s.Quality, s.Encoder, s.HudPreset, estimateMB(s, secs)))
 		a.jobLog(job, "Comandos de HUD aplicados: "+strings.Join(hudCommands(s), "; "))
 		if req.PlayerEntityID <= 0 {
-			a.jobLog(job, "Aviso: demo sem entityId; reimporte a demo para o spec lock do HLAE.")
+			a.jobLog(job, "Aviso: demo sem entityId; reimporte a demo para travar a câmera no jogador.")
 		}
 		a.setJobStatus(job, "recording", 10)
 	}
 	a.jobLog(jobs[0], "Plano da sessão: "+plan.JobDir+" (cfg em "+plan.CfgPath+")")
-	a.jobLog(jobs[0], "Pasta de gravação: "+plan.RecordDir+" (caminho no cfg: "+plan.RecordCfgPath+")")
+	a.jobLog(jobs[0], "Pasta de gravação (onde o HLAE escreve e o app coleta): "+plan.RecordDir+" (record name relativo no cfg: "+plan.RecordCfgPath+")")
 	a.jobLog(jobs[0], "FFmpeg do HLAE: "+hlaeFFmpegExe())
 
 	if !tcpPortFree(vconsolePort) {
