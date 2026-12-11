@@ -83,7 +83,13 @@ h3 { margin: 20px 0 10px; font-size: 14px; text-transform: uppercase; letter-spa
   color: #ffb3b3; padding: 13px 16px; border-radius: 12px; margin-bottom: 18px; }
 .error-inline { color: var(--err); }
 
-.tool { display: flex; gap: 13px; padding: 11px 0; border-bottom: 1px solid var(--line); }
+.tool { display: flex; gap: 13px; padding: 11px 0; border-bottom: 1px solid var(--line);
+  align-items: center; justify-content: space-between; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px; margin-bottom: 14px; }
+.form-grid label { display: flex; flex-direction: column; gap: 7px; color: var(--muted); font-size: 13.5px; }
+.form-grid input { background: var(--panel2); border: 1px solid var(--line); color: var(--text);
+  border-radius: 10px; padding: 10px 12px; }
 .tool p { margin: 3px 0 0; font-size: 13px; word-break: break-all; }
 .ok { color: var(--ok); font-weight: 800; } .missing { color: var(--warn); font-weight: 800; }
 .logs { background: #0a0c11; border: 1px solid var(--line); border-radius: 11px;
@@ -160,9 +166,12 @@ h3 { margin: 20px 0 10px; font-size: 14px; text-transform: uppercase; letter-spa
 .killmap-wrap { display: grid; grid-template-columns: minmax(300px, 520px) 1fr; gap: 16px;
   margin-top: 12px; align-items: start; }
 @media (max-width: 1100px) { .killmap-wrap { grid-template-columns: 1fr; } }
-.killmap { position: relative; aspect-ratio: 1; border-radius: 12px; overflow: hidden;
+.killmap { position: relative; width: 100%; aspect-ratio: 1; align-self: start;
+  border-radius: 12px; overflow: hidden;
   background: #0a0c11; border: 1px solid var(--line); }
-.killmap img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+/* fill, não cover: cover recorta a imagem e desalinha os
+   marcadores (projetados sobre a imagem inteira). */
+.killmap img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; }
 .killmap.schematic { background:
   linear-gradient(rgba(152,162,184,.14) 1px, transparent 1px),
   linear-gradient(90deg, rgba(152,162,184,.14) 1px, transparent 1px),

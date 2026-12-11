@@ -1,0 +1,167 @@
+package main
+
+import (
+	"bytes"
+	"compress/gzip"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/klauspost/compress/zstd"
+)
+
+func TestDemoStateExpiry(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	recent := now.Add(-24 * time.Hour).Unix()
+	old := now.Add(-31 * 24 * time.Hour).Unix()
+	if got := demoState(recent, true, false, now); got != "available" {
+		t.Errorf("recente com demo_url = %q, want available", got)
+	}
+	if got := demoState(old, true, false, now); got != "expired" {
+		t.Errorf(">30 dias = %q, want expired", got)
+	}
+	if got := demoState(recent, false, false, now); got != "processing" {
+		t.Errorf("sem demo_url = %q, want processing", got)
+	}
+	if got := demoState(old, false, true, now); got != "imported" {
+		t.Errorf("importada = %q, want imported", got)
+	}
+}
+
+func TestFaceitListParsing(t *testing.T) {
+	now := time.Now().Unix()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/players", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-key" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Query().Get("nickname") != "JogadorTeste" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		fmt.Fprint(w, `{"player_id":"p1","nickname":"JogadorTeste"}`)
+	})
+	mux.HandleFunc("/players/p1/history", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"items":[
+			{"match_id":"m1","status":"FINISHED","started_at":%d,"finished_at":%d,
+			 "faceit_url":"https://www.faceit.com/en/cs2/room/m1",
+			 "teams":{"faction1":{"name":"Time A"},"faction2":{"name":"Time B"}},
+			 "results":{"winner":"faction1","score":{"faction1":13,"faction2":9}}},
+			{"match_id":"m2","status":"FINISHED","started_at":%d,"finished_at":%d,
+			 "faceit_url":"https://www.faceit.com/en/cs2/room/m2",
+			 "teams":{"faction1":{"name":"Time A"},"faction2":{"name":"Time C"}},
+			 "results":{"winner":"faction2","score":{"faction1":7,"faction2":13}}}
+		]}`, now-7200, now-3600, now-40*86400, now-40*86400+3600)
+	})
+	mux.HandleFunc("/matches/m1", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"match_id":"m1","status":"FINISHED","demo_url":["https://example.invalid/demo"],
+			"voting":{"map":{"pick":["de_mirage"]}}}`)
+	})
+	mux.HandleFunc("/matches/m1/stats", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"rounds":[{"teams":[{"players":[
+			{"player_id":"p1","player_stats":{"Kills":"21","Deaths":"14"}},
+			{"player_id":"p2","player_stats":{"Kills":"3","Deaths":"20"}}]}]}]}`)
+	})
+	mux.HandleFunc("/matches/m2", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"match_id":"m2","status":"FINISHED","demo_url":[],
+			"voting":{"map":{"pick":["de_nuke"]}}}`)
+	})
+	mux.HandleFunc("/matches/m2/stats", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"rounds":[]}`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	old := faceitAPIBase
+	faceitAPIBase = srv.URL
+	defer func() { faceitAPIBase = old }()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	app := &App{store: loadStore()}
+	res, err := app.ListFaceitMatches("JogadorTeste", "test-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Matches) != 2 {
+		t.Fatalf("matches = %d, want 2", len(res.Matches))
+	}
+	m1 := res.Matches[0]
+	if m1.MatchID != "m1" || m1.Map != "de_mirage" || m1.Score != "13 : 9" ||
+		m1.DemoState != "available" || m1.Kills != 21 || m1.Deaths != 14 {
+		t.Errorf("m1 inesperada: %+v", m1)
+	}
+	if res.Matches[1].DemoState != "expired" {
+		t.Errorf("m2 estado = %q, want expired", res.Matches[1].DemoState)
+	}
+	// Chave inválida -> mensagem clara, sem vazar a chave.
+	if _, err := app.ListFaceitMatches("JogadorTeste", "chave-errada"); err == nil ||
+		!strings.Contains(err.Error(), "API key inválida") ||
+		strings.Contains(err.Error(), "chave-errada") {
+		t.Errorf("erro de chave inesperado: %v", err)
+	}
+}
+
+func writeFakeDemo(t *testing.T, path string, compress string) {
+	t.Helper()
+	content := append([]byte("PBDEMS2\x00"), bytes.Repeat([]byte{0xAB}, 4096)...)
+	var buf bytes.Buffer
+	switch compress {
+	case "zst":
+		zw, _ := zstd.NewWriter(&buf)
+		_, _ = zw.Write(content)
+		_ = zw.Close()
+	case "gz":
+		gw := gzip.NewWriter(&buf)
+		_, _ = gw.Write(content)
+		_ = gw.Close()
+	default:
+		buf.Write(content)
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExtractDemoFormats(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	dir := t.TempDir()
+	for _, ext := range []string{".dem.zst", ".dem.gz", ".dem"} {
+		src := filepath.Join(dir, "partida"+ext)
+		kind := strings.TrimPrefix(filepath.Ext(ext), ".")
+		if ext == ".dem" {
+			kind = ""
+		}
+		writeFakeDemo(t, src, kind)
+		dest, err := extractDemo(src, "match-"+kind)
+		if err != nil {
+			t.Fatalf("%s: %v", ext, err)
+		}
+		if err := validateDemoHeader(dest); err != nil {
+			t.Errorf("%s: header: %v", ext, err)
+		}
+	}
+	// Arquivo que não é demo é rejeitado pelo header.
+	bad := filepath.Join(dir, "errado.dem")
+	if err := os.WriteFile(bad, []byte("not a demo at all......"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := extractDemo(bad, "match-bad"); err == nil {
+		t.Error("header inválido deveria ser rejeitado")
+	}
+}
+
+func TestIsDemoArchive(t *testing.T) {
+	for name, want := range map[string]bool{
+		"demo.dem.zst": true, "demo.dem.gz": true, "demo.dem": true,
+		"demo.dem.crdownload": false, "demo.zip": false, "demo.dem.part": false,
+	} {
+		if got := isDemoArchive(name); got != want {
+			t.Errorf("isDemoArchive(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

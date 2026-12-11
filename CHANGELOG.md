@@ -5,6 +5,47 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.13.0] - 2026-12-11
+
+### Adicionado
+
+- **Downloads FACEIT (Fase A)**: aba Downloads funcional. Lista as
+  partidas recentes de CS2 pela Data API v4 oficial usando a API
+  key client-side do próprio usuário (criada grátis no Developer
+  Portal, guardada só nas settings locais — sem chave embutida),
+  com mapa, placar, data, K/D e estado da demo (disponível,
+  processando, expirada após 30 dias, já importada), cache local
+  de detalhes por match_id e mensagens claras para chave inválida
+  e rate limit (429). "Baixar demo" abre a sala da partida no
+  navegador para o usuário clicar em "Watch demo" logado
+  normalmente — sem automatizar login nem reusar sessão — e o app
+  monitora a pasta de downloads, detecta o `.dem.zst`/`.dem.gz`/
+  `.dem`, descompacta (zstd/gzip), valida o header `PBDEMS2` e
+  importa sozinho para a Biblioteca, sem importar duas vezes a
+  mesma partida. Alternativa: colar a URL assinada copiada do
+  navegador e baixar direto com progresso/cancelamento. Texto do
+  caso de uso para a aplicação à Downloads API (download em 1
+  clique, depende de aprovação da FACEIT) em
+  `docs/FACEIT-DOWNLOADS-API.md`. Valve por share code continua
+  "Em breve".
+
+## [0.12.1] - 2026-12-11
+
+### Corrigido
+
+- **Kills fora do mapa no radar da Biblioteca**: marcadores caíam
+  na margem preta e a linha atacante→vítima cruzava para fora.
+  Causa: a projeção mundo→radar rotacionava os pontos quando o
+  overview tinha `rotate=1` (ex.: de_dust2), mas a imagem do
+  radar já vem orientada — os ícones de bomb/spawn do próprio
+  overview batem com a fórmula direta. Rotação removida da
+  projeção (backend e UI). Na demo de referência, 0 das 164
+  kills com posição caem fora de [0,1]² com a fórmula certa;
+  posição legitimamente fora da área do overview agora vira
+  marcador contido na borda com seta de direção (linha também
+  contida), sem esconder a kill da lista. Imagem do radar sem
+  crop (`object-fit: fill`) para não desalinhar marcadores.
+
 ## [0.12.0] - 2026-12-11
 
 ### Adicionado

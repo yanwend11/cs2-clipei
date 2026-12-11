@@ -81,6 +81,51 @@ func TestWorldToRadar(t *testing.T) {
 	}
 }
 
+// Regressão v0.12.0: de_dust2 tem rotate=1 e os pontos eram
+// rotacionados para a margem preta. As frações dos ícones de
+// loading do overview real (bombA/bombB/spawns) têm que sair da
+// fórmula direta, sem rotação.
+func TestWorldToRadarRotateNaoRotaciona(t *testing.T) {
+	ov := overview{PosX: -2476, PosY: 3239, Scale: 4.4, Rotate: 1}
+	cases := []struct {
+		name   string
+		fx, fy float64 // fração do ícone no overview
+	}{
+		{"bombA", 0.80, 0.16},
+		{"bombB", 0.21, 0.12},
+		{"CTSpawn", 0.62, 0.21},
+		{"TSpawn", 0.39, 0.91},
+	}
+	for _, c := range cases {
+		// Mundo correspondente à fração do ícone.
+		wx := ov.PosX + c.fx*ov.Scale*1024
+		wy := ov.PosY - c.fy*ov.Scale*1024
+		x, y := worldToRadar(ov, wx, wy)
+		if math.Abs(x-c.fx) > 1e-9 || math.Abs(y-c.fy) > 1e-9 {
+			t.Fatalf("%s: projeção (%v,%v), esperado (%v,%v)", c.name, x, y, c.fx, c.fy)
+		}
+	}
+	// Kill real do round 15 da demo do Yan (vítima em x=1272,
+	// y=2939, área do A/cat): tem que cair no lado direito do
+	// radar, não na borda esquerda.
+	x, y := worldToRadar(ov, 1272, 2939)
+	if math.Abs(x-0.832) > 0.001 || math.Abs(y-0.067) > 0.001 {
+		t.Fatalf("kill round 15: (%v,%v), esperado ~(0.832,0.067)", x, y)
+	}
+}
+
+func TestClampRadarPoint(t *testing.T) {
+	if x, y, clamped := clampRadarPoint(0.5, 0.5); x != 0.5 || y != 0.5 || clamped {
+		t.Fatalf("dentro: %v %v %v", x, y, clamped)
+	}
+	if x, y, clamped := clampRadarPoint(-0.03, 1.12); x != 0 || y != 1 || !clamped {
+		t.Fatalf("fora: %v %v %v", x, y, clamped)
+	}
+	if x, y, clamped := clampRadarPoint(0, 1); x != 0 || y != 1 || clamped {
+		t.Fatalf("borda exata não é clamp: %v %v %v", x, y, clamped)
+	}
+}
+
 // buildTestVPK monta um pak01_dir.vpk v2 sintético com um arquivo
 // embutido (overview) e um externo (pak01_000.vpk).
 func buildTestVPK(t *testing.T, dir string) {

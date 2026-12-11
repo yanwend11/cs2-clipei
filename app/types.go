@@ -133,6 +133,12 @@ type Settings struct {
 	SkinPaint    int        `json:"skinPaint"`    // legado v0.6.0
 	SkinSeed     int        `json:"skinSeed"`     // legado v0.6.0
 	SkinWear     float64    `json:"skinWear"`     // legado v0.6.0
+	// FACEIT (Fase A): nickname e API key client-side do próprio
+	// usuário, guardados só nas settings locais. A chave nunca vai
+	// para repo/log; sem chave embutida nossa.
+	FaceitNickname    string `json:"faceitNickname"`
+	FaceitAPIKey      string `json:"faceitApiKey"`
+	FaceitDownloadDir string `json:"faceitDownloadDir"` // pasta monitorada ("" = ~/Downloads)
 }
 
 // SkinSlot é uma troca de skin escolhida num slot visual

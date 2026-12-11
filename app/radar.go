@@ -232,14 +232,29 @@ func parseOverview(text string) overview {
 
 // worldToRadar converte coordenadas do mundo para frações 0..1 do
 // radar (imagem quadrada de 1024 no overview). Espelhado na UI.
+//
+// O "rotate" do overview NÃO rotaciona esta projeção: a imagem do
+// radar já vem orientada. Prova no de_dust2 (rotate=1): os ícones
+// de loading do próprio overview (bombA 0.80/0.16, bombB 0.21/0.12,
+// TSpawn 0.39/0.91, CTSpawn 0.62/0.21) batem com a fórmula direta
+// sobre as coordenadas reais desses lugares. Rotacionar os pontos
+// jogava as kills para a margem preta do mapa (bug v0.12.0).
 func worldToRadar(ov overview, x, y float64) (float64, float64) {
 	if ov.Scale <= 0 {
 		return 0, 0
 	}
 	rx := (x - ov.PosX) / ov.Scale / 1024
 	ry := (ov.PosY - y) / ov.Scale / 1024
-	if ov.Rotate != 0 {
-		rx, ry = ry, 1-rx
-	}
 	return rx, ry
+}
+
+// clampRadarPoint contém um ponto projetado na área do radar
+// (0..1). Posições legitimamente fora do overview (queda, spawn
+// fora da área, ragdoll) viram marcador na borda em vez de ponto
+// perdido fora da imagem; o bool avisa que houve clamp para a UI
+// indicar a direção. Espelhado na UI.
+func clampRadarPoint(rx, ry float64) (float64, float64, bool) {
+	cx := min(max(rx, 0), 1)
+	cy := min(max(ry, 0), 1)
+	return cx, cy, cx != rx || cy != ry
 }

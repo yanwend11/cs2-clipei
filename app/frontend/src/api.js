@@ -82,6 +82,42 @@ export async function listSkinCatalog() {
   return backend().ListSkinCatalog()
 }
 
+export async function listFaceitMatches(nickname, apiKey) {
+  if (!isDesktop()) throw new Error('FACEIT disponível no app desktop.')
+  return backend().ListFaceitMatches(nickname, apiKey)
+}
+
+export async function openFaceitMatch(url) {
+  if (isDesktop()) return backend().OpenFaceitMatch(url)
+}
+
+export async function openFaceitDevPortal() {
+  if (isDesktop()) return backend().OpenFaceitDevPortal()
+}
+
+export async function chooseFaceitDownloadDir() {
+  if (!isDesktop()) return ''
+  return backend().ChooseFaceitDownloadDir()
+}
+
+export async function startFaceitWatch(matchId) {
+  if (!isDesktop()) throw new Error('FACEIT disponível no app desktop.')
+  return backend().StartFaceitWatch(matchId)
+}
+
+export async function cancelFaceitWatch() {
+  if (isDesktop()) await backend().CancelFaceitWatch()
+}
+
+export async function downloadFaceitURL(url, matchId) {
+  if (!isDesktop()) throw new Error('FACEIT disponível no app desktop.')
+  return backend().DownloadFaceitURL(url, matchId)
+}
+
+export async function cancelFaceitDownload() {
+  if (isDesktop()) await backend().CancelFaceitDownload()
+}
+
 export async function cancelRender(jobId) {
   if (isDesktop()) await backend().CancelRender(jobId)
 }

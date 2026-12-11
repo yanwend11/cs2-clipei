@@ -216,17 +216,29 @@ function KillMap({ entry, playerId, selectedRounds }) {
     }
     return { minX, maxX, minY, maxY }
   }, [summary])
-  const proj = (x, y) => {
+  // O "rotate" do overview não rotaciona a projeção: a imagem já
+  // vem orientada (ícones de bomb/spawn do de_dust2, rotate=1,
+  // batem com a fórmula direta). Rotacionar jogava as kills para
+  // a margem preta (bug v0.12.0).
+  const projRaw = (x, y) => {
     if (radar?.hasGeo && radar.scale > 0) {
-      let rx = (x - radar.posX) / radar.scale / 1024
-      let ry = (radar.posY - y) / radar.scale / 1024
-      if (radar.rotate) [rx, ry] = [ry, 1 - rx]
+      const rx = (x - radar.posX) / radar.scale / 1024
+      const ry = (radar.posY - y) / radar.scale / 1024
       return [rx * 100, ry * 100]
     }
     const pad = 0.06
     const rx = pad + (1 - 2 * pad) * (x - bounds.minX) / Math.max(1, bounds.maxX - bounds.minX)
     const ry = pad + (1 - 2 * pad) * (bounds.maxY - y) / Math.max(1, bounds.maxY - bounds.minY)
     return [rx * 100, ry * 100]
+  }
+  // Contém o marcador na área do radar: posição fora do overview
+  // vira marcador na borda (com seta de direção), nunca ponto
+  // perdido fora da imagem nem kill escondida da lista.
+  const proj = (x, y) => {
+    const [rx, ry] = projRaw(x, y)
+    const cx = Math.min(98.5, Math.max(1.5, rx))
+    const cy = Math.min(98.5, Math.max(1.5, ry))
+    return [cx, cy, cx !== rx || cy !== ry, rx - cx, ry - cy]
   }
 
   const sel = allKills.find((k) => k.idx === selected)
@@ -267,7 +279,7 @@ function KillMap({ entry, playerId, selectedRounds }) {
             <svg viewBox="0 0 100 100" preserveAspectRatio="none">
               {kills.filter(inSection).map((k) => {
                 const [ax, ay] = proj(k.attackerX, k.attackerY)
-                const [vx, vy] = proj(k.victimX, k.victimY)
+                const [vx, vy, vFora, vDx, vDy] = proj(k.victimX, k.victimY)
                 const mine = k.attackerSteamId === playerId
                 const isSel = k.idx === selected
                 return (
@@ -283,6 +295,18 @@ function KillMap({ entry, playerId, selectedRounds }) {
                       <line x1={vx - 1.15} y1={vy - 1.15} x2={vx + 1.15} y2={vy + 1.15} />
                       <line x1={vx - 1.15} y1={vy + 1.15} x2={vx + 1.15} y2={vy - 1.15} />
                     </g>
+                    {vFora && (() => {
+                      // Seta na borda apontando para onde a kill
+                      // realmente caiu, fora da área do overview.
+                      const len = Math.hypot(vDx, vDy) || 1
+                      const ux = vDx / len, uy = vDy / len
+                      const px = -uy, py = ux
+                      const tip = [vx + ux * 2.6, vy + uy * 2.6]
+                      const b1 = [vx + px * 1.1, vy + py * 1.1]
+                      const b2 = [vx - px * 1.1, vy - py * 1.1]
+                      return <polygon points={`${tip[0]},${tip[1]} ${b1[0]},${b1[1]} ${b2[0]},${b2[1]}`}
+                        fill={teamColor(k.victimTeam)} stroke="#0d0f14" strokeWidth="0.25" />
+                    })()}
                     {k.headshot && <circle cx={vx} cy={vy} r="2.05" fill="none"
                       stroke="#ff5c5c" strokeWidth="0.4" />}
                     {isSel && <circle cx={vx} cy={vy} r="3" fill="none"
@@ -343,6 +367,139 @@ function KillMap({ entry, playerId, selectedRounds }) {
         </div>
       )}
     </div>
+  )
+}
+
+// Downloads FACEIT (Fase A): lista partidas pela Data API oficial
+// com a chave do próprio usuário; a demo é baixada por ele no
+// navegador ("Watch demo") e o app detecta/importa sozinho.
+function FaceitPanel({ settings, onSettings, onImported }) {
+  const [matches, setMatches] = useState([])
+  const [busy, setBusy] = useState('')
+  const [msg, setMsg] = useState('')
+  const [err, setErr] = useState('')
+  const [pasteUrl, setPasteUrl] = useState('')
+  const [watching, setWatching] = useState('')
+
+  useEffect(() => {
+    const off = api.onEvent('faceit:progress', (p) => {
+      if (!p) return
+      setMsg(p.message || '')
+      if (p.status === 'error') { setErr(p.message || ''); setWatching('') }
+      if (p.status === 'imported') {
+        setWatching('')
+        setMatches((ms) => ms.map((m) => (m.matchId === p.matchId ? { ...m, demoState: 'imported' } : m)))
+        onImported?.()
+      }
+    })
+    return () => off?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const list = async () => {
+    setBusy('list'); setErr(''); setMsg('')
+    try {
+      const r = await api.listFaceitMatches(settings.faceitNickname || '', settings.faceitApiKey || '')
+      setMatches(r.matches || [])
+      if (!(r.matches || []).length) setMsg('Nenhuma partida de CS2 encontrada para esse nickname.')
+    } catch (e) {
+      setErr(String(e?.message || e))
+    } finally { setBusy('') }
+  }
+
+  const download = async (m) => {
+    setErr(''); setWatching(m.matchId)
+    try {
+      await api.startFaceitWatch(m.matchId)
+      await api.openFaceitMatch(m.faceitUrl)
+    } catch (e) {
+      setErr(String(e?.message || e)); setWatching('')
+    }
+  }
+
+  const stateLabel = {
+    available: 'Demo disponível', expired: 'Demo expirada (>30 dias)',
+    processing: 'Demo processando', imported: '✓ Importada',
+  }
+
+  return (
+    <>
+      <section className="card">
+        <h2>🎮 FACEIT</h2>
+        <div className="form-grid">
+          <label>Nickname (case-sensitive)
+            <input type="text" placeholder="SeuNickNaFaceit" value={settings.faceitNickname || ''}
+              onChange={(e) => onSettings({ faceitNickname: e.target.value })} />
+          </label>
+          <label>API key client-side (só fica neste PC)
+            <input type="password" placeholder="Cole sua chave" value={settings.faceitApiKey || ''}
+              onChange={(e) => onSettings({ faceitApiKey: e.target.value })} />
+          </label>
+        </div>
+        <div className="row">
+          <button className="primary" onClick={list} disabled={busy === 'list'}>
+            {busy === 'list' ? 'Buscando partidas…' : 'Listar partidas recentes'}
+          </button>
+          <button className="ghost" onClick={() => api.openFaceitDevPortal()}>
+            Criar chave grátis no Developer Portal
+          </button>
+          <button className="ghost" onClick={async () => {
+            const dir = await api.chooseFaceitDownloadDir()
+            if (dir) onSettings({ faceitDownloadDir: dir })
+          }}>Pasta de downloads{settings.faceitDownloadDir ? `: ${settings.faceitDownloadDir}` : ' (padrão: Downloads)'}</button>
+        </div>
+        <Details>
+          <p className="muted">Crie um app no Developer Portal da FACEIT, gere uma API key
+            <strong> client-side</strong> e cole aqui — ela fica só nas configurações locais.
+            Ao clicar em “Baixar demo”, a sala da partida abre no navegador: clique em
+            “Watch demo” logado normalmente e o app detecta o arquivo baixado, descompacta
+            e importa sozinho. Demos da FACEIT expiram 30 dias após a partida.</p>
+        </Details>
+        {err && <p className="error-inline">{err}</p>}
+        {msg && <p className="muted">{msg}</p>}
+        {watching && (
+          <button className="ghost" onClick={() => { api.cancelFaceitWatch(); setWatching(''); setMsg('') }}>
+            Cancelar espera do download
+          </button>
+        )}
+      </section>
+
+      {matches.length > 0 && (
+        <section className="card">
+          <h2>Partidas recentes</h2>
+          {matches.map((m) => (
+            <div key={m.matchId} className="tool">
+              <div>
+                <strong>{m.map || 'mapa ?'}</strong>
+                <span className="muted"> · {m.team1 || '?'} {m.score} {m.team2 || '?'}</span>
+                <p className="muted">
+                  {m.finishedAt ? new Date(m.finishedAt * 1000).toLocaleString('pt-BR') : ''}
+                  {(m.kills || m.deaths) ? ` · K/D ${m.kills}/${m.deaths}` : ''}
+                  {` · ${stateLabel[m.demoState] || m.demoState}`}
+                </p>
+              </div>
+              <button className="small" disabled={m.demoState === 'expired' || m.demoState === 'imported' || watching === m.matchId}
+                onClick={() => download(m)}>
+                {m.demoState === 'imported' ? '✓ Na Biblioteca' : watching === m.matchId ? 'Aguardando download…' : 'Baixar demo'}
+              </button>
+            </div>
+          ))}
+          <Details>
+            <p className="muted">Alternativa: copie a URL assinada do download no navegador e cole aqui —
+              o app baixa direto (a URL expira rápido).</p>
+            <div className="row">
+              <input type="text" placeholder="https://… (URL assinada)" value={pasteUrl}
+                onChange={(e) => setPasteUrl(e.target.value)} style={{ flex: 1 }} />
+              <button className="ghost" disabled={!pasteUrl}
+                onClick={() => api.downloadFaceitURL(pasteUrl, matches[0]?.matchId || '').catch((e) => setErr(String(e?.message || e)))}>
+                Baixar pela URL
+              </button>
+              <button className="ghost" onClick={() => api.cancelFaceitDownload()}>Cancelar</button>
+            </div>
+          </Details>
+        </section>
+      )}
+    </>
   )
 }
 
@@ -668,10 +825,12 @@ export default function App() {
 
         {view === 'downloads' && (
           <>
-            <header className="head"><div><h1>Downloads</h1><p>Baixar demos direto da Valve e da FACEIT.</p></div></header>
+            <header className="head"><div><h1>Downloads</h1><p>Suas partidas da FACEIT, direto para a Biblioteca.</p></div></header>
+            <FaceitPanel settings={state.settings} onSettings={setSettings}
+              onImported={() => refresh()} />
             <div className="empty">
-              <h2>Em breve</h2>
-              <p>Downloads por share code da Valve e pela API da FACEIT ainda não estão implementados nesta versão. Por enquanto, baixe a demo e importe o arquivo <code>.dem</code> na Biblioteca.</p>
+              <h2>Valve (share code)</h2>
+              <p>Download por share code da Valve ainda não está implementado. Por enquanto, baixe a demo e importe o arquivo <code>.dem</code> na Biblioteca.</p>
             </div>
           </>
         )}
