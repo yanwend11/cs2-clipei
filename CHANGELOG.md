@@ -1,0 +1,60 @@
+# Changelog
+
+Todas as mudanças relevantes do cs2-clipei são documentadas aqui,
+versão a versão: o que foi **adicionado** e o que foi **corrigido**.
+O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
+e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
+
+## [0.1.0] - 2026-12-11
+
+Primeira versão utilizável: importar uma demo do CS2, escolher o
+jogador, gerar os clips das kills e receber o MP4 — tudo local, sem
+conta, no Windows e em português (pt-BR).
+
+### Adicionado
+
+- **App desktop completo** (Wails: Go + React, WebView2 no Windows),
+  executável único, sem assinatura de código (o SmartScreen pode
+  avisar na primeira execução).
+- **Biblioteca** — importar um `.dem` (Source 2) com parse real via
+  demoinfocs-golang: mapa, placar, rounds, jogadores e kills. Escolha
+  do jogador, seleção de rounds específicos e filtros de mínimo de
+  kills por round/clipe.
+- **Clips automáticos** — sequências de kill (janela padrão −5s/+3s),
+  multi-kill agrupado (kills até 8s de distância) e merge de janelas
+  próximas, com regras ajustáveis e testadas.
+- **Render em sessão única** — todos os clips selecionados são
+  gravados numa única abertura do CS2 via HLAE + `mirv_streams`, com
+  seek entre os clips sem fechar o jogo, progresso por clip,
+  cancelamento do lote, logs por job e opção de vídeo único
+  concatenado ao final.
+- **HUD do clipe** — presets POV (igual ao que o jogador via, sem os
+  elementos de espectador), Limpa (só killfeed e mira) e Sem HUD,
+  além de toggles de x-ray e killfeed.
+- **Vídeo/qualidade** — resolução de 720p a 4K ou personalizada
+  (largura × altura livres), modo de exibição do CS2 durante a
+  gravação (tela cheia, janela ou janela sem bordas), FPS de gravação
+  (30/60/120/240), níveis de qualidade e encoder por CPU (x264) ou
+  GPU (NVENC/AMF/Quick Sync).
+- **Setup guiado** — detecta o CS2 via Steam e baixa, só com o clique
+  do usuário, HLAE e FFmpeg das fontes oficiais com SHA-256 conferido,
+  instalados numa pasta própria do app, sem administrador.
+- **Núcleo em Go** (`core/`) com parse de demo e geração de sequências
+  reutilizáveis via CLI, com testes.
+
+### Corrigido
+
+- **Seek automático** — o render abria o CS2 e a demo, mas não pulava
+  para o momento do clip; o seek agora é agendado e a câmera trava no
+  jogador antes de cada gravação.
+- **Download do FFmpeg** — a instalação parecia travada num download
+  lento sem indicação; agora há barra de progresso, timeout por
+  inatividade, novas tentativas automáticas e fonte espelhada oficial.
+- **Conflito de porta do CS2** — o jogo podia mostrar o erro
+  "VConComm failed to listen on port 29000" quando a porta estava
+  ocupada; o CS2 agora é lançado numa porta livre (`-vconport`).
+
+### Em breve
+
+- Downloads de demo da Valve e da FACEIT (por enquanto, importe o
+  arquivo `.dem` na Biblioteca).

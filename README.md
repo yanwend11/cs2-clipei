@@ -7,7 +7,8 @@ português (pt-BR).
 
 ## Estado atual
 
-Primeira versão utilizável (ver [docs/MVP.md](docs/MVP.md)). Já funciona:
+Primeira versão utilizável — v0.1.0 (ver [docs/MVP.md](docs/MVP.md) e
+as notas de cada versão no [CHANGELOG.md](CHANGELOG.md)). Já funciona:
 
 - **Biblioteca** — importar um `.dem` (Source 2) com parse real via
   [demoinfocs-golang](https://github.com/markus-wa/demoinfocs-golang):
