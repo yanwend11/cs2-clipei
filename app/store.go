@@ -79,6 +79,7 @@ func defaultSettings() Settings {
 		Width: 1920, Height: 1080, FPS: 60, Quality: "equilibrada", Encoder: "x264", DisplayMode: "fullscreen",
 		Concat: true, InputOverlayX: 85, InputOverlayY: 85,
 		EditCardSec: 1.2, EditMusicVolume: 18,
+		CompTransition: "fade", CompTransitionSec: 0.4, CompTextPosition: "inicio",
 	}
 }
 
@@ -298,6 +299,35 @@ func normalizeSettings(s Settings) Settings {
 	}
 	if s.EditMusicVolume > 100 {
 		s.EditMusicVolume = 100
+	}
+	// Compilação 16:9: valor fora da lista vira o padrão.
+	switch s.CompTransition {
+	case "corte", "fade", "blur":
+	default:
+		s.CompTransition = d.CompTransition
+	}
+	if s.CompTransitionSec <= 0 {
+		s.CompTransitionSec = d.CompTransitionSec
+	}
+	if s.CompTransitionSec < 0.1 {
+		s.CompTransitionSec = 0.1
+	}
+	if s.CompTransitionSec > 2 {
+		s.CompTransitionSec = 2
+	}
+	switch s.CompTextPosition {
+	case "inicio", "meio", "nenhum":
+	default:
+		s.CompTextPosition = d.CompTextPosition
+	}
+	if len(s.CompTitle) > 80 {
+		s.CompTitle = s.CompTitle[:80]
+	}
+	if len(s.YoutubeClientID) > 200 {
+		s.YoutubeClientID = ""
+	}
+	if len(s.YoutubeClientSecret) > 200 {
+		s.YoutubeClientSecret = ""
 	}
 	return s
 }

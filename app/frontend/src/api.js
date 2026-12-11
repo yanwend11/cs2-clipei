@@ -128,6 +128,41 @@ export async function chooseMusicFile() {
   return backend().ChooseMusicFile()
 }
 
+export async function listRenderedClips() {
+  if (!isDesktop()) return []
+  return backend().ListRenderedClips()
+}
+
+export async function chooseClipFiles() {
+  if (!isDesktop()) return []
+  return backend().ChooseClipFiles()
+}
+
+export async function startCompilation(req) {
+  if (!isDesktop()) throw new Error('Compilação disponível no app desktop.')
+  return backend().StartCompilation(req)
+}
+
+export async function youtubeStatus() {
+  if (!isDesktop()) return { configured: false, connected: false, channelTitle: '', detail: '' }
+  return backend().YoutubeStatus()
+}
+
+export async function startYoutubeAuth() {
+  if (!isDesktop()) throw new Error('YouTube disponível no app desktop.')
+  return backend().StartYoutubeAuth()
+}
+
+export async function disconnectYoutube() {
+  if (!isDesktop()) return youtubeStatus()
+  return backend().DisconnectYoutube()
+}
+
+export async function startYoutubeUpload(req) {
+  if (!isDesktop()) throw new Error('YouTube disponível no app desktop.')
+  return backend().StartYoutubeUpload(req)
+}
+
 export async function cancelRender(jobId) {
   if (isDesktop()) await backend().CancelRender(jobId)
 }

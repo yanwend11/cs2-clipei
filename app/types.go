@@ -162,6 +162,21 @@ type Settings struct {
 	EditMusicDucking bool    `json:"editMusicDucking"` // abaixa a música sob o áudio do jogo
 	EditKillTexts    bool    `json:"editKillTexts"`    // textos de kill sincronizados pelos ticks
 	EditProgressBar  bool    `json:"editProgressBar"`  // barra de progresso laranja na base
+	// Compilação 16:9 (v0.20.0): preferências da aba Compilação
+	// (fragmovie longo de clips de várias partidas). A música e o
+	// volume reusam EditMusicPath/EditMusicVolume/EditMusicDucking.
+	CompTransition    string  `json:"compTransition"`    // corte|fade|blur
+	CompTransitionSec float64 `json:"compTransitionSec"` // duração da transição (s)
+	CompTitle         string  `json:"compTitle"`         // texto estilizado (título/canal)
+	CompTextPosition  string  `json:"compTextPosition"`  // inicio|meio|nenhum
+	CompIntro         bool    `json:"compIntro"`
+	CompOutro         bool    `json:"compOutro"`
+	// YouTube (v0.20.0): credenciais OAuth do PRÓPRIO usuário
+	// (projeto dele no Google Cloud), só nas settings locais; o
+	// refresh token fica em arquivo próprio 0600. Sem credencial
+	// nossa embutida.
+	YoutubeClientID     string `json:"youtubeClientId"`
+	YoutubeClientSecret string `json:"youtubeClientSecret"`
 }
 
 // SkinSlot é uma troca de skin escolhida num slot visual

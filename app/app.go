@@ -23,6 +23,8 @@ type App struct {
 	// renderSem serializes CS2 renders: one game instance at a time,
 	// even when several jobs/batches are queued.
 	renderSem chan struct{}
+	// ytPending é o fluxo OAuth do YouTube em andamento (loopback).
+	ytPending *ytAuthPending
 }
 
 func NewApp() *App {

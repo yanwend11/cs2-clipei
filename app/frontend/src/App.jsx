@@ -621,6 +621,292 @@ function FaceitPanel({ settings, onSettings, onImported }) {
   )
 }
 
+// Compilação 16:9 estilo fragmovie: clips de várias partidas,
+// ordem escolhida, música contínua e upload oficial ao YouTube.
+function CompilationPanel({ settings, onSettings, jobs, run }) {
+  const [clips, setClips] = useState([])
+  const [selected, setSelected] = useState([]) // caminhos, na ordem
+  const [extra, setExtra] = useState({}) // path -> clip (arquivos avulsos)
+  const [loading, setLoading] = useState(false)
+  const [dragIdx, setDragIdx] = useState(-1)
+  const [yt, setYt] = useState(null)
+  const [upload, setUpload] = useState({ path: '', title: '', description: '', tags: 'cs2, fragmovie', privacy: 'private' })
+
+  const byPath = useMemo(() => {
+    const m = { ...extra }
+    for (const c of clips) m[c.path] = c
+    return m
+  }, [clips, extra])
+  const totalSec = selected.reduce((a, p) => a + (byPath[p]?.duration || 0), 0)
+  const compJob = jobs.find((j) => j.title?.startsWith('Compilação 16:9'))
+  const uploadJob = jobs.find((j) => j.title?.startsWith('YouTube ·'))
+
+  const reload = async () => {
+    setLoading(true)
+    try { setClips(await api.listRenderedClips()) } finally { setLoading(false) }
+  }
+  useEffect(() => { reload().catch(() => {}) }, [])
+  useEffect(() => {
+    api.youtubeStatus().then(setYt).catch(() => {})
+    const off = api.onEvent('youtube:changed', (st) => setYt(st))
+    const offUp = api.onEvent('youtube:uploaded', (url) =>
+      setUpload((u) => ({ ...u, url })))
+    return () => { off?.(); offUp?.() }
+  }, [])
+  useEffect(() => {
+    if (compJob?.status === 'done' && compJob.output && !upload.path) {
+      setUpload((u) => ({ ...u, path: compJob.output,
+        title: u.title || settings.compTitle || 'Fragmovie CS2' }))
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [compJob?.status, compJob?.output])
+
+  const toggle = (path) => setSelected((s) =>
+    s.includes(path) ? s.filter((p) => p !== path) : [...s, path])
+  const move = (i, d) => setSelected((s) => {
+    const n = [...s]; const j = i + d
+    if (j < 0 || j >= n.length) return s
+    ;[n[i], n[j]] = [n[j], n[i]]
+    return n
+  })
+  const drop = (i) => {
+    if (dragIdx < 0 || dragIdx === i) return
+    setSelected((s) => {
+      const n = [...s]; const [item] = n.splice(dragIdx, 1)
+      n.splice(i, 0, item); return n
+    })
+    setDragIdx(-1)
+  }
+
+  const build = () => run('compilacao', async () => {
+    await api.saveSettings(settings)
+    await api.startCompilation({
+      clips: selected,
+      title: settings.compTitle || '',
+      transition: settings.compTransition || 'fade',
+      transitionSec: settings.compTransitionSec ?? 0.4,
+      musicPath: settings.editMusicPath || '',
+      musicVolume: settings.editMusicVolume ?? 18,
+      musicDucking: !!settings.editMusicDucking,
+      textPosition: settings.compTextPosition || 'inicio',
+      intro: !!settings.compIntro,
+      outro: !!settings.compOutro,
+    })
+  })
+
+  return (
+    <>
+      <section className="card">
+        <div className="row between">
+          <h2>Clips renderizados</h2>
+          <div className="row">
+            <button className="ghost" onClick={() => run('clips', reload)} disabled={loading}>
+              {loading ? 'Lendo…' : 'Atualizar lista'}
+            </button>
+            <button className="ghost" onClick={() => run('clips', async () => {
+              const added = await api.chooseClipFiles()
+              if (added?.length) {
+                setExtra((e) => ({ ...e, ...Object.fromEntries(added.map((c) => [c.path, c])) }))
+                setSelected((s) => [...s, ...added.map((c) => c.path).filter((p) => !s.includes(p))])
+              }
+            })}>+ Adicionar arquivos…</button>
+          </div>
+        </div>
+        <p className="muted">Escolha clips de qualquer partida. A ordem da compilação é a ordem da lista abaixo.</p>
+        {clips.length === 0 && !loading ? (
+          <p className="muted">Nenhum clip na pasta de saída ainda — renderize na Biblioteca ou adicione arquivos.</p>
+        ) : (
+          <div className="clip-grid">
+            {clips.map((c) => (
+              <button key={c.path} type="button"
+                className={`clip-card${selected.includes(c.path) ? ' active' : ''}`}
+                onClick={() => toggle(c.path)}>
+                {c.thumbnail
+                  ? <img className="clip-thumb" src={c.thumbnail} alt="" />
+                  : <span className="clip-thumb clip-thumb-fallback">{prettyMap(c.map) || 'CS2'}</span>}
+                <span className="clip-meta">
+                  <strong>{prettyMap(c.map) || c.name}</strong>
+                  <span>{[c.player, c.duration ? fmtTime(c.duration) : ''].filter(Boolean).join(' · ')}</span>
+                </span>
+                {selected.includes(c.path) && (
+                  <span className="clip-order">{selected.indexOf(c.path) + 1}</span>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="card">
+        <div className="row between">
+          <h2>Ordem da compilação</h2>
+          <span className="score-big">{fmtTime(totalSec)}</span>
+        </div>
+        {selected.length === 0 ? (
+          <p className="muted">Nenhum clip selecionado.</p>
+        ) : selected.map((p, i) => (
+          <div key={p} className="comp-row" draggable
+            onDragStart={() => setDragIdx(i)}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={() => drop(i)}>
+            <span className="comp-num">{i + 1}</span>
+            {byPath[p]?.thumbnail && <img className="comp-thumb" src={byPath[p].thumbnail} alt="" />}
+            <span className="comp-name">{byPath[p]?.name || p}</span>
+            <span className="muted">{byPath[p]?.duration ? fmtTime(byPath[p].duration) : ''}</span>
+            <button className="small" onClick={() => move(i, -1)} disabled={i === 0}>↑</button>
+            <button className="small" onClick={() => move(i, 1)} disabled={i === selected.length - 1}>↓</button>
+            <button className="small" onClick={() => toggle(p)}>Remover</button>
+          </div>
+        ))}
+
+        <div className="nums">
+          <label className="field">Título / nome do canal (texto no vídeo)
+            <input type="text" maxLength={80} placeholder="Ex.: MEU CANAL"
+              value={settings.compTitle || ''}
+              onChange={(e) => onSettings({ compTitle: e.target.value })} />
+          </label>
+          <label className="field">Transição entre clips
+            <select value={settings.compTransition || 'fade'}
+              onChange={(e) => onSettings({ compTransition: e.target.value })}>
+              <option value="corte">Corte seco</option>
+              <option value="fade">Fade curto</option>
+              <option value="blur">Blur curto</option>
+            </select>
+          </label>
+          <label className="field">Texto estilizado
+            <select value={settings.compTextPosition || 'inicio'}
+              onChange={(e) => onSettings({ compTextPosition: e.target.value })}>
+              <option value="inicio">No início (~3s)</option>
+              <option value="meio">No meio (~3s)</option>
+              <option value="nenhum">Sem texto</option>
+            </select>
+          </label>
+          <label className="field">Intro / outro curtos
+            <select value={settings.compIntro && settings.compOutro ? 'ambos' : settings.compIntro ? 'intro' : settings.compOutro ? 'outro' : 'nenhum'}
+              onChange={(e) => onSettings({
+                compIntro: e.target.value === 'intro' || e.target.value === 'ambos',
+                compOutro: e.target.value === 'outro' || e.target.value === 'ambos',
+              })}>
+              <option value="nenhum">Sem cartões — entra direto no gameplay</option>
+              <option value="intro">Só intro</option>
+              <option value="outro">Só outro</option>
+              <option value="ambos">Intro e outro</option>
+            </select>
+          </label>
+        </div>
+        <label className="field">Música contínua (sobre todos os clips)
+          <div className="row">
+            <input readOnly placeholder="Nenhuma (clique em Escolher…)"
+              value={settings.editMusicPath || ''} />
+            <button className="ghost" onClick={() => run('music', async () => {
+              const path = await api.chooseMusicFile()
+              if (path) onSettings({ editMusicPath: path })
+            })}>Escolher…</button>
+            {settings.editMusicPath && (
+              <button className="ghost" onClick={() => onSettings({ editMusicPath: '' })}>Remover</button>
+            )}
+          </div>
+        </label>
+        <div className="nums">
+          <label className="field">Volume da música ({settings.editMusicVolume ?? 18}%)
+            <input type="range" min="1" max="100" value={settings.editMusicVolume ?? 18}
+              onChange={(e) => onSettings({ editMusicVolume: Number(e.target.value) })} />
+          </label>
+          <label className="field">Ducking (abaixar sob o som do jogo)
+            <select value={settings.editMusicDucking ? '1' : '0'}
+              onChange={(e) => onSettings({ editMusicDucking: e.target.value === '1' })}>
+              <option value="0">Desligado — volume fixo</option>
+              <option value="1">Ligado — música abaixa nos tiros/voz</option>
+            </select>
+          </label>
+        </div>
+        <Details>
+          <p className="muted">Saída 16:9 (1920×1080 ou sua resolução 16:9 configurada), fps normalizado, loudness em -14 LUFS (alvo do YouTube), arquivo novo na pasta de saída — os clips originais não são tocados. A música repete se for mais curta que o vídeo e tem fade in/out; use só arquivos seus e confira os direitos antes de postar. Acompanhe o progresso na Fila.</p>
+        </Details>
+        <button className="primary" onClick={build} disabled={selected.length === 0}>
+          Gerar compilação 16:9 ({selected.length} clips · {fmtTime(totalSec)})
+        </button>
+        {compJob && (
+          <p className="muted">Última compilação: {compJob.title} — {compJob.status === 'done' ? compJob.output : `${compJob.progress}%`}
+            {compJob.error ? ` · ${compJob.error}` : ''}</p>
+        )}
+      </section>
+
+      <section className="card">
+        <h2>YouTube</h2>
+        <p className="muted">{yt?.connected
+          ? `Conectado${yt.channelTitle ? `: ${yt.channelTitle}` : ''}.`
+          : yt?.detail || 'Conecte sua conta para enviar direto do app.'}</p>
+        <div className="nums">
+          <label className="field">Client ID (seu projeto no Google Cloud)
+            <input type="text" autoComplete="off" value={settings.youtubeClientId || ''}
+              onChange={(e) => onSettings({ youtubeClientId: e.target.value.trim() })} />
+          </label>
+          <label className="field">Client secret
+            <input type="password" autoComplete="off" value={settings.youtubeClientSecret || ''}
+              onChange={(e) => onSettings({ youtubeClientSecret: e.target.value.trim() })} />
+          </label>
+        </div>
+        <div className="row">
+          <button className="ghost" onClick={() => run('ytsave', async () => {
+            await api.saveSettings(settings)
+            setYt(await api.youtubeStatus())
+          })}>Salvar credenciais</button>
+          {!yt?.connected ? (
+            <button className="primary" onClick={() => run('ytauth', async () => {
+              await api.saveSettings(settings)
+              await api.startYoutubeAuth()
+            })}>Conectar conta do YouTube</button>
+          ) : (
+            <button className="ghost" onClick={() => run('ytdisc', async () =>
+              setYt(await api.disconnectYoutube()))}>Desconectar</button>
+          )}
+        </div>
+        <Details>
+          <p className="muted">Passo a passo (uma vez só): 1) console.cloud.google.com → crie um projeto. 2) APIs e serviços → Biblioteca → ative “YouTube Data API v3”. 3) Tela de consentimento OAuth → Externo → adicione seu e-mail como usuário de teste. 4) Credenciais → Criar credenciais → ID do cliente OAuth → tipo “App para computador” (Desktop). 5) Cole o client ID e o secret aqui, salve e clique em Conectar — a autorização acontece no seu navegador, na sua conta; o app nunca vê sua senha. Credenciais e token ficam só neste PC. Projeto ainda não verificado/auditado pelo Google pode ter uploads mantidos privados pelo YouTube até a verificação — por isso o padrão abaixo é privado. Cota gratuita da API: ~6 uploads/dia.</p>
+        </Details>
+
+        <div className="nums">
+          <label className="field">Vídeo para enviar
+            <input readOnly placeholder="Gere a compilação acima primeiro" value={upload.path} />
+          </label>
+          <label className="field">Título do vídeo
+            <input type="text" maxLength={100} value={upload.title}
+              onChange={(e) => setUpload({ ...upload, title: e.target.value })} />
+          </label>
+          <label className="field">Visibilidade
+            <select value={upload.privacy}
+              onChange={(e) => setUpload({ ...upload, privacy: e.target.value })}>
+              <option value="private">Privado (padrão)</option>
+              <option value="unlisted">Não listado</option>
+              <option value="public">Público</option>
+            </select>
+          </label>
+          <label className="field">Tags (separadas por vírgula)
+            <input type="text" value={upload.tags}
+              onChange={(e) => setUpload({ ...upload, tags: e.target.value })} />
+          </label>
+        </div>
+        <label className="field">Descrição
+          <textarea rows={3} maxLength={5000} value={upload.description}
+            onChange={(e) => setUpload({ ...upload, description: e.target.value })} />
+        </label>
+        <button className="primary" disabled={!yt?.connected || !upload.path}
+          onClick={() => run('ytupload', async () => {
+            await api.startYoutubeUpload(upload)
+          })}>
+          Enviar para o YouTube
+        </button>
+        {uploadJob && (
+          <p className="muted">Upload: {uploadJob.status === 'done' ? uploadJob.output : `${uploadJob.progress}%`}
+            {uploadJob.error ? ` · ${uploadJob.error}` : ''}</p>
+        )}
+        {upload.url && <p className="muted">Vídeo: {upload.url}</p>}
+      </section>
+    </>
+  )
+}
+
 export default function App() {
   const [view, setView] = useState('biblioteca')
   const [state, setState] = useState(null)
@@ -788,7 +1074,7 @@ export default function App() {
       <aside className="sidebar">
         <div className="brand">CS2<span className="brand-mark">·</span>CLIPEI</div>
         <nav>
-          {[['biblioteca', 'Biblioteca'], ['downloads', 'Downloads'], ['fila', 'Fila'], ['config', 'Configurações']].map(([id, label]) => (
+          {[['biblioteca', 'Biblioteca'], ['downloads', 'Downloads'], ['compilacao', 'Compilação'], ['fila', 'Fila'], ['config', 'Configurações']].map(([id, label]) => (
             <button key={id} className={view === id ? 'nav active' : 'nav'} onClick={() => setView(id)}>
               {label}
               {id === 'fila' && state.jobs.some((j) => ['recording', 'encoding', 'preparing'].includes(j.status)) && <span className="dot" />}
@@ -1024,6 +1310,15 @@ export default function App() {
             <h2>Valve (share code)</h2>
             <p>Download por share code da Valve ainda não está implementado. Por enquanto, baixe a demo e importe o arquivo <code>.dem</code> na Biblioteca.</p>
           </div>
+        </div>
+
+        {/* Compilação fica montada (só escondida) para seleção,
+            ordem e formulário do YouTube persistirem ao trocar
+            de aba. */}
+        <div style={{ display: view === 'compilacao' ? 'block' : 'none' }}>
+          <header className="head"><div><h1>Compilação 16:9</h1><p>Fragmovie longo com clips de várias partidas, música contínua e envio ao YouTube.</p></div></header>
+          <CompilationPanel settings={state.settings} onSettings={setSettings}
+            jobs={state.jobs} run={run} />
         </div>
 
         {view === 'fila' && (
@@ -1334,7 +1629,7 @@ export default function App() {
             <section className="card">
               <h2>Edição automática</h2>
               <div className="row between">
-                <span className="muted small-text">Arquivo extra pronto para postar, sem mexer no clip original.</span>
+                <span className="muted small-text">Opção secundária por clip. Para vídeo longo 16:9 estilo fragmovie, use a aba Compilação.</span>
                 <button className="small" onClick={() => setSettings({ editVertical: 'blur', editKillTexts: true })}>Pronto para postar</button>
               </div>
               <div className="field">Formato vertical 9:16 (TikTok / Reels / Shorts)

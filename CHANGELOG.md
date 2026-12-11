@@ -5,6 +5,36 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.20.0] - 2026-12-11
+
+### Adicionado
+
+- **Aba Compilação (fragmovie 16:9)**: escolher clips já
+  renderizados de diferentes partidas/demos (grade com miniatura,
+  mapa, jogador e duração; arquivos avulsos também), ordenar
+  arrastando ou com setas, remover e ver a duração total ao vivo.
+  A montagem normaliza resolução/fps para 16:9, junta com corte
+  seco ou transição curta (fade/blur), aplica música contínua do
+  usuário com ducking sob o áudio do jogo e fade in/out, texto
+  estilizado pontual (título/canal no início ou no meio),
+  intro/outro curtos opcionais e loudness consistente (-14 LUFS).
+  Saída é um MP4 novo na pasta de saída, pronto para o YouTube; os
+  clips originais nunca são tocados e falha não apaga nada.
+- **Upload ao YouTube pela API oficial** (YouTube Data API v3,
+  OAuth 2.0 do próprio usuário com credenciais do projeto dele no
+  Google Cloud — nada embutido, nada de login automatizado):
+  conectar conta pelo navegador, título/descrição/tags/
+  visibilidade (privado por padrão), upload resumível com
+  progresso e link ao final. Passo a passo em
+  `docs/YOUTUBE-UPLOAD.md`. Projeto ainda não verificado/auditado
+  pode ter uploads mantidos privados pelo YouTube até a
+  verificação.
+
+### Alterado
+
+- A edição automática 9:16 (vertical) vira opção secundária por
+  clip; o foco de edição passa a ser a compilação longa 16:9.
+
 ## [0.19.2] - 2026-12-11
 
 ### Corrigido
