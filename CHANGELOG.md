@@ -5,6 +5,33 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.1.2] - 2026-12-11
+
+### Corrigido
+
+- **Batch não carregava a demo (CS2 parado no menu)** — duas causas
+  combinadas, introduzidas na sessão única/HUD POV:
+  - O cfg de render repetia a cadeia expandida de HUD em cada linha
+    `mirv_cmd`, gerando linhas de ~764 caracteres com aspas aninhadas
+    (`spec_player "nome"`, `record name "C:/Users/<nome com
+    espaço>/..."`), acima do limite de comando do console Source
+    (~512) e quebrando o tokenizer; com 6 clips o cfg chegava a
+    ~19,7 KB com o `playdemo` na última linha, então qualquer
+    truncamento de leitura perdia justamente o carregamento da demo.
+    Agora HUD/spec são aliases curtos definidos uma vez, nenhuma
+    linha passa de 360 caracteres, caminhos de gravação usam o
+    formato curto do Windows (sem espaços/aspas aninhadas) e o cfg é
+    dividido em partes encadeadas de até 9 KB — 6 clips geram um cfg
+    de ~7,2 KB.
+  - O monitoramento acompanhava um único PID do CS2 e encerrava a
+    sessão no instante em que ele sumia; o primeiro processo do CS2
+    pode ser transitório (bootstrap substituído pelo processo real),
+    então a sessão terminava no mesmo segundo da detecção, com o CS2
+    real aberto no menu. Agora o app acompanha o conjunto de
+    processos novos com período de graça, roda o loader do HLAE de
+    forma assíncrona (watchdogs ativos desde o lançamento) e avisa
+    antes se já houver um CS2 aberto.
+
 ## [0.1.1] - 2026-12-11
 
 ### Corrigido

@@ -133,8 +133,12 @@ func specCommand(playerName, playerSteamID string, playerEntityID int) string {
 	if acc := accountID(playerSteamID); acc != "" {
 		spec = append(spec, "spec_lock_to_accountid "+acc)
 	}
-	if playerName != "" {
-		spec = append(spec, fmt.Sprintf(`spec_player "%s"`, cfgQuote(playerName)))
+	// spec_player only as a bare token: this chain is embedded in
+	// quoted mirv_cmd/alias strings, where inner quotes would break
+	// the console tokenizer. Names with spaces rely on the entity
+	// lock + accountid above.
+	if playerName != "" && !strings.ContainsAny(playerName, " \t\";") {
+		spec = append(spec, "spec_player "+playerName)
 	}
 	spec = append(spec, "spec_mode 1")
 	return strings.Join(spec, "; ")
@@ -171,17 +175,52 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 	sorted := append([]sequences.Sequence{}, seqs...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].StartTick < sorted[j].StartTick })
 
-	specCmd := specCommand(playerName, playerSteamID, playerEntityID)
-	hudCmd := strings.Join(hudCommands(s), "; ")
-	prepareCmd := hudCmd + "; " + specCmd
+	// Regression (v0.1.0-v0.1.1, batch never loaded the demo): the
+	// expanded HUD chain was repeated inline in every mirv_cmd line,
+	// making each line ~764 chars with nested unescaped quotes
+	// (spec_player "name", record name "C:/Users/<name with
+	// space>/..."). Source console commands are limited to ~512
+	// chars and a quote unequivocally ends a token, so those lines
+	// were discarded/mangled; and with 6 clips the cfg reached
+	// ~19.7 KB with playdemo as the very last line, so any cfg
+	// truncation lost exactly the playdemo and CS2 sat in the menu.
+	// Fix: define short aliases once, keep every cfg line well
+	// under 512 chars, no nested quotes (record paths use the
+	// space-free short path), and split the cfg into chained parts
+	// (see splitCfg) so playdemo is never beyond a size limit.
+	prepareCmd := "cs2clipei_hud; cs2clipei_spec"
 
 	var b strings.Builder
-	b.WriteString("// Gerado pelo cs2-clipei — gravação de demo, não usar em partida.\n")
-	fmt.Fprintf(&b, "// Sessão única: %d clip(s), HUD %s, %dx%d@%d, %s.\n", len(sorted), s.HudPreset, s.Width, s.Height, s.FPS, s.DisplayMode)
+	b.WriteString("// Gerado pelo cs2-clipei - gravacao de demo, nao usar em partida.\n")
+	fmt.Fprintf(&b, "// Sessao unica: %d clip(s), HUD %s, %dx%d@%d, %s.\n", len(sorted), s.HudPreset, s.Width, s.Height, s.FPS, s.DisplayMode)
+	b.WriteString("echo CS2CLIPEI_CFG_START\n")
 	b.WriteString("mirv_cvar_unhide_all\n")
 	for _, c := range hudCommands(s) {
 		b.WriteString(c + "\n")
 	}
+	// HUD alias in chunks so no alias line approaches the limit.
+	hudAliases := []string{}
+	chunk := []string{}
+	chunkLen := 0
+	flush := func() {
+		if len(chunk) == 0 {
+			return
+		}
+		name := fmt.Sprintf("cs2clipei_hud%d", len(hudAliases)+1)
+		fmt.Fprintf(&b, "alias %s \"%s\"\n", name, strings.Join(chunk, "; "))
+		hudAliases = append(hudAliases, name)
+		chunk, chunkLen = nil, 0
+	}
+	for _, c := range hudCommands(s) {
+		if chunkLen+len(c)+2 > 360 {
+			flush()
+		}
+		chunk = append(chunk, c)
+		chunkLen += len(c) + 2
+	}
+	flush()
+	fmt.Fprintf(&b, "alias cs2clipei_hud \"%s\"\n", strings.Join(hudAliases, "; "))
+	fmt.Fprintf(&b, "alias cs2clipei_spec \"%s\"\n", specCommand(playerName, playerSteamID, playerEntityID))
 	b.WriteString("mirv_script_load \"mirv_script_spec_lock.js\"\n")
 	b.WriteString("mirv_streams record screen enabled 0\n")
 	b.WriteString("mirv_streams add normal clip\n")
@@ -198,10 +237,16 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 		if seekTick < 0 {
 			seekTick = 0
 		}
-		rec := strings.ReplaceAll(cfgQuote(clipRecordDir(recordDir, i)), `\`, "/")
-		nameCmd := fmt.Sprintf(`mirv_streams record name "%s"`, rec)
+		rec := strings.ReplaceAll(cfgQuote(shortPath(clipRecordDir(recordDir, i))), `\`, "/")
+		nameCmd := "mirv_streams record name " + rec
+		if strings.Contains(rec, " ") {
+			// Short-path lookup failed; quoted form is the fallback
+			// (nested quotes inside mirv_cmd are unreliable, but a
+			// space-free path is the norm on Windows).
+			nameCmd = fmt.Sprintf(`mirv_streams record name "%s"`, rec)
+		}
 		if i == 0 {
-			fmt.Fprintf(&b, "mirv_cmd addAtTick 64 \"%s; demo_gototick %d; demo_resume\"\n", hudCmd, seekTick)
+			fmt.Fprintf(&b, "mirv_cmd addAtTick 64 \"cs2clipei_hud; demo_gototick %d; demo_resume\"\n", seekTick)
 		}
 		// Spec+HUD repeats between seek/previous end and record start.
 		low := seekTick
@@ -230,8 +275,32 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 	if len(sorted) > 0 {
 		fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"quit\"\n", sorted[len(sorted)-1].EndTick+64*30)
 	}
+	b.WriteString("echo CS2CLIPEI_CFG_END\n")
 	fmt.Fprintf(&b, "playdemo \"%s\"\n", demo)
 	return b.String()
+}
+
+// splitCfg splits a generated cfg into chained parts of at most
+// maxBytes each, breaking only at line boundaries. Part 1 is
+// cs2clipei_render.cfg; each part ends with exec of the next, and
+// playdemo (the last line) lands in the final part. This keeps
+// every file far below any engine cfg-read limit no matter how
+// many clips are selected (26 clips inline was ~20 KB before the
+// alias fix; the split is belt-and-braces).
+func splitCfg(cfg string, maxBytes int) []string {
+	var parts []string
+	var cur strings.Builder
+	for _, line := range strings.SplitAfter(cfg, "\n") {
+		if cur.Len() > 0 && cur.Len()+len(line) > maxBytes {
+			parts = append(parts, cur.String())
+			cur.Reset()
+		}
+		cur.WriteString(line)
+	}
+	if cur.Len() > 0 {
+		parts = append(parts, cur.String())
+	}
+	return parts
 }
 
 // buildRenderCfg is the single-clip case of the batch cfg.
@@ -360,10 +429,28 @@ func prepareBatchRender(batchID, demoPath, playerName, playerSteamID string, pla
 			return renderPlan{}, err
 		}
 	}
+	// Clip dirs must exist before the cfg is built so shortPath
+	// (GetShortPathName) can resolve space-free record paths.
+	for i := range sorted {
+		if err := os.MkdirAll(clipRecordDir(recordDir, i), 0o755); err != nil {
+			return renderPlan{}, err
+		}
+	}
 	cfg := buildBatchRenderCfg(demoPath, playerName, playerSteamID, playerEntityID, recordDir, sorted, s)
+	parts := splitCfg(cfg, 9000)
 	cfgPath := filepath.Join(cfgDir, "cs2clipei_render.cfg")
-	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
-		return renderPlan{}, err
+	for i, part := range parts {
+		name := "cs2clipei_render.cfg"
+		if i > 0 {
+			name = fmt.Sprintf("cs2clipei_render%d.cfg", i+1)
+		}
+		content := part
+		if i+1 < len(parts) {
+			content += fmt.Sprintf("exec cs2clipei_render%d\n", i+2)
+		}
+		if err := os.WriteFile(filepath.Join(cfgDir, name), []byte(content), 0o644); err != nil {
+			return renderPlan{}, err
+		}
 	}
 	safePlayer := sanitizeFilename(playerName)
 	if safePlayer == "" {
@@ -606,32 +693,68 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	_ = os.Remove(filepath.Join(plan.CfgRoot, "console.log"))
 	_ = os.Remove(filepath.Join(plan.CfgRoot, "cfg", "console.log"))
 	before := cs2PIDs()
+	if len(before) > 0 {
+		failAll(fmt.Errorf("já existe um CS2 aberto; feche o CS2 e renderize de novo (a gravação precisa abrir a própria instância via HLAE)"))
+		return
+	}
 	args := hlaeArgs(hlaeHook(), st.CS2.Path, plan.CfgRoot, s)
 	a.jobLog(jobs[0], fmt.Sprintf("Lançando CS2 via HLAE uma única vez para %d clip(s) (somente demo, -insecure)…", len(plan.Sequences)))
+	// The HLAE loader normally exits right after injecting, but run
+	// it async anyway: monitoring/watchdogs must not depend on the
+	// loader returning (a blocking CombinedOutput meant that if the
+	// loader only exited when CS2 closed, nothing was monitored
+	// while the game sat open).
+	started := time.Now()
 	cmd := exec.Command(hlaeExe(), args...)
 	hideWindow(cmd)
-	out, err := cmd.CombinedOutput()
-	if len(out) > 0 {
-		a.jobLog(jobs[0], "HLAE: "+strings.TrimSpace(string(out)))
-	}
-	if err != nil {
+	loaderOut := &strings.Builder{}
+	cmd.Stdout = loaderOut
+	cmd.Stderr = loaderOut
+	if err := cmd.Start(); err != nil {
 		failAll(fmt.Errorf("HLAE falhou ao lançar o CS2: %w", err))
 		return
 	}
+	loaderDone := make(chan error, 1)
+	go func() { loaderDone <- cmd.Wait() }()
+	loaderErr := error(nil)
+	loaderFinished := false
 
-	started := time.Now()
 	recordDeadline := started.Add(4 * time.Minute)
 	hardDeadline := started.Add(6*time.Minute + time.Duration(totalSeconds)*time.Second + time.Duration(len(plan.Sequences))*2*time.Minute)
-	var cs2PID int
+	// CS2's first process can be a transient bootstrap that exits
+	// and is replaced by the real game process. Tracking a single
+	// PID and breaking the moment it vanished ended the session in
+	// the same second it was detected (job.log 2026-12-11 00:57:57:
+	// "CS2 rodando" and "nenhum vídeo gravado" together, real CS2
+	// left open in the menu). Track the set of new PIDs and only
+	// conclude CS2 exited after a grace period with none alive.
+	knownPIDs := map[int]bool{}
+	var lastAlive time.Time
 	clipBytes := make([]int64, len(plan.Sequences))
 	clipStarted := make([]bool, len(plan.Sequences))
 	lastGrowth := time.Now()
 	sawAny := false
 	watchdogErr := error(nil)
 	for {
+		if !loaderFinished {
+			select {
+			case loaderErr = <-loaderDone:
+				loaderFinished = true
+				if out := strings.TrimSpace(loaderOut.String()); out != "" {
+					a.jobLog(jobs[0], "HLAE: "+out)
+				}
+				if loaderErr != nil && len(knownPIDs) == 0 {
+					a.jobLog(jobs[0], fmt.Sprintf("Loader do HLAE saiu com erro: %v (aguardando CS2 mesmo assim)", loaderErr))
+				}
+			default:
+			}
+		}
 		if ctx.Err() != nil {
-			if cs2PID != 0 {
-				killPID(cs2PID)
+			for pid := range knownPIDs {
+				killPID(pid)
+			}
+			if tail := collectConsoleLog(plan); tail != "" {
+				a.jobLog(jobs[0], "console.log (fim):\n"+tail)
 			}
 			for _, job := range jobs {
 				job.Error = "Cancelado pelo usuário."
@@ -640,18 +763,27 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 			}
 			return
 		}
-		if cs2PID == 0 {
-			for pid := range cs2PIDs() {
-				if !before[pid] {
-					cs2PID = pid
-					a.jobLog(jobs[0], fmt.Sprintf("CS2 rodando (PID %d), carregando demo…", pid))
-					break
-				}
+		aliveNow := 0
+		for pid := range cs2PIDs() {
+			if before[pid] {
+				continue
 			}
-			if cs2PID == 0 && time.Since(started) > 90*time.Second {
-				failAll(fmt.Errorf("CS2 não abriu em 90s; confira o HLAE/CS2 e o log em %s", plan.JobDir))
-				return
+			aliveNow++
+			if !knownPIDs[pid] {
+				knownPIDs[pid] = true
+				a.jobLog(jobs[0], fmt.Sprintf("CS2 rodando (PID %d), carregando demo…", pid))
 			}
+		}
+		if aliveNow > 0 {
+			lastAlive = time.Now()
+		}
+		if len(knownPIDs) == 0 && time.Since(started) > 120*time.Second {
+			if loaderFinished && loaderErr != nil {
+				failAll(fmt.Errorf("HLAE falhou ao lançar o CS2: %w", loaderErr))
+			} else {
+				failAll(fmt.Errorf("CS2 não abriu em 120s; confira o HLAE/CS2 e o log em %s", plan.JobDir))
+			}
+			return
 		}
 		for i := range plan.Sequences {
 			bytes := recordedBytes(plan.ClipDirs[i])
@@ -671,8 +803,9 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 				}
 			}
 		}
-		running := cs2PID != 0 && cs2PIDs()[cs2PID]
-		if cs2PID != 0 && !running {
+		// Session over only when no new CS2 process has been alive
+		// for a grace period (bootstrap PID handoff, see above).
+		if len(knownPIDs) > 0 && aliveNow == 0 && time.Since(lastAlive) > 15*time.Second {
 			break
 		}
 		if !sawAny && consoleLogContains(plan, "VConComm failed to listen") {
@@ -685,8 +818,8 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 			watchdogErr = fmt.Errorf("tempo esgotado na sessão de gravação; CS2 fechado pelo watchdog. Veja %s", plan.JobDir)
 		}
 		if watchdogErr != nil {
-			if cs2PID != 0 {
-				killPID(cs2PID)
+			for pid := range knownPIDs {
+				killPID(pid)
 			}
 			break
 		}
@@ -697,6 +830,8 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	}
 	if tail := collectConsoleLog(plan); tail != "" {
 		a.jobLog(jobs[0], "console.log (fim):\n"+tail)
+	} else {
+		a.jobLog(jobs[0], "console.log não encontrado em "+plan.CfgRoot+" (o CS2 pode não ter executado o cfg).")
 	}
 
 	// Finalize each clip; failures are per-clip, finished ones kept.

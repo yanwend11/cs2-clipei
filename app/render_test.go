@@ -20,7 +20,7 @@ func TestBuildRenderCfg(t *testing.T) {
 
 		`mirv_script_load "mirv_script_spec_lock.js"`,
 		"demo_gototick 9744; demo_resume",
-		`mirv_streams record name "C:/jobs/record/clip01"`,
+		`mirv_streams record name C:/jobs/record/clip01`,
 		"CS2CLIPEI_CLIP_START 1",
 		"mirv_script_spec_lock 6",
 		`mirv_cmd addAtTick 11000 "echo CS2CLIPEI_CLIP_END 1; mirv_streams record end; mirv_script_spec_lock 0; demo_pause; quit"`,
@@ -206,9 +206,9 @@ func TestBatchCfgSingleSession(t *testing.T) {
 	}
 	for _, want := range []string{
 		"demo_gototick 9744; demo_resume",
-		`mirv_streams record name "C:/jobs/record/clip01"`,
-		`mirv_streams record name "C:/jobs/record/clip02"`,
-		`mirv_streams record name "C:/jobs/record/clip03"`,
+		`mirv_streams record name C:/jobs/record/clip01`,
+		`mirv_streams record name C:/jobs/record/clip02`,
+		`mirv_streams record name C:/jobs/record/clip03`,
 		"CS2CLIPEI_CLIP_START 1", "CS2CLIPEI_CLIP_START 2", "CS2CLIPEI_CLIP_START 3",
 		// Far clip: seek forward at previous end tick.
 		`mirv_cmd addAtTick 10500 "echo CS2CLIPEI_CLIP_END 1; mirv_streams record end; demo_gototick 29744; demo_resume"`,
@@ -309,5 +309,52 @@ func TestConsoleLogContains(t *testing.T) {
 	}
 	if !consoleLogContains(plan, "VConComm failed to listen") {
 		t.Error("deveria detectar o erro do VConComm no console.log")
+	}
+}
+
+// TestBatchCfgLimits locks the v0.1.2 regression fix: every cfg
+// line must stay well under the Source console command limit
+// (~512 chars), mirv_cmd lines must not contain nested quotes, and
+// the cfg must split into chained parts so playdemo is never lost
+// to cfg truncation however many clips are selected.
+func TestBatchCfgLimits(t *testing.T) {
+	var seqs []sequences.Sequence
+	for i := 0; i < 26; i++ {
+		seqs = append(seqs, sequences.Sequence{
+			ID: "seq", Round: i + 1,
+			StartTick: 10000 + i*10000, EndTick: 10512 + i*10000, Enabled: true,
+		})
+	}
+	s := normalizeSettings(Settings{Width: 1280, Height: 960, FPS: 60, Quality: "alta", Encoder: "x264", HudPreset: "pov", Killfeed: true, DisplayMode: "windowed"})
+	cfg := buildBatchRenderCfg(`C:\Users\Yan Wendling\Downloads\match.dem`, "krMhs", "76561198000000001", 6,
+		`C:\Users\YANWEN~1\AppData\Roaming\cs2-clipei\jobs\batch-1\record`, seqs, s)
+	for _, line := range strings.Split(cfg, "\n") {
+		if len(line) > 500 {
+			t.Errorf("cfg line too long (%d chars): %s", len(line), line)
+		}
+		if strings.HasPrefix(line, "mirv_cmd addAtTick") && strings.Count(line, `"`) != 2 {
+			t.Errorf("mirv_cmd line with nested quotes: %s", line)
+		}
+	}
+	if !strings.Contains(cfg, "alias cs2clipei_hud ") || !strings.Contains(cfg, "alias cs2clipei_spec ") {
+		t.Errorf("aliases missing:\n%s", cfg[:2000])
+	}
+	parts := splitCfg(cfg, 9000)
+	for i, p := range parts {
+		if len(p) > 9000 {
+			t.Errorf("part %d too big: %d bytes", i, len(p))
+		}
+	}
+	if !strings.Contains(parts[len(parts)-1], "playdemo") {
+		t.Error("playdemo must be in the last cfg part")
+	}
+	if strings.Join(parts, "") != cfg {
+		t.Error("splitCfg must reassemble to the original cfg")
+	}
+	// 6 clips (the failing case) must now be a small cfg.
+	cfg6 := buildBatchRenderCfg(`C:\demos\match.dem`, "krMhs", "76561198000000001", 6,
+		`C:\jobs\record`, seqs[:6], s)
+	if len(cfg6) > 9000 {
+		t.Errorf("6-clip cfg too big: %d bytes", len(cfg6))
 	}
 }

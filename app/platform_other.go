@@ -10,3 +10,4 @@ func detectCS2() string        { return "" }
 func cs2PIDs() map[int]bool    { return map[int]bool{} }
 func killPID(pid int)          {}
 func hideWindow(cmd *exec.Cmd) {}
+func shortPath(p string) string { return p }

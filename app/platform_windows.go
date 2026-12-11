@@ -94,3 +94,25 @@ func killPID(pid int) {
 func hideWindow(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 }
+
+// shortPath returns the 8.3 short form of an existing path, which
+// never contains spaces. Record paths go inside quoted mirv_cmd
+// strings in the render cfg, where a space would need inner quotes
+// that break the Source console tokenizer (the user's profile path
+// "C:\Users\Yan Wendling\..." is exactly that case). Falls back to
+// the original path when no short name exists.
+func shortPath(p string) string {
+	if !strings.Contains(p, " ") {
+		return p
+	}
+	src, err := syscall.UTF16PtrFromString(p)
+	if err != nil {
+		return p
+	}
+	buf := make([]uint16, 1024)
+	n, err := syscall.GetShortPathName(src, &buf[0], uint32(len(buf)))
+	if err != nil || n == 0 || int(n) > len(buf) {
+		return p
+	}
+	return syscall.UTF16ToString(buf[:n])
+}
