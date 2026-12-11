@@ -25,6 +25,19 @@ type Kill struct {
 	Weapon          string `json:"weapon"`
 	Headshot        bool   `json:"headshot"`
 	Round           int    `json:"round"`
+	// Posições no mundo (unidades do jogo) no tick da kill, para o
+	// mapa de kills da Biblioteca. HasPos=false em summaries antigos
+	// (importados antes da v0.9.0) ou quando o pawn não existia —
+	// a UI mostra o fallback esquemático/sem pontos nesses casos.
+	HasPos       bool    `json:"hasPos"`
+	AttackerTeam string  `json:"attackerTeam"` // "T" | "CT" | ""
+	VictimTeam   string  `json:"victimTeam"`
+	AttackerX    float64 `json:"attackerX"`
+	AttackerY    float64 `json:"attackerY"`
+	AttackerZ    float64 `json:"attackerZ"`
+	VictimX      float64 `json:"victimX"`
+	VictimY      float64 `json:"victimY"`
+	VictimZ      float64 `json:"victimZ"`
 }
 
 type DemoSummary struct {

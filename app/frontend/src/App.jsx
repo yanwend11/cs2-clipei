@@ -108,6 +108,172 @@ function OverlayPicker({ settings, onChange }) {
   )
 }
 
+// Mapa de kills estilo HLTV: radar do mapa (lido da instalação do
+// CS2 pelo backend; fundo esquemático se indisponível) com X onde a
+// vítima morreu, ponto do atacante e linha entre eles. Lista do
+// round ao lado, sincronizada por clique.
+function KillMap({ entry, playerId, selectedRounds }) {
+  const summary = entry.summary
+  const [radar, setRadar] = useState(null)
+  const [focusRound, setFocusRound] = useState(0)
+  const [onlyMine, setOnlyMine] = useState(false)
+  const [selected, setSelected] = useState(-1)
+  const [level, setLevel] = useState('')
+
+  useEffect(() => {
+    let live = true
+    setRadar(null)
+    api.getMapRadar(summary.map).then((r) => { if (live) setRadar(r) }).catch(() => {})
+    return () => { live = false }
+  }, [summary.map])
+
+  // Round em foco: o único selecionado, senão o de mais kills do
+  // jogador (ou o primeiro).
+  const round = useMemo(() => {
+    if (focusRound && summary.rounds.some((r) => r.number === focusRound)) return focusRound
+    if (selectedRounds.length === 1) return selectedRounds[0]
+    let best = summary.rounds[0]?.number || 1, bestK = -1
+    for (const r of summary.rounds) {
+      const k = summary.kills.filter((x) => x.round === r.number && x.attackerSteamId === playerId).length
+      if (k > bestK) { bestK = k; best = r.number }
+    }
+    return best
+  }, [focusRound, selectedRounds, summary, playerId])
+
+  const nameOf = (id) => summary.players.find((p) => p.steamId === id)?.name || '?'
+  const roundStart = summary.rounds.find((r) => r.number === round)?.startTick || 0
+  const kills = summary.kills
+    .map((k, i) => ({ ...k, idx: i }))
+    .filter((k) => k.round === round && k.hasPos)
+    .filter((k) => !onlyMine || k.attackerSteamId === playerId || k.victimSteamId === playerId)
+  const withPos = summary.kills.some((k) => k.hasPos)
+
+  const sections = radar?.sections?.length ? radar.sections : [{ name: 'default', image: '' }]
+  const section = sections.find((s) => s.name === level) || sections[0]
+  const inSection = (k) => !section.hasZ || (k.victimZ >= section.minZ && k.victimZ <= section.maxZ)
+
+  // Mundo → % do radar. Sem overview, normaliza pelos limites das
+  // kills da demo inteira (esquemático, mas proporcional).
+  const bounds = useMemo(() => {
+    let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9
+    for (const k of summary.kills) {
+      if (!k.hasPos) continue
+      minX = Math.min(minX, k.victimX, k.attackerX); maxX = Math.max(maxX, k.victimX, k.attackerX)
+      minY = Math.min(minY, k.victimY, k.attackerY); maxY = Math.max(maxY, k.victimY, k.attackerY)
+    }
+    return { minX, maxX, minY, maxY }
+  }, [summary])
+  const proj = (x, y) => {
+    if (radar?.hasGeo && radar.scale > 0) {
+      let rx = (x - radar.posX) / radar.scale / 1024
+      let ry = (radar.posY - y) / radar.scale / 1024
+      if (radar.rotate) [rx, ry] = [ry, 1 - rx]
+      return [rx * 100, ry * 100]
+    }
+    const pad = 0.06
+    const rx = pad + (1 - 2 * pad) * (x - bounds.minX) / Math.max(1, bounds.maxX - bounds.minX)
+    const ry = pad + (1 - 2 * pad) * (bounds.maxY - y) / Math.max(1, bounds.maxY - bounds.minY)
+    return [rx * 100, ry * 100]
+  }
+
+  const sel = kills.find((k) => k.idx === selected)
+  const teamColor = (t) => (t === 'CT' ? '#7db4ff' : t === 'T' ? '#ffc46b' : '#98a2b8')
+
+  return (
+    <div className="killmap-card">
+      <div className="row between killmap-head">
+        <h3>🗺️ Mapa de kills</h3>
+        <div className="row killmap-tools">
+          <button className="small" disabled={round <= 1}
+            onClick={() => { setFocusRound(round - 1); setSelected(-1) }}>‹</button>
+          <select value={round} onChange={(e) => { setFocusRound(Number(e.target.value)); setSelected(-1) }}>
+            {summary.rounds.map((r) => <option key={r.number} value={r.number}>Round {r.number}</option>)}
+          </select>
+          <button className="small" disabled={round >= summary.rounds.length}
+            onClick={() => { setFocusRound(round + 1); setSelected(-1) }}>›</button>
+          {sections.length > 1 && sections.map((s) => (
+            <button key={s.name} className={section.name === s.name ? 'small active' : 'small'}
+              onClick={() => setLevel(s.name)}>{s.name === 'default' ? 'Superior' : s.name}</button>
+          ))}
+          <label className="inline-field">
+            <input type="checkbox" checked={onlyMine} onChange={(e) => setOnlyMine(e.target.checked)} />
+            só do jogador
+          </label>
+        </div>
+      </div>
+
+      {!withPos ? (
+        <p className="muted small-text">
+          Esta demo foi importada antes do mapa de kills existir. Reimporte o arquivo
+          <code> .dem</code> para capturar as posições.
+        </p>
+      ) : (
+        <div className="killmap-wrap">
+          <div className={section.image ? 'killmap' : 'killmap schematic'}>
+            {section.image && <img src={section.image} alt={`Radar ${summary.map}`} draggable={false} />}
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+              {kills.filter(inSection).map((k) => {
+                const [ax, ay] = proj(k.attackerX, k.attackerY)
+                const [vx, vy] = proj(k.victimX, k.victimY)
+                const mine = k.attackerSteamId === playerId
+                const isSel = k.idx === selected
+                return (
+                  <g key={k.idx} className="kill-mark" onClick={() => setSelected(isSel ? -1 : k.idx)}
+                    opacity={selected === -1 || isSel ? 1 : 0.35}>
+                    <title>{`${nameOf(k.attackerSteamId)} → ${nameOf(k.victimSteamId)} · ${k.weapon}${k.headshot ? ' · headshot' : ''} · ${fmtTime((k.tick - roundStart) / summary.tickRate)} do round`}</title>
+                    <line x1={ax} y1={ay} x2={vx} y2={vy}
+                      stroke={teamColor(k.attackerTeam)} strokeWidth={isSel ? 0.45 : 0.22}
+                      strokeDasharray="1.2 0.8" opacity={mine || isSel ? 0.9 : 0.45} />
+                    <circle cx={ax} cy={ay} r={isSel ? 1.15 : 0.8}
+                      fill={teamColor(k.attackerTeam)} stroke="#0d0f14" strokeWidth="0.25" />
+                    <g stroke={teamColor(k.victimTeam)} strokeWidth={isSel ? 0.85 : 0.6} strokeLinecap="round">
+                      <line x1={vx - 1.15} y1={vy - 1.15} x2={vx + 1.15} y2={vy + 1.15} />
+                      <line x1={vx - 1.15} y1={vy + 1.15} x2={vx + 1.15} y2={vy - 1.15} />
+                    </g>
+                    {k.headshot && <circle cx={vx} cy={vy} r="2.05" fill="none"
+                      stroke="#ff5c5c" strokeWidth="0.4" />}
+                    {isSel && <circle cx={vx} cy={vy} r="3" fill="none"
+                      stroke="#fff" strokeWidth="0.45" />}
+                    <circle cx={vx} cy={vy} r="3.2" fill="transparent" />
+                  </g>
+                )
+              })}
+            </svg>
+            <div className="killmap-legend">
+              <span><i className="lg-x ct" /> morte CT</span>
+              <span><i className="lg-x t" /> morte T</span>
+              <span><i className="lg-dot" /> atacante</span>
+              <span><i className="lg-ring" /> headshot</span>
+            </div>
+          </div>
+
+          <div className="kill-list">
+            {kills.length === 0 && <p className="muted small-text">Nenhuma kill com posição neste round.</p>}
+            {kills.map((k) => (
+              <button key={k.idx}
+                className={`kill-row${k.idx === selected ? ' active' : ''}${k.attackerSteamId === playerId ? ' mine' : ''}`}
+                onClick={() => setSelected(k.idx === selected ? -1 : k.idx)}>
+                <span className="kill-time">{fmtTime((k.tick - roundStart) / summary.tickRate)}</span>
+                <strong style={{ color: teamColor(k.attackerTeam) }}>{nameOf(k.attackerSteamId)}</strong>
+                <span className="muted">{k.weapon}{k.headshot ? ' ⌖' : ''} →</span>
+                <strong style={{ color: teamColor(k.victimTeam) }}>{nameOf(k.victimSteamId)}</strong>
+                {sections.length > 1 && !inSection(k) && <span className="muted">(outro nível)</span>}
+              </button>
+            ))}
+            {sel && (
+              <p className="kill-detail">
+                {nameOf(sel.attackerSteamId)} eliminou {nameOf(sel.victimSteamId)} com {sel.weapon}
+                {sel.headshot ? ' (headshot)' : ''} aos {fmtTime((sel.tick - roundStart) / summary.tickRate)} do round {round}.
+              </p>
+            )}
+            {radar?.detail && <p className="muted small-text">{radar.detail}</p>}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function App() {
   const [view, setView] = useState('biblioteca')
   const [state, setState] = useState(null)
@@ -342,6 +508,8 @@ export default function App() {
                         </select>
                       </label>
                     </div>
+
+                    <KillMap key={entry.id} entry={entry} playerId={playerId} selectedRounds={selectedRounds} />
 
                     <div className="row">
                       <button className="primary" onClick={doGenerate} disabled={busy === 'seq' || !playerId}>

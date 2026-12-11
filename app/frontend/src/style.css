@@ -149,3 +149,46 @@ h3 { margin: 20px 0 10px; font-size: 14px; text-transform: uppercase; letter-spa
 .overlay-preview .key.hot { background: var(--accent); color: #1a0e02; border-color: var(--accent); }
 .overlay-corners { margin-top: 8px; gap: 6px; }
 .small.active { border-color: var(--accent); color: #fff; box-shadow: 0 0 0 1px var(--accent) inset; }
+
+/* v0.9.0: mapa de kills estilo HLTV na Biblioteca */
+.killmap-card { margin-top: 18px; background: var(--panel2); border: 1px solid var(--line);
+  border-radius: 14px; padding: 14px; }
+.killmap-head h3 { margin: 0; }
+.killmap-tools { margin-top: 0; gap: 8px; }
+.killmap-tools select { background: var(--panel); border: 1px solid var(--line);
+  color: var(--text); border-radius: 9px; padding: 7px 9px; }
+.killmap-wrap { display: grid; grid-template-columns: minmax(300px, 520px) 1fr; gap: 16px;
+  margin-top: 12px; align-items: start; }
+@media (max-width: 1100px) { .killmap-wrap { grid-template-columns: 1fr; } }
+.killmap { position: relative; aspect-ratio: 1; border-radius: 12px; overflow: hidden;
+  background: #0a0c11; border: 1px solid var(--line); }
+.killmap img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.killmap.schematic { background:
+  linear-gradient(rgba(152,162,184,.14) 1px, transparent 1px),
+  linear-gradient(90deg, rgba(152,162,184,.14) 1px, transparent 1px),
+  radial-gradient(circle at 50% 42%, #232b40, #10131b 75%);
+  background-size: 10% 10%, 10% 10%, cover; }
+.killmap svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.kill-mark { cursor: pointer; }
+.kill-mark:hover { filter: brightness(1.5); }
+.killmap-legend { position: absolute; left: 8px; bottom: 8px; display: flex; gap: 12px;
+  background: rgba(10,12,17,.82); border: 1px solid var(--line); border-radius: 9px;
+  padding: 6px 10px; font-size: 11.5px; color: var(--muted); }
+.killmap-legend i { display: inline-block; vertical-align: -2px; margin-right: 4px; }
+.lg-x { width: 10px; height: 10px; position: relative; }
+.lg-x::before, .lg-x::after { content: ''; position: absolute; left: 4px; top: 0;
+  width: 2.5px; height: 10px; border-radius: 2px; }
+.lg-x::before { transform: rotate(45deg); } .lg-x::after { transform: rotate(-45deg); }
+.lg-x.ct::before, .lg-x.ct::after { background: #7db4ff; }
+.lg-x.t::before, .lg-x.t::after { background: #ffc46b; }
+.lg-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.lg-ring { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #ff5c5c; }
+.kill-list { display: flex; flex-direction: column; gap: 6px; max-height: 520px; overflow-y: auto; }
+.kill-row { display: flex; gap: 8px; align-items: baseline; text-align: left; flex-wrap: wrap;
+  background: var(--panel); border: 1px solid var(--line); color: var(--text);
+  border-radius: 10px; padding: 9px 12px; font-size: 13.5px; }
+.kill-row:hover { border-color: var(--accent); }
+.kill-row.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.kill-row.mine { background: linear-gradient(90deg, rgba(255,122,26,.14), var(--panel) 55%); }
+.kill-time { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 34px; }
+.kill-detail { margin: 6px 2px 0; color: var(--accent2); font-size: 13.5px; line-height: 1.5; }

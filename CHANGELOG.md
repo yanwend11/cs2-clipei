@@ -5,6 +5,28 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.9.0] - 2026-12-11
+
+### Adicionado
+
+- **Mapa de kills na Biblioteca** (estilo HLTV): radar do mapa com
+  X onde cada vítima morreu (cor por time), ponto do atacante,
+  linha entre os dois e anel em headshot; lista de kills do round
+  ao lado sincronizada por clique (tempo do round, atacante →
+  vítima, arma), troca de round, filtro "só do jogador" e andar
+  em mapas de dois níveis (verticalsections). O parse agora captura
+  posição (x/y/z) e time de atacante e vítima em cada kill
+  (validado na demo real: 164/165 kills com posição, contagens
+  idênticas, parse ~7s); summaries antigos sem posição continuam
+  importáveis e a UI pede reimportação. O radar é lido em runtime
+  da instalação do CS2 do usuário — overview
+  (`resource/overviews/<map>.txt`, pos_x/pos_y/scale) e imagem
+  (`panorama/images/overheadmaps/<map>_radar_psd.vtex_c`) dentro do
+  `pak01_dir.vpk`, com leitor de VPK e decodificador de textura
+  próprios em Go (PNG/JPEG passthrough, RGBA/BGRA, DXT1/DXT5, BC7,
+  mips LZ4). Nenhum asset da Valve no app/repo; sem CS2/overview/
+  imagem, fundo esquemático com grade e pontos normalizados.
+
 ## [0.8.0] - 2026-12-11
 
 ### Adicionado

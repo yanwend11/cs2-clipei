@@ -111,6 +111,21 @@ func parseDemo(path string) (DemoSummary, error) {
 			k.VictimSteamID = victim.SteamID
 			victim.Deaths++
 		}
+		// Posições para o mapa de kills: pawn do atacante e da vítima
+		// neste tick. Vítima pode já estar morta no evento — o pawn
+		// continua existindo com a posição da morte. Zero (sem pawn)
+		// vira HasPos=false e a UI ignora o ponto.
+		if e.Killer != nil {
+			k.AttackerTeam = teamName(e.Killer.Team)
+			pos := e.Killer.Position()
+			k.AttackerX, k.AttackerY, k.AttackerZ = pos.X, pos.Y, pos.Z
+		}
+		if e.Victim != nil {
+			k.VictimTeam = teamName(e.Victim.Team)
+			pos := e.Victim.Position()
+			k.VictimX, k.VictimY, k.VictimZ = pos.X, pos.Y, pos.Z
+		}
+		k.HasPos = (k.AttackerX != 0 || k.AttackerY != 0) && (k.VictimX != 0 || k.VictimY != 0)
 		kills = append(kills, k)
 	})
 

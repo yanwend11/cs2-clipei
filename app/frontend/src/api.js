@@ -67,6 +67,11 @@ export async function startRenderBatch(req) {
   return backend().StartRenderBatch(req)
 }
 
+export async function getMapRadar(map) {
+  if (!isDesktop()) return { map, hasGeo: false, sections: [], detail: 'Radar disponível no app desktop.' }
+  return backend().GetMapRadar(map)
+}
+
 export async function listSkinCatalog() {
   if (!isDesktop()) return []
   return backend().ListSkinCatalog()
