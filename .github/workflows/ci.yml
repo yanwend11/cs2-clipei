@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # gitleaks varre o histórico
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+      - name: go vet + test (app e core)
+        run: |
+          (cd app && go vet ./... && GOOS=windows go vet ./... && go test ./...)
+          (cd core && go vet ./... && go test ./...)
+      - name: staticcheck
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@2026.2.2
+          (cd app && staticcheck ./...)
+          (cd core && staticcheck ./...)
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          (cd app && govulncheck ./...)
+          (cd core && govulncheck ./...)
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
