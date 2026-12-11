@@ -25,7 +25,7 @@ import (
 
 // appVersion acompanha o productVersion do wails.json (teste
 // garante que os dois não divergem).
-const appVersion = "0.21.0"
+const appVersion = "0.22.0"
 
 // captureScreens é a lista fechada de telas que o modo captura
 // pode fotografar: nome lógico -> arquivo PNG na pasta.

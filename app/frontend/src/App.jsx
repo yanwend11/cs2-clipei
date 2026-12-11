@@ -1149,7 +1149,7 @@ export default function App() {
   return (
     <div className="shell">
       <aside className="sidebar">
-        <div className="brand">CS2<span className="brand-mark">·</span>CLIPEI</div>
+        <div className="brand">cs2<span className="brand-mark">-</span>clipei</div>
         <nav>
           {[['biblioteca', 'Biblioteca'], ['downloads', 'Downloads'], ['compilacao', 'Compilação'], ['fila', 'Fila'], ['config', 'Configurações']].map(([id, label]) => (
             <button key={id} className={view === id ? 'nav active' : 'nav'} onClick={() => setView(id)}>

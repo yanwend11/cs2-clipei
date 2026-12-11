@@ -5,6 +5,22 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.22.0] - 2026-12-11
+
+### Alterado
+
+- **Design minimalista** (pedido do Yan a partir do artigo "Como
+  fazer o Claude criar interfaces sem cara de IA", @soareso):
+  folha de estilos reescrita do zero com DNA visual mensurável —
+  neutros, muito respiro, cor só onde comunica (laranja na ação
+  primária, seleção e foco; azul/âmbar só CT/T), tipografia em
+  caixa de frase, um sistema único de botões/campos/chips/abas,
+  sem gradiente decorativo, sem glow, sem emoji, sem título em
+  caixa alta. Substitui a direção "Scoreboard broadcast" da
+  v0.19.0. Só visual: nenhuma funcionalidade removida, nenhum
+  padrão ou fluxo alterado. Revisão por screenshot de todas as
+  telas e sem rolagem horizontal em 900/1280/1600px.
+
 ## [0.21.0] - 2026-12-11
 
 ### Adicionado
