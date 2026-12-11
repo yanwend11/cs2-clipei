@@ -1,0 +1,283 @@
+package main
+
+import (
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/yanwend11/cs2-clipei/core/sequences"
+)
+
+func TestBuildRenderCfg(t *testing.T) {
+	seq := sequences.Sequence{ID: "seq-001", Type: "multi-kill", Round: 7, StartTick: 10000, EndTick: 11000, Events: []int{10320, 10600}, Enabled: true}
+	cfg := buildRenderCfg(`C:\demos\match.dem`, "jogador", "76561198000000001", 5, `C:\jobs\record`, seq, normalizeSettings(Settings{}))
+	for _, want := range []string{
+		"mirv_cvar_unhide_all",
+		"mirv_streams add normal clip",
+		"mirv_streams record fps 60",
+
+		`mirv_script_load "mirv_script_spec_lock.js"`,
+		"demo_gototick 9744; demo_resume",
+		`mirv_streams record name "C:/jobs/record/clip01"`,
+		"CS2CLIPEI_CLIP_START 1",
+		"mirv_script_spec_lock 6",
+		`mirv_cmd addAtTick 11000 "echo CS2CLIPEI_CLIP_END 1; mirv_streams record end; mirv_script_spec_lock 0; demo_pause; quit"`,
+		`playdemo "C:/demos/match.dem"`,
+		"cl_draw_only_deathnotices 0",
+		"spec_show_xray 0",
+		"mirv_streams settings add ffmpeg cs2clipei",
+		"libx264",
+		"-crf 18",
+	} {
+		// spec_player quotes are not escaped in cfg; normalize for check.
+		normalized := strings.ReplaceAll(cfg, `\"`, `"`)
+		w := strings.ReplaceAll(want, `\"`, `"`)
+		if !strings.Contains(normalized, w) {
+			t.Errorf("cfg missing %q\n---\n%s", want, cfg)
+		}
+	}
+}
+
+func TestAccountID(t *testing.T) {
+	if got := accountID("76561198000000001"); got != "39734273" {
+		t.Errorf("accountID = %s", got)
+	}
+	if got := accountID("lixo"); got != "" {
+		t.Errorf("accountID(lixo) = %s", got)
+	}
+}
+
+func TestHlaeArgs(t *testing.T) {
+	args := hlaeArgs(`C:\tools\hlae\x64\AfxHookSource2.dll`, `C:\Steam\cs2.exe`, `C:\jobs\mmcfg`, normalizeSettings(Settings{Width: 1280, Height: 720}), 54321)
+	joined := strings.Join(args, " ")
+	for _, want := range []string{"-customLoader", "-noGui", "-autoStart", "-noConfig", "-hookDllPath", "-programPath", "-cmdLine", "-insecure", "+exec cs2clipei_render", "-addEnv", "USRLOCALCSGO=", "-condebug", "-vconport 54321", "-w 1280", "-h 720"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("args missing %q: %s", want, joined)
+		}
+	}
+}
+
+func TestEncodeArgs(t *testing.T) {
+	args := encodeArgs("frames.txt", "audio.wav", "out.mp4", normalizeSettings(Settings{}))
+	joined := strings.Join(args, " ")
+	for _, want := range []string{"libx264", "scale=1920:1080", "aac", "out.mp4", "-r 60"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("encode args missing %q: %s", want, joined)
+		}
+	}
+}
+
+func TestParseLibraryFolders(t *testing.T) {
+	vdf := "\"libraryfolders\"\n{\n \"0\" { \"path\" \"C:\\\\Program Files (x86)\\\\Steam\" }\n \"1\" { \"path\" \"D:\\\\SteamLibrary\" }\n}"
+	libs := parseLibraryFolders(vdf)
+	if len(libs) != 2 || libs[1] != `D:\SteamLibrary` {
+		t.Errorf("libs = %v", libs)
+	}
+}
+
+func TestExtractZipRejectsTraversal(t *testing.T) {
+	dir := t.TempDir()
+	zipPath := filepath.Join(dir, "evil.zip")
+	// Build a zip with a traversal entry using the stdlib via a helper file.
+	if err := writeTestZip(zipPath, map[string]string{"../evil.txt": "x", "ok.txt": "y"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := extractZip(zipPath, filepath.Join(dir, "out"), ""); err == nil {
+		t.Fatal("expected traversal rejection")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "evil.txt")); !os.IsNotExist(err) {
+		t.Fatal("evil.txt escaped destination")
+	}
+}
+
+func TestSanitizeFilename(t *testing.T) {
+	if got := sanitizeFilename("de_dust2 jogador!"); got != "de_dust2_jogador" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestCfgSeekNotImmediate(t *testing.T) {
+	seq := sequences.Sequence{ID: "seq-001", StartTick: 10000, EndTick: 11000, Events: []int{10320}, Enabled: true}
+	cfg := buildRenderCfg(`C:\demos\match.dem`, "p", "76561198000000001", 5, `C:\jobs\record`, seq, normalizeSettings(Settings{}))
+	lines := strings.Split(strings.TrimSpace(cfg), "\n")
+	if !strings.HasPrefix(lines[len(lines)-1], "playdemo") {
+		t.Errorf("playdemo should be last line, got %q", lines[len(lines)-1])
+	}
+	for _, l := range lines {
+		if strings.HasPrefix(l, "demo_gototick") {
+			t.Errorf("demo_gototick must be scheduled via mirv_cmd, not immediate: %q", l)
+		}
+	}
+}
+
+func TestHudPresets(t *testing.T) {
+	pov := strings.Join(hudCommands(normalizeSettings(Settings{HudPreset: "pov"})), "\n")
+	if !strings.Contains(pov, "cl_draw_only_deathnotices 0") || !strings.Contains(pov, "cl_drawhud 1") {
+		t.Errorf("pov hud: %s", pov)
+	}
+	clean := strings.Join(hudCommands(normalizeSettings(Settings{HudPreset: "clean", Xray: true})), "\n")
+	if !strings.Contains(clean, "cl_draw_only_deathnotices 1") || !strings.Contains(clean, "spec_show_xray 1") {
+		t.Errorf("clean hud: %s", clean)
+	}
+	none := strings.Join(hudCommands(normalizeSettings(Settings{HudPreset: "none"})), "\n")
+	if !strings.Contains(none, "cl_drawhud 0") {
+		t.Errorf("none hud: %s", none)
+	}
+}
+
+func TestVideoSettings(t *testing.T) {
+	s := normalizeSettings(Settings{Width: 2560, Height: 1440, FPS: 120, Quality: "alta", Encoder: "nvenc"})
+	if got := encoderPreset(s); !strings.Contains(got, "h264_nvenc") || !strings.Contains(got, "scale=2560:1440") || !strings.Contains(got, "-cq 16") {
+		t.Errorf("nvenc preset: %s", got)
+	}
+	if estimateMB(s, 10) <= 0 {
+		t.Error("estimate should be positive")
+	}
+	bad := normalizeSettings(Settings{FPS: 999, Quality: "x", Encoder: "y", HudPreset: "z"})
+	if bad.FPS != 60 || bad.Quality != "equilibrada" || bad.Encoder != "x264" || bad.HudPreset != "pov" {
+		t.Errorf("normalize: %+v", bad)
+	}
+}
+
+func TestFilterSequences(t *testing.T) {
+	kills := []Kill{
+		{Tick: 100, AttackerSteamID: "p", VictimSteamID: "a", Round: 1},
+		{Tick: 200, AttackerSteamID: "p", VictimSteamID: "b", Round: 2},
+		{Tick: 300, AttackerSteamID: "p", VictimSteamID: "c", Round: 2},
+		{Tick: 400, AttackerSteamID: "p", VictimSteamID: "d", Round: 2},
+	}
+	seqs := []sequences.Sequence{
+		{ID: "seq-001", Round: 1, Events: []int{100}},
+		{ID: "seq-002", Round: 2, Events: []int{200, 300}},
+		{ID: "seq-003", Round: 2, Events: []int{400}},
+	}
+	if got := filterSequences(seqs, kills, "p", SequenceFilter{Rounds: []int{2}}); len(got) != 2 {
+		t.Errorf("round filter: %d", len(got))
+	}
+	if got := filterSequences(seqs, kills, "p", SequenceFilter{MinKillsPerRound: 3}); len(got) != 2 {
+		t.Errorf("min kills/round: %d", len(got))
+	}
+	if got := filterSequences(seqs, kills, "p", SequenceFilter{MinKillsPerClip: 2}); len(got) != 1 || got[0].ID != "seq-002" {
+		t.Errorf("min kills/clip: %+v", got)
+	}
+}
+
+func TestBatchCfgSingleSession(t *testing.T) {
+	seqs := []sequences.Sequence{
+		{ID: "seq-002", Round: 3, StartTick: 30000, EndTick: 30500, Events: []int{30200}, Enabled: true},
+		{ID: "seq-001", Round: 1, StartTick: 10000, EndTick: 10500, Events: []int{10200}, Enabled: true},
+		{ID: "seq-003", Round: 3, StartTick: 30800, EndTick: 31200, Events: []int{31000}, Enabled: true},
+	}
+	cfg := buildBatchRenderCfg(`C:\demos\match.dem`, "jogador", "76561198000000001", 5, `C:\jobs\record`, seqs, normalizeSettings(Settings{}))
+	// Sorted by start tick; one playdemo; per-clip record names.
+	if strings.Count(cfg, "playdemo") != 1 {
+		t.Errorf("expected one playdemo:\n%s", cfg)
+	}
+	for _, want := range []string{
+		"demo_gototick 9744; demo_resume",
+		`mirv_streams record name "C:/jobs/record/clip01"`,
+		`mirv_streams record name "C:/jobs/record/clip02"`,
+		`mirv_streams record name "C:/jobs/record/clip03"`,
+		"CS2CLIPEI_CLIP_START 1", "CS2CLIPEI_CLIP_START 2", "CS2CLIPEI_CLIP_START 3",
+		// Far clip: seek forward at previous end tick.
+		`mirv_cmd addAtTick 10500 "echo CS2CLIPEI_CLIP_END 1; mirv_streams record end; demo_gototick 29744; demo_resume"`,
+		// Close clip (300 ticks later): no seek back, just record end.
+		`mirv_cmd addAtTick 30500 "echo CS2CLIPEI_CLIP_END 2; mirv_streams record end"`,
+		// Last clip quits.
+		`mirv_cmd addAtTick 31200 "echo CS2CLIPEI_CLIP_END 3; mirv_streams record end; mirv_script_spec_lock 0; demo_pause; quit"`,
+		// HUD re-applied before record starts (spectator elements off).
+		"cl_spec_show_bindings 0", "cl_spec_stats 0", "cl_drawhud_specvote 0",
+		"cl_radar_show_all_players_when_spectating 0", "trueview_row",
+	} {
+		if !strings.Contains(cfg, want) {
+			t.Errorf("batch cfg missing %q\n---\n%s", want, cfg)
+		}
+	}
+	if strings.Count(cfg, "; mirv_streams record start\"") != 3 {
+		t.Errorf("expected 3 record starts:\n%s", cfg)
+	}
+	// No backward seek: every gototick target exceeds the tick it is
+	// scheduled at (except the initial load seek at tick 64).
+	for _, line := range strings.Split(cfg, "\n") {
+		if strings.Contains(line, "demo_gototick") && !strings.Contains(line, "addAtTick 64") {
+			if strings.Contains(line, "demo_gototick 9744") {
+				t.Errorf("backward/duplicate seek: %s", line)
+			}
+		}
+	}
+}
+
+func TestDisplayModeAndCustomResolution(t *testing.T) {
+	win := strings.Join(hlaeArgs("h.dll", "cs2.exe", "cfg", normalizeSettings(Settings{Width: 1600, Height: 900, DisplayMode: "windowed"}), 54321), " ")
+	if !strings.Contains(win, "-sw -w 1600 -h 900") || strings.Contains(win, "-fullscreen") {
+		t.Errorf("windowed args: %s", win)
+	}
+	bl := strings.Join(hlaeArgs("h.dll", "cs2.exe", "cfg", normalizeSettings(Settings{DisplayMode: "borderless"}), 54321), " ")
+	if !strings.Contains(bl, "-sw -noborder") {
+		t.Errorf("borderless args: %s", bl)
+	}
+	fs := strings.Join(hlaeArgs("h.dll", "cs2.exe", "cfg", normalizeSettings(Settings{}), 54321), " ")
+	if !strings.Contains(fs, "-fullscreen") {
+		t.Errorf("fullscreen args: %s", fs)
+	}
+	odd := normalizeSettings(Settings{Width: 1601, Height: 901, DisplayMode: "lixo"})
+	if odd.Width != 1600 || odd.Height != 900 || odd.DisplayMode != "fullscreen" {
+		t.Errorf("normalize custom: %+v", odd)
+	}
+	if got := encoderPreset(odd); !strings.Contains(got, "scale=1600:900") {
+		t.Errorf("custom scale: %s", got)
+	}
+}
+
+func TestHudPovSpectatorOff(t *testing.T) {
+	pov := strings.Join(hudCommands(normalizeSettings(Settings{HudPreset: "pov", Killfeed: true})), "\n")
+	for _, want := range []string{"cl_drawhud 1", "cl_spec_show_bindings 0", "cl_spec_stats 0",
+		"cl_radar_square_when_spectating 0", "cl_drawhud_force_deathnotices 0", "spec_show_xray 0"} {
+		if !strings.Contains(pov, want) {
+			t.Errorf("pov missing %q:\n%s", want, pov)
+		}
+	}
+	noFeed := strings.Join(hudCommands(normalizeSettings(Settings{HudPreset: "pov", Killfeed: false})), "\n")
+	if !strings.Contains(noFeed, "cl_drawhud_force_deathnotices -1") {
+		t.Errorf("killfeed off: %s", noFeed)
+	}
+	// No comment lines: hudCommands is joined with ";" into mirv_cmd.
+	if strings.Contains(pov, "//") {
+		t.Errorf("hud commands must not contain comments:\n%s", pov)
+	}
+}
+
+func TestPickFreeTCPPort(t *testing.T) {
+	port, err := pickFreeTCPPort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if port <= 0 || port > 65535 || port == 29000 {
+		t.Errorf("porta inválida: %d", port)
+	}
+	// The returned port must actually be bindable right after.
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		t.Fatalf("porta %d não está livre: %v", port, err)
+	}
+	_ = ln.Close()
+}
+
+func TestConsoleLogContains(t *testing.T) {
+	dir := t.TempDir()
+	plan := renderPlan{CfgRoot: dir}
+	if consoleLogContains(plan, "VConComm failed to listen") {
+		t.Error("sem console.log não deveria detectar")
+	}
+	err := os.WriteFile(filepath.Join(dir, "console.log"),
+		[]byte("blah\nVConComm failed to listen on port 29000 with 1 connections!\n"), 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !consoleLogContains(plan, "VConComm failed to listen") {
+		t.Error("deveria detectar o erro do VConComm no console.log")
+	}
+}

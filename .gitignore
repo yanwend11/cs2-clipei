@@ -1,4 +1,26 @@
+# Demos, vídeos e dados de partida — nunca versionar
 *.dem
 *.mp4
+*.mkv
+*.wav
 demo-summary.json
 sequences-*.json
+
+# Binários e builds gerados
+*.exe
+*.zip
+dist/
+app/build/bin/
+app/frontend/dist/
+
+# Dependências do frontend
+node_modules/
+app/frontend/package.json.md5
+
+# Ferramentas baixadas pelo setup (HLAE, FFmpeg)
+tools/
+
+# Logs e arquivos temporários
+*.log
+*.tmp
+.DS_Store

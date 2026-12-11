@@ -26,6 +26,7 @@ type Sequence struct {
 	ID            string `json:"id"`
 	Type          string `json:"type"` // "kill" or "multi-kill"
 	PlayerSteamID string `json:"playerSteamId"`
+	Round         int    `json:"round"` // round of the first included kill
 	StartTick     int    `json:"startTick"`
 	EndTick       int    `json:"endTick"`
 	Events        []int  `json:"events"` // ticks of the included kills
@@ -60,12 +61,14 @@ func Generate(kills []Kill, playerSteamID string, tickRate float64, durationTick
 
 	// The player's kill ticks, sorted and deduplicated.
 	seen := make(map[int]bool)
+	roundByTick := make(map[int]int)
 	var ticks []int
 	for _, k := range kills {
 		if k.AttackerSteamID != playerSteamID || seen[k.Tick] {
 			continue
 		}
 		seen[k.Tick] = true
+		roundByTick[k.Tick] = k.Round
 		ticks = append(ticks, k.Tick)
 	}
 	sort.Ints(ticks)
@@ -123,6 +126,7 @@ func Generate(kills []Kill, playerSteamID string, tickRate float64, durationTick
 			ID:            fmt.Sprintf("seq-%03d", i+1),
 			Type:          typ,
 			PlayerSteamID: playerSteamID,
+			Round:         roundByTick[w.events[0]],
 			StartTick:     start,
 			EndTick:       end,
 			Events:        w.events,

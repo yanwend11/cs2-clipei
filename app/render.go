@@ -1,0 +1,698 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/yanwend11/cs2-clipei/core/sequences"
+)
+
+// accountID converts a SteamID64 to the 32-bit account id used by
+// spec_lock_to_accountid.
+func accountID(steamID string) string {
+	n, err := strconv.ParseUint(steamID, 10, 64)
+	if err != nil || n < 76561197960265728 {
+		return ""
+	}
+	return strconv.FormatUint(n-76561197960265728, 10)
+}
+
+func cfgQuote(s string) string {
+	return strings.ReplaceAll(s, `"`, "")
+}
+
+// hudCommands returns the console commands for the HUD preset.
+//
+// Why POV used to still show the spectator HUD: the old preset only
+// turned the HUD on (cl_drawhud 1). Spectator-only elements (binds and
+// stats under the player cards, vote panel, all-players square radar,
+// TrueView status) stayed, and the commands ran once before the demo
+// loaded. Now the spectator elements are explicitly disabled and the
+// whole set is re-applied after load and before every record start
+// (see buildBatchRenderCfg). Commands are documented CS2 convars:
+// cl_draw_only_deathnotices (crosshair+killfeed only),
+// cl_drawhud_force_* (force radar/deathnotices/teamid on/off),
+// cl_spec_show_bindings, cl_spec_stats, cl_drawhud_specvote,
+// cl_radar_show_all_players_when_spectating,
+// cl_radar_square_when_spectating, cl_observercrosshair,
+// spec_show_xray, cl_trueview_show_status, plus HLAE's
+// mirv_panorama to hide the TrueView row and mirv_endofmatch.
+// Limitation: the spectator player cards themselves have no reliable
+// convar; if they still appear, that is documented in the LEIA-ME.
+func hudCommands(s Settings) []string {
+	cmds := []string{"mirv_cvar_unlock_sv_cheats", "sv_cheats 1"}
+	// Spectator-only elements off in every preset: none of this is
+	// part of what the player saw.
+	cmds = append(cmds,
+		"cl_spec_show_bindings 0",
+		"cl_spec_stats 0",
+		"cl_drawhud_specvote 0",
+		"cl_radar_show_all_players_when_spectating 0",
+		"cl_radar_square_when_spectating 0",
+		"cl_trueview_show_status 0",
+		"mirv_panorama panelstyle panelId=trueview_row opacity=0",
+	)
+	switch s.HudPreset {
+	case "clean":
+		cmds = append(cmds, "cl_drawhud 1", "cl_draw_only_deathnotices 1",
+			"cl_drawhud_force_radar -1", "cl_drawhud_force_teamid_overhead -1",
+			"cl_observercrosshair 1")
+	case "none":
+		cmds = append(cmds, "cl_draw_only_deathnotices 0", "cl_drawhud 0",
+			"cl_drawhud_force_radar -1", "cl_drawhud_force_teamid_overhead -1")
+	default: // pov — igual ao que o jogador via
+		cmds = append(cmds, "cl_drawhud 1", "cl_draw_only_deathnotices 0",
+			"cl_drawhud_force_radar 0", "cl_drawhud_force_teamid_overhead 0",
+			"cl_observercrosshair 1")
+	}
+	if s.Killfeed && s.HudPreset != "none" {
+		cmds = append(cmds, "cl_drawhud_force_deathnotices 0")
+	} else {
+		cmds = append(cmds, "cl_drawhud_force_deathnotices -1")
+	}
+	if s.Xray {
+		cmds = append(cmds, "spec_show_xray 1")
+	} else {
+		cmds = append(cmds, "spec_show_xray 0")
+	}
+	cmds = append(cmds, "mirv_endofmatch 1")
+	return cmds
+}
+
+// encoderPreset is the FFmpeg video-encoder fragment for the settings.
+func encoderPreset(s Settings) string {
+	crf := map[string]int{"leve": 23, "equilibrada": 18, "alta": 16, "maxima": 14}[s.Quality]
+	if crf == 0 {
+		crf = 18
+	}
+	scale := fmt.Sprintf("-vf scale=%d:%d:flags=lanczos,format=yuv420p", s.Width, s.Height)
+	switch s.Encoder {
+	case "nvenc":
+		return fmt.Sprintf("%s -c:v h264_nvenc -preset p5 -rc vbr -cq %d -b:v 0", scale, crf)
+	case "amf":
+		return fmt.Sprintf("%s -c:v h264_amf -quality balanced -rc cqp -qp_i %d -qp_p %d", scale, crf, crf)
+	case "qsv":
+		return fmt.Sprintf("%s -c:v h264_qsv -preset medium -global_quality %d", scale, crf)
+	default:
+		preset := map[string]string{"leve": "fast", "equilibrada": "medium", "alta": "slow", "maxima": "slow"}[s.Quality]
+		if preset == "" {
+			preset = "medium"
+		}
+		return fmt.Sprintf("%s -c:v libx264 -preset %s -crf %d", scale, preset, crf)
+	}
+}
+
+// estimateMB estimates the final MP4 size for the UI/log. Rough
+// bits-per-pixel model; only an estimate.
+func estimateMB(s Settings, seconds float64) float64 {
+	bpp := map[string]float64{"leve": 0.06, "equilibrada": 0.10, "alta": 0.14, "maxima": 0.20}[s.Quality]
+	if bpp == 0 {
+		bpp = 0.10
+	}
+	bits := float64(s.Width*s.Height*s.FPS) * bpp * seconds
+	return bits / 8 / 1048576
+}
+
+// specCommand builds the camera-lock command chain. HLAE's own
+// mirv_script_spec_lock snippet (userId = entity index + 1) is first
+// because CS2's spec_* console commands have been unreliable since
+// build 1.41.6.2 (advancedfx issue #1172); natives stay as fallback.
+func specCommand(playerName, playerSteamID string, playerEntityID int) string {
+	spec := []string{}
+	if playerEntityID > 0 {
+		spec = append(spec, fmt.Sprintf("mirv_script_spec_lock %d", playerEntityID+1))
+	}
+	if acc := accountID(playerSteamID); acc != "" {
+		spec = append(spec, "spec_lock_to_accountid "+acc)
+	}
+	if playerName != "" {
+		spec = append(spec, fmt.Sprintf(`spec_player "%s"`, cfgQuote(playerName)))
+	}
+	spec = append(spec, "spec_mode 1")
+	return strings.Join(spec, "; ")
+}
+
+// clipRecordDir is the per-clip recording folder inside the batch
+// record dir: clip01, clip02, ... (no name collisions between clips).
+func clipRecordDir(recordDir string, i int) string {
+	return filepath.Join(recordDir, fmt.Sprintf("clip%02d", i+1))
+}
+
+// buildBatchRenderCfg returns ONE CS2 console config that records every
+// selected clip in a single CS2/HLAE session (user requirement: no
+// closing/reopening the game per clip).
+//
+// Scheduling design (mirv_cmd addAtTick, absolute demo ticks):
+//   - Clips are sorted by start tick, so every seek moves FORWARD;
+//     already-passed scheduled commands never re-trigger.
+//   - Tick 64 (after demo load): HUD + seek to just before clip 1.
+//     Scheduling pre-load was the old seek bug (gototick ignored /
+//     mirv_cmd cleared on load), so playdemo stays last.
+//   - Per clip: spec lock + HUD re-applied before the clip and at
+//     record start; record name points at the clip's own folder;
+//     record end at the clip's end tick.
+//   - Between clips: if the next clip starts more than 512 ticks
+//     after the previous ends, seek forward to start-256 at the
+//     previous end tick; if clips are close, just keep playing
+//     (seeking back would re-trigger the previous clip's commands).
+//   - After the last clip: record end, unlock spec, quit. A safety
+//     quit is scheduled 30s of demo time later; the Go watchdog also
+//     applies. Echo markers land in console.log for diagnosis.
+func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntityID int, recordDir string, seqs []sequences.Sequence, s Settings) string {
+	demo := strings.ReplaceAll(cfgQuote(demoPath), `\`, "/")
+	sorted := append([]sequences.Sequence{}, seqs...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].StartTick < sorted[j].StartTick })
+
+	specCmd := specCommand(playerName, playerSteamID, playerEntityID)
+	hudCmd := strings.Join(hudCommands(s), "; ")
+	prepareCmd := hudCmd + "; " + specCmd
+
+	var b strings.Builder
+	b.WriteString("// Gerado pelo cs2-clipei — gravação de demo, não usar em partida.\n")
+	fmt.Fprintf(&b, "// Sessão única: %d clip(s), HUD %s, %dx%d@%d, %s.\n", len(sorted), s.HudPreset, s.Width, s.Height, s.FPS, s.DisplayMode)
+	b.WriteString("mirv_cvar_unhide_all\n")
+	for _, c := range hudCommands(s) {
+		b.WriteString(c + "\n")
+	}
+	b.WriteString("mirv_script_load \"mirv_script_spec_lock.js\"\n")
+	b.WriteString("mirv_streams record screen enabled 0\n")
+	b.WriteString("mirv_streams add normal clip\n")
+	fmt.Fprintf(&b, "mirv_streams record fps %d\n", s.FPS)
+	b.WriteString("mirv_streams record startMovieWav 1\n")
+	// Direct-to-MP4 via FFmpeg preset: no giant TGA sequence on disk.
+	// Syntax per advancedfx wiki Source2:mirv_streams.
+	fmt.Fprintf(&b, "mirv_streams settings add ffmpeg cs2clipei \"%s {QUOTE}{AFX_STREAM_PATH}\\\\video.mp4{QUOTE}\"\n", encoderPreset(s))
+	b.WriteString("mirv_streams edit clip settings cs2clipei\n")
+	b.WriteString("mirv_cmd clear\n")
+
+	for i, seq := range sorted {
+		seekTick := seq.StartTick - 256 // ~4s de margem p/ carregar e travar
+		if seekTick < 0 {
+			seekTick = 0
+		}
+		rec := strings.ReplaceAll(cfgQuote(clipRecordDir(recordDir, i)), `\`, "/")
+		nameCmd := fmt.Sprintf(`mirv_streams record name "%s"`, rec)
+		if i == 0 {
+			fmt.Fprintf(&b, "mirv_cmd addAtTick 64 \"%s; demo_gototick %d; demo_resume\"\n", hudCmd, seekTick)
+		}
+		// Spec+HUD repeats between seek/previous end and record start.
+		low := seekTick
+		if i > 0 && sorted[i-1].EndTick > low {
+			low = sorted[i-1].EndTick
+		}
+		for _, t := range []int{low + 32, seq.StartTick - 64, seq.StartTick - 2} {
+			if t > low && t < seq.StartTick {
+				fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"%s; %s\"\n", t, prepareCmd, nameCmd)
+			}
+		}
+		fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"echo CS2CLIPEI_CLIP_START %d; %s; %s; mirv_streams record start\"\n", seq.StartTick, i+1, prepareCmd, nameCmd)
+		endCmd := fmt.Sprintf("echo CS2CLIPEI_CLIP_END %d; mirv_streams record end", i+1)
+		if i+1 < len(sorted) {
+			next := sorted[i+1]
+			if next.StartTick-seq.EndTick > 512 {
+				nextSeek := next.StartTick - 256
+				endCmd += fmt.Sprintf("; demo_gototick %d; demo_resume", nextSeek)
+			}
+			// Close clips: no seek, playback continues into the next.
+		} else {
+			endCmd += "; mirv_script_spec_lock 0; demo_pause; quit"
+		}
+		fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"%s\"\n", seq.EndTick, endCmd)
+	}
+	if len(sorted) > 0 {
+		fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"quit\"\n", sorted[len(sorted)-1].EndTick+64*30)
+	}
+	fmt.Fprintf(&b, "playdemo \"%s\"\n", demo)
+	return b.String()
+}
+
+// buildRenderCfg is the single-clip case of the batch cfg.
+func buildRenderCfg(demoPath, playerName, playerSteamID string, playerEntityID int, recordDir string, seq sequences.Sequence, s Settings) string {
+	return buildBatchRenderCfg(demoPath, playerName, playerSteamID, playerEntityID, recordDir, []sequences.Sequence{seq}, s)
+}
+
+// pickFreeTCPPort returns a currently-free TCP port for the CS2
+// VConsole listener. CS2 (Source 2) listens on 29000 by default and
+// shows a modal "VConComm failed to listen on port 29000" dialog when
+// that port is taken — which happens in practice because this app's
+// own WebView2 process may hold 29000 as the local port of an
+// outbound HTTPS connection. Binding 127.0.0.1:0 lets the OS pick a
+// free ephemeral port; we then also verify it binds on all
+// interfaces (how the game listens) before handing it to CS2 via
+// -vconport, the Source 2 launch option that overrides the VConsole
+// port. There is an inherent tiny race between closing our probe
+// listener and CS2 binding the port; the watchdog detects the
+// VConComm failure in console.log and reports it instead of hanging.
+func pickFreeTCPPort() (int, error) {
+	for attempt := 0; attempt < 20; attempt++ {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return 0, err
+		}
+		port := ln.Addr().(*net.TCPAddr).Port
+		_ = ln.Close()
+		if port == 29000 {
+			continue
+		}
+		probe, err := net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", port))
+		if err != nil {
+			continue
+		}
+		_ = probe.Close()
+		return port, nil
+	}
+	return 0, fmt.Errorf("não encontrei uma porta TCP livre para o VConsole do CS2")
+}
+
+// consoleLogContains reports whether the CS2 console.log (written by
+// -condebug into the isolated cfg folder) already contains substr.
+// Used by the watchdog to fail fast on modal startup errors such as
+// "VConComm failed to listen on port ..." instead of waiting for the
+// no-progress timeout while the dialog blocks the game.
+func consoleLogContains(plan renderPlan, substr string) bool {
+	for _, c := range []string{
+		filepath.Join(plan.CfgRoot, "console.log"),
+		filepath.Join(plan.CfgRoot, "cfg", "console.log"),
+	} {
+		if b, err := os.ReadFile(c); err == nil && strings.Contains(string(b), substr) {
+			return true
+		}
+	}
+	return false
+}
+
+// hlaeArgs builds the HLAE customLoader command line that launches CS2
+// with the AfxHookSource2 DLL injected, demo-only flags and an isolated
+// config folder (USRLOCALCSGO). -condebug writes console.log into the
+// isolated cfg folder for diagnosis. -vconport moves the Source 2
+// VConsole listener off the default 29000 (see pickFreeTCPPort).
+// Per the official HLAE Interfaces wiki: parameters are case
+// sensitive; -noConfig avoids touching HLAE's own saved settings.
+func hlaeArgs(hookDLL, cs2Exe, cfgRoot string, s Settings, vconPort int) []string {
+	display := "-fullscreen"
+	switch s.DisplayMode {
+	case "windowed":
+		display = "-sw"
+	case "borderless":
+		display = "-sw -noborder"
+	}
+	cmdLine := fmt.Sprintf("-steam -insecure +sv_lan 1 -console -condebug -novid -vconport %d %s -w %d -h %d -afxDisableSteamStorage +exec cs2clipei_render", vconPort, display, s.Width, s.Height)
+	return []string{
+		"-customLoader", "-noGui", "-autoStart", "-noConfig",
+		"-hookDllPath", hookDLL,
+		"-programPath", cs2Exe,
+		"-cmdLine", cmdLine,
+		"-addEnv", "USRLOCALCSGO=" + cfgRoot,
+	}
+}
+
+type renderPlan struct {
+	JobDir    string
+	RecordDir string
+	CfgRoot   string
+	CfgPath   string
+	// Per clip, in sorted-by-start-tick order:
+	Sequences   []sequences.Sequence
+	ClipDirs    []string
+	OutputPaths []string
+}
+
+// prepareBatchRender writes the single-session cfg for the whole batch
+// and returns per-clip record/output paths (sorted by start tick; the
+// caller maps jobs to clips by sequence ID).
+func prepareBatchRender(batchID, demoPath, playerName, playerSteamID string, playerEntityID int, seqs []sequences.Sequence, outputDir, mapName string, s Settings) (renderPlan, error) {
+	sorted := append([]sequences.Sequence{}, seqs...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].StartTick < sorted[j].StartTick })
+	jobDir := filepath.Join(dataDir(), "jobs", batchID)
+	recordDir := filepath.Join(jobDir, "record")
+	cfgRoot := filepath.Join(jobDir, "mmcfg")
+	cfgDir := filepath.Join(cfgRoot, "cfg")
+	for _, d := range []string{recordDir, cfgDir, outputDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			return renderPlan{}, err
+		}
+	}
+	cfg := buildBatchRenderCfg(demoPath, playerName, playerSteamID, playerEntityID, recordDir, sorted, s)
+	cfgPath := filepath.Join(cfgDir, "cs2clipei_render.cfg")
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
+		return renderPlan{}, err
+	}
+	safePlayer := sanitizeFilename(playerName)
+	if safePlayer == "" {
+		safePlayer = "jogador"
+	}
+	plan := renderPlan{JobDir: jobDir, RecordDir: recordDir, CfgRoot: cfgRoot, CfgPath: cfgPath, Sequences: sorted}
+	for i, seq := range sorted {
+		plan.ClipDirs = append(plan.ClipDirs, clipRecordDir(recordDir, i))
+		outName := fmt.Sprintf("%s_%s_round%02d_%s.mp4", sanitizeFilename(mapName), safePlayer, seq.Round, seq.ID)
+		plan.OutputPaths = append(plan.OutputPaths, filepath.Join(outputDir, outName))
+	}
+	return plan, nil
+}
+
+func sanitizeFilename(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			b.WriteRune(r)
+		case r == ' ':
+			b.WriteRune('_')
+		}
+	}
+	return b.String()
+}
+
+// findRecorded locates the recorded MP4 (direct FFmpeg preset), any TGA
+// frames (fallback) and the WAV under recordDir.
+func findRecorded(recordDir string) (mp4 string, frames []string, wav string) {
+	_ = filepath.Walk(recordDir, func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() {
+			return nil
+		}
+		switch strings.ToLower(filepath.Ext(path)) {
+		case ".mp4":
+			if info.Size() > 0 && mp4 == "" {
+				mp4 = path
+			}
+		case ".tga":
+			frames = append(frames, path)
+		case ".wav":
+			if wav == "" && info.Size() > 0 {
+				wav = path
+			}
+		}
+		return nil
+	})
+	sort.Strings(frames)
+	return mp4, frames, wav
+}
+
+func recordedBytes(recordDir string) int64 {
+	var total int64
+	_ = filepath.Walk(recordDir, func(path string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
+}
+
+// muxArgs combines the recorded MP4 video with the WAV audio.
+func muxArgs(mp4, wav, output string) []string {
+	args := []string{"-y", "-i", mp4}
+	if wav != "" {
+		args = append(args, "-i", wav, "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest")
+	} else {
+		args = append(args, "-c", "copy")
+	}
+	return append(args, "-movflags", "+faststart", output)
+}
+
+// encodeArgs is the TGA-frames fallback encode (only used if the direct
+// FFmpeg preset produced frames instead of an MP4).
+func encodeArgs(listPath, wav, output string, s Settings) []string {
+	args := []string{"-y", "-r", strconv.Itoa(s.FPS), "-f", "concat", "-safe", "0", "-i", listPath}
+	if wav != "" {
+		args = append(args, "-i", wav)
+	}
+	args = append(args, strings.Fields(encoderPreset(s))...)
+	args = append(args, "-r", strconv.Itoa(s.FPS))
+	if wav != "" {
+		args = append(args, "-c:a", "aac", "-b:a", "160k", "-shortest")
+	}
+	args = append(args, "-movflags", "+faststart", output)
+	return args
+}
+
+func writeConcatList(frames []string, listPath string) error {
+	var b strings.Builder
+	for _, f := range frames {
+		fmt.Fprintf(&b, "file '%s'\n", strings.ReplaceAll(f, "'", `'\''`))
+	}
+	return os.WriteFile(listPath, []byte(b.String()), 0o644)
+}
+
+// concatOutputs joins finished clip MP4s into one video (stream copy:
+// same encoder settings for every clip in the batch).
+func (a *App) concatOutputs(ctx context.Context, job *Job, outputs []string, mapName, playerName string) (string, error) {
+	s := normalizeSettings(a.store.settings)
+	listPath := filepath.Join(dataDir(), "jobs", job.ID, "concat.txt")
+	if err := os.MkdirAll(filepath.Dir(listPath), 0o755); err != nil {
+		return "", err
+	}
+	if err := writeConcatList(outputs, listPath); err != nil {
+		return "", err
+	}
+	out := filepath.Join(s.OutputDir, fmt.Sprintf("%s_%s_completo.mp4", sanitizeFilename(mapName), sanitizeFilename(playerName)))
+	a.jobLog(job, fmt.Sprintf("Concatenando %d clips em %s…", len(outputs), out))
+	cmd := exec.CommandContext(ctx, ffmpegExe(), "-y", "-f", "concat", "-safe", "0", "-i", listPath, "-c", "copy", "-movflags", "+faststart", out)
+	hideWindow(cmd)
+	if b, err := cmd.CombinedOutput(); err != nil {
+		a.jobLog(job, "FFmpeg: "+tailLines(string(b), 20))
+		return "", fmt.Errorf("concatenação falhou: %w", err)
+	}
+	a.jobLog(job, "Vídeo único pronto: "+out)
+	return out, nil
+}
+
+// collectConsoleLog copies the CS2 console.log (from -condebug) into the
+// job folder and returns its tail for the job log.
+func collectConsoleLog(plan renderPlan) string {
+	candidates := []string{
+		filepath.Join(plan.CfgRoot, "console.log"),
+		filepath.Join(plan.CfgRoot, "cfg", "console.log"),
+	}
+	for _, c := range candidates {
+		if b, err := os.ReadFile(c); err == nil && len(b) > 0 {
+			dst := filepath.Join(plan.JobDir, "console.log")
+			_ = os.WriteFile(dst, b, 0o644)
+			return tailLines(string(b), 40)
+		}
+	}
+	return ""
+}
+
+// finalizeClip muxes/encodes one recorded clip folder into its MP4.
+func (a *App) finalizeClip(ctx context.Context, job *Job, clipDir, outputPath string, s Settings) error {
+	mp4, frames, wav := findRecorded(clipDir)
+	a.jobLog(job, fmt.Sprintf("Gravação: mp4=%v, %d frames TGA, áudio=%v", mp4 != "", len(frames), wav != ""))
+	if mp4 != "" {
+		enc := exec.CommandContext(ctx, ffmpegExe(), muxArgs(mp4, wav, outputPath)...)
+		hideWindow(enc)
+		if b, err := enc.CombinedOutput(); err != nil {
+			a.jobLog(job, "FFmpeg: "+tailLines(string(b), 20))
+			return fmt.Errorf("FFmpeg falhou ao finalizar o MP4: %w", err)
+		}
+	} else if len(frames) > 0 {
+		listPath := filepath.Join(filepath.Dir(clipDir), filepath.Base(clipDir)+"-frames.txt")
+		if err := writeConcatList(frames, listPath); err != nil {
+			return err
+		}
+		enc := exec.CommandContext(ctx, ffmpegExe(), encodeArgs(listPath, wav, outputPath, s)...)
+		hideWindow(enc)
+		if b, err := enc.CombinedOutput(); err != nil {
+			a.jobLog(job, "FFmpeg: "+tailLines(string(b), 20))
+			return fmt.Errorf("FFmpeg falhou: %w", err)
+		}
+	} else {
+		return fmt.Errorf("nenhum vídeo gravado para este clip")
+	}
+	job.Output = outputPath
+	a.jobLog(job, "MP4 pronto: "+outputPath)
+	return nil
+}
+
+// runBatchSession records ALL selected clips in ONE CS2/HLAE launch
+// (user requirement) and finalizes each clip afterwards. jobs[i]
+// corresponds to req.Sequences[i]; clips are recorded in start-tick
+// order inside the session. A clip that fails to record is reported
+// on its own job; finished clips are kept. Watchdogs: first recording
+// must start within 4 minutes, byte growth must not stall for
+// 3 minutes, and a hard deadline bounds the whole session — on
+// watchdog kill, unfinished clips get a clear error instead of the
+// game hanging open.
+func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderRequest, entry LibraryEntry) {
+	st := a.setupStatus()
+	failAll := func(err error) {
+		for _, job := range jobs {
+			if job.Status == "done" {
+				continue
+			}
+			job.Error = err.Error()
+			a.jobLog(job, "Erro: "+err.Error())
+			a.setJobStatus(job, "error", job.Progress)
+			a.writeJobLog(job)
+		}
+	}
+	if !st.CS2.Installed {
+		failAll(fmt.Errorf("CS2 não encontrado; confira o setup"))
+		return
+	}
+	if !st.HLAE.Installed || !st.FFmpeg.Installed {
+		failAll(fmt.Errorf("HLAE/FFmpeg não instalados; rode o setup primeiro"))
+		return
+	}
+	s := normalizeSettings(a.store.settings)
+	batchID := jobs[0].BatchID
+	plan, err := prepareBatchRender(batchID, entry.Summary.DemoPath, req.PlayerName, req.PlayerSteamID, req.PlayerEntityID, req.Sequences, s.OutputDir, entry.Summary.Map, s)
+	if err != nil {
+		failAll(err)
+		return
+	}
+	// Map sorted clip index -> job (by sequence ID).
+	jobBySeq := map[string]*Job{}
+	for i, job := range jobs {
+		jobBySeq[req.Sequences[i].ID] = job
+	}
+	totalSeconds := 0.0
+	for i, seq := range plan.Sequences {
+		job := jobBySeq[seq.ID]
+		secs := float64(seq.EndTick-seq.StartTick) / entry.Summary.TickRate
+		totalSeconds += secs
+		a.jobLog(job, fmt.Sprintf("Clip %d/%d na sessão única: round %d, %.1fs, %dx%d@%d (%s), qualidade %s, encoder %s, HUD %s. Estimado ~%.0f MB.",
+			i+1, len(plan.Sequences), seq.Round, secs, s.Width, s.Height, s.FPS, s.DisplayMode, s.Quality, s.Encoder, s.HudPreset, estimateMB(s, secs)))
+		a.jobLog(job, "Comandos de HUD aplicados: "+strings.Join(hudCommands(s), "; "))
+		if req.PlayerEntityID <= 0 {
+			a.jobLog(job, "Aviso: demo sem entityId; reimporte a demo para o spec lock do HLAE.")
+		}
+		a.setJobStatus(job, "recording", 10)
+	}
+	a.jobLog(jobs[0], "Plano da sessão: "+plan.JobDir+" (cfg em "+plan.CfgPath+")")
+
+	vconPort, err := pickFreeTCPPort()
+	if err != nil {
+		failAll(err)
+		return
+	}
+	a.jobLog(jobs[0], fmt.Sprintf("Porta do VConsole do CS2: %d (via -vconport, fora da padrão 29000).", vconPort))
+	before := cs2PIDs()
+	args := hlaeArgs(hlaeHook(), st.CS2.Path, plan.CfgRoot, s, vconPort)
+	a.jobLog(jobs[0], fmt.Sprintf("Lançando CS2 via HLAE uma única vez para %d clip(s) (somente demo, -insecure)…", len(plan.Sequences)))
+	cmd := exec.Command(hlaeExe(), args...)
+	hideWindow(cmd)
+	out, err := cmd.CombinedOutput()
+	if len(out) > 0 {
+		a.jobLog(jobs[0], "HLAE: "+strings.TrimSpace(string(out)))
+	}
+	if err != nil {
+		failAll(fmt.Errorf("HLAE falhou ao lançar o CS2: %w", err))
+		return
+	}
+
+	started := time.Now()
+	recordDeadline := started.Add(4 * time.Minute)
+	hardDeadline := started.Add(6*time.Minute + time.Duration(totalSeconds)*time.Second + time.Duration(len(plan.Sequences))*2*time.Minute)
+	var cs2PID int
+	clipBytes := make([]int64, len(plan.Sequences))
+	clipStarted := make([]bool, len(plan.Sequences))
+	lastGrowth := time.Now()
+	sawAny := false
+	watchdogErr := error(nil)
+	for {
+		if ctx.Err() != nil {
+			if cs2PID != 0 {
+				killPID(cs2PID)
+			}
+			for _, job := range jobs {
+				job.Error = "Cancelado pelo usuário."
+				a.setJobStatus(job, "cancelled", job.Progress)
+				a.writeJobLog(job)
+			}
+			return
+		}
+		if cs2PID == 0 {
+			for pid := range cs2PIDs() {
+				if !before[pid] {
+					cs2PID = pid
+					a.jobLog(jobs[0], fmt.Sprintf("CS2 rodando (PID %d), carregando demo…", pid))
+					break
+				}
+			}
+			if cs2PID == 0 && time.Since(started) > 90*time.Second {
+				failAll(fmt.Errorf("CS2 não abriu em 90s; confira o HLAE/CS2 e o log em %s", plan.JobDir))
+				return
+			}
+		}
+		for i := range plan.Sequences {
+			bytes := recordedBytes(plan.ClipDirs[i])
+			if bytes > clipBytes[i] {
+				clipBytes[i] = bytes
+				lastGrowth = time.Now()
+				if !clipStarted[i] {
+					clipStarted[i] = true
+					sawAny = true
+					job := jobBySeq[plan.Sequences[i].ID]
+					a.jobLog(job, fmt.Sprintf("Gravando clip %d/%d…", i+1, len(plan.Sequences)))
+					a.setJobStatus(job, "recording", 40)
+					if i > 0 {
+						prev := jobBySeq[plan.Sequences[i-1].ID]
+						a.setJobStatus(prev, "encoding", 70)
+					}
+				}
+			}
+		}
+		running := cs2PID != 0 && cs2PIDs()[cs2PID]
+		if cs2PID != 0 && !running {
+			break
+		}
+		if !sawAny && consoleLogContains(plan, "VConComm failed to listen") {
+			watchdogErr = fmt.Errorf("o CS2 não conseguiu abrir a porta do VConsole (%d) e mostrou um diálogo de erro; CS2 fechado pelo watchdog. Feche o diálogo se ele ainda estiver na tela e renderize de novo. Veja console.log em %s", vconPort, plan.JobDir)
+		} else if !sawAny && time.Now().After(recordDeadline) {
+			watchdogErr = fmt.Errorf("a gravação não começou em 4 minutos (seek/spec/record não disparou); CS2 fechado pelo watchdog. Veja console.log em %s", plan.JobDir)
+		} else if sawAny && time.Since(lastGrowth) > 3*time.Minute {
+			watchdogErr = fmt.Errorf("gravação travou (sem progresso por 3 minutos); CS2 fechado pelo watchdog. Veja console.log em %s", plan.JobDir)
+		} else if time.Now().After(hardDeadline) {
+			watchdogErr = fmt.Errorf("tempo esgotado na sessão de gravação; CS2 fechado pelo watchdog. Veja %s", plan.JobDir)
+		}
+		if watchdogErr != nil {
+			if cs2PID != 0 {
+				killPID(cs2PID)
+			}
+			break
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(2 * time.Second):
+		}
+	}
+	if tail := collectConsoleLog(plan); tail != "" {
+		a.jobLog(jobs[0], "console.log (fim):\n"+tail)
+	}
+
+	// Finalize each clip; failures are per-clip, finished ones kept.
+	for i, seq := range plan.Sequences {
+		job := jobBySeq[seq.ID]
+		a.setJobStatus(job, "encoding", 70)
+		if err := a.finalizeClip(ctx, job, plan.ClipDirs[i], plan.OutputPaths[i], s); err != nil {
+			if watchdogErr != nil {
+				job.Error = watchdogErr.Error()
+			} else {
+				job.Error = err.Error() + " Veja console.log em " + plan.JobDir
+			}
+			a.jobLog(job, "Erro: "+job.Error)
+			a.setJobStatus(job, "error", job.Progress)
+		} else {
+			a.setJobStatus(job, "done", 100)
+		}
+		a.writeJobLog(job)
+	}
+	_ = os.RemoveAll(plan.RecordDir)
+}
+
+func tailLines(s string, n int) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
+}

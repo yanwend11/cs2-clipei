@@ -1,0 +1,138 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+)
+
+type store struct {
+	dir      string
+	library  []LibraryEntry
+	settings Settings
+}
+
+func dataDir() string {
+	base, err := os.UserConfigDir()
+	if err != nil || base == "" {
+		home, _ := os.UserHomeDir()
+		base = filepath.Join(home, ".config")
+	}
+	return filepath.Join(base, "cs2-clipei")
+}
+
+func toolsDir() string {
+	// Large downloaded tools go to the local (non-roaming) app data on
+	// Windows when available.
+	if local := os.Getenv("LOCALAPPDATA"); local != "" {
+		return filepath.Join(local, "cs2-clipei", "tools")
+	}
+	return filepath.Join(dataDir(), "tools")
+}
+
+func defaultOutputDir() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, "Videos", "cs2-clipei")
+}
+
+func loadStore() *store {
+	s := &store{dir: dataDir(), library: []LibraryEntry{}}
+	s.settings = defaultSettings()
+	_ = os.MkdirAll(s.dir, 0o755)
+	if b, err := os.ReadFile(filepath.Join(s.dir, "library.json")); err == nil {
+		_ = json.Unmarshal(b, &s.library)
+	}
+	if b, err := os.ReadFile(filepath.Join(s.dir, "settings.json")); err == nil {
+		_ = json.Unmarshal(b, &s.settings)
+	}
+	s.settings = normalizeSettings(s.settings)
+	if s.library == nil {
+		s.library = []LibraryEntry{}
+	}
+	return s
+}
+
+func (s *store) saveLibrary() error {
+	return writeJSON(filepath.Join(s.dir, "library.json"), s.library)
+}
+
+func (s *store) saveSettings() error {
+	return writeJSON(filepath.Join(s.dir, "settings.json"), s.settings)
+}
+
+func writeJSON(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func defaultSettings() Settings {
+	return Settings{
+		OutputDir: defaultOutputDir(), Pre: 5, Post: 3, MultiGap: 8, MergeGap: 2,
+		HudPreset: "pov", Killfeed: true, Xray: false,
+		Width: 1920, Height: 1080, FPS: 60, Quality: "equilibrada", Encoder: "x264", DisplayMode: "fullscreen",
+		Concat: true,
+	}
+}
+
+// normalizeSettings fills defaults for zero/invalid values (old
+// settings.json files predate the video/HUD fields).
+func normalizeSettings(s Settings) Settings {
+	d := defaultSettings()
+	if s.Pre <= 0 {
+		s.Pre = d.Pre
+	}
+	if s.Post <= 0 {
+		s.Post = d.Post
+	}
+	if s.MultiGap <= 0 {
+		s.MultiGap = d.MultiGap
+	}
+	if s.MergeGap < 0 {
+		s.MergeGap = d.MergeGap
+	}
+	if s.OutputDir == "" {
+		s.OutputDir = d.OutputDir
+	}
+	switch s.HudPreset {
+	case "pov", "clean", "none":
+	default:
+		s.HudPreset = d.HudPreset
+	}
+	if s.Width < 320 || s.Width > 7680 {
+		s.Width = d.Width
+	}
+	if s.Height < 240 || s.Height > 4320 {
+		s.Height = d.Height
+	}
+	// H.264/yuv420p needs even dimensions (custom resolutions too).
+	s.Width -= s.Width % 2
+	s.Height -= s.Height % 2
+	switch s.DisplayMode {
+	case "fullscreen", "windowed", "borderless":
+	default:
+		s.DisplayMode = d.DisplayMode
+	}
+	switch s.FPS {
+	case 30, 60, 120, 240:
+	default:
+		s.FPS = d.FPS
+	}
+	switch s.Quality {
+	case "leve", "equilibrada", "alta", "maxima":
+	default:
+		s.Quality = d.Quality
+	}
+	switch s.Encoder {
+	case "x264", "nvenc", "amf", "qsv":
+	default:
+		s.Encoder = d.Encoder
+	}
+	return s
+}

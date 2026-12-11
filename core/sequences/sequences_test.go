@@ -23,7 +23,7 @@ func kills(ticks ...int) []Kill {
 func TestSingleKill(t *testing.T) {
 	seqs := Generate(kills(10000), player, rate, dur, DefaultOptions())
 	want := []Sequence{{
-		ID: "seq-001", Type: "kill", PlayerSteamID: player,
+		ID: "seq-001", Type: "kill", PlayerSteamID: player, Round: 1,
 		StartTick: 10000 - 320, EndTick: 10000 + 192,
 		Events: []int{10000}, Enabled: true,
 	}}

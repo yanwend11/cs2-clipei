@@ -1,0 +1,148 @@
+package main
+
+import "github.com/yanwend11/cs2-clipei/core/sequences"
+
+type Player struct {
+	SteamID  string `json:"steamId"`
+	EntityID int    `json:"entityId"` // controller entity id; spec_lock userId = EntityID+1
+	Name     string `json:"name"`
+	Team     string `json:"team"`
+	Kills    int    `json:"kills"`
+	Deaths   int    `json:"deaths"`
+}
+
+type Round struct {
+	Number    int    `json:"number"`
+	StartTick int    `json:"startTick"`
+	EndTick   int    `json:"endTick"`
+	Winner    string `json:"winner"`
+}
+
+type Kill struct {
+	Tick            int    `json:"tick"`
+	AttackerSteamID string `json:"attackerSteamId"`
+	VictimSteamID   string `json:"victimSteamId"`
+	Weapon          string `json:"weapon"`
+	Headshot        bool   `json:"headshot"`
+	Round           int    `json:"round"`
+}
+
+type DemoSummary struct {
+	SchemaVersion int      `json:"schemaVersion"`
+	DemoPath      string   `json:"demoPath"`
+	Map           string   `json:"map"`
+	TickRate      float64  `json:"tickRate"`
+	DurationTicks int      `json:"durationTicks"`
+	Players       []Player `json:"players"`
+	Rounds        []Round  `json:"rounds"`
+	Kills         []Kill   `json:"kills"`
+}
+
+type LibraryEntry struct {
+	ID         string      `json:"id"`
+	Name       string      `json:"name"`
+	ImportedAt string      `json:"importedAt"`
+	Summary    DemoSummary `json:"summary"`
+}
+
+type Settings struct {
+	OutputDir string  `json:"outputDir"`
+	CS2Path   string  `json:"cs2Path"`
+	Pre       float64 `json:"pre"`
+	Post      float64 `json:"post"`
+	MultiGap  float64 `json:"multiGap"`
+	MergeGap  float64 `json:"mergeGap"`
+	// HUD: "pov" (igual ao jogo), "clean" (só killfeed+crosshair), "none".
+	HudPreset string `json:"hudPreset"`
+	Killfeed  bool   `json:"killfeed"`
+	Xray      bool   `json:"xray"`
+	// Vídeo.
+	Width   int    `json:"width"`
+	Height  int    `json:"height"`
+	FPS     int    `json:"fps"`
+	Quality string `json:"quality"` // leve|equilibrada|alta|maxima
+	Encoder string `json:"encoder"` // x264|nvenc|amf|qsv
+	// DisplayMode: "fullscreen" | "windowed" | "borderless".
+	DisplayMode string `json:"displayMode"`
+	Concat      bool   `json:"concat"` // gerar também vídeo único no batch
+}
+
+type ToolStatus struct {
+	Name      string `json:"name"`
+	Installed bool   `json:"installed"`
+	Path      string `json:"path"`
+	Version   string `json:"version"`
+	Detail    string `json:"detail"`
+}
+
+type SetupStatus struct {
+	CS2      ToolStatus `json:"cs2"`
+	HLAE     ToolStatus `json:"hlae"`
+	FFmpeg   ToolStatus `json:"ffmpeg"`
+	DataDir  string     `json:"dataDir"`
+	ToolsDir string     `json:"toolsDir"`
+}
+
+type AppState struct {
+	Library  []LibraryEntry `json:"library"`
+	Settings Settings       `json:"settings"`
+	Setup    SetupStatus    `json:"setup"`
+	Jobs     []Job          `json:"jobs"`
+}
+
+type SequenceResult struct {
+	Sequences     []sequences.Sequence `json:"sequences"`
+	TotalSeconds  float64              `json:"totalSeconds"`
+	PlayerName    string               `json:"playerName"`
+	PlayerSteamID string               `json:"playerSteamId"`
+}
+
+type RenderRequest struct {
+	DemoID         string             `json:"demoId"`
+	PlayerSteamID  string             `json:"playerSteamId"`
+	PlayerName     string             `json:"playerName"`
+	PlayerEntityID int                `json:"playerEntityId"`
+	Sequence       sequences.Sequence `json:"sequence"`
+}
+
+type BatchRenderRequest struct {
+	DemoID         string               `json:"demoId"`
+	PlayerSteamID  string               `json:"playerSteamId"`
+	PlayerName     string               `json:"playerName"`
+	PlayerEntityID int                  `json:"playerEntityId"`
+	Sequences      []sequences.Sequence `json:"sequences"`
+	Concat         bool                 `json:"concat"`
+}
+
+// SequenceFilter selects rounds / minimum kills when generating clips.
+// Empty Rounds means all rounds.
+type SequenceFilter struct {
+	Rounds           []int `json:"rounds"`
+	MinKillsPerRound int   `json:"minKillsPerRound"`
+	MinKillsPerClip  int   `json:"minKillsPerClip"`
+}
+
+type Job struct {
+	ID        string   `json:"id"`
+	Title     string   `json:"title"`
+	Status    string   `json:"status"` // queued|preparing|recording|encoding|done|error|cancelled
+	Progress  int      `json:"progress"`
+	Output    string   `json:"output"`
+	Error     string   `json:"error"`
+	Logs      []string `json:"logs"`
+	CreatedAt string   `json:"createdAt"`
+	BatchID   string   `json:"batchId"`
+	Index     int      `json:"index"` // 1-based position inside the batch
+	Total     int      `json:"total"` // clips in the batch
+}
+
+// DownloadProgress is emitted as "setup:progress" during tool downloads.
+type DownloadProgress struct {
+	Tool           string  `json:"tool"`
+	Downloaded     int64   `json:"downloaded"`
+	Total          int64   `json:"total"` // -1/0 when the server does not report it
+	Percent        float64 `json:"percent"`
+	BytesPerSecond float64 `json:"bytesPerSecond"`
+	Attempt        int     `json:"attempt"`
+	MaxAttempts    int     `json:"maxAttempts"`
+}

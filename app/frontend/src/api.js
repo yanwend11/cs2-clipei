@@ -1,0 +1,77 @@
+// Bridge to the Go backend (Wails bindings). When running in a plain
+// browser for development, falls back to synthetic sample data so the
+// layout can be checked — that data never ships in the desktop app,
+// where window.go is always present.
+const backend = () => window.go?.main?.App
+
+export const isDesktop = () => Boolean(backend())
+
+const sampleState = {
+  library: [],
+  settings: { outputDir: '', cs2Path: '', pre: 5, post: 3, multiGap: 8, mergeGap: 2, hudPreset: 'pov', killfeed: true, xray: false, width: 1920, height: 1080, fps: 60, quality: 'equilibrada', encoder: 'x264', displayMode: 'fullscreen', concat: true },
+  setup: {
+    cs2: { name: 'Counter-Strike 2', installed: false, path: '', version: '', detail: '' },
+    hlae: { name: 'HLAE', installed: false, path: '', version: '2.193.2', detail: '' },
+    ffmpeg: { name: 'FFmpeg', installed: false, path: '', version: '9.1', detail: '' },
+    dataDir: '', toolsDir: '',
+  },
+  jobs: [],
+}
+
+export async function getState() {
+  if (!isDesktop()) return structuredClone(sampleState)
+  return backend().GetState()
+}
+
+export async function importDemo() {
+  if (!isDesktop()) throw new Error('Importação disponível no app desktop.')
+  return backend().ImportDemoDialog()
+}
+
+export async function removeDemo(id) {
+  if (isDesktop()) await backend().RemoveDemo(id)
+}
+
+export async function generateSequences(demoId, steamId, filter) {
+  if (!isDesktop()) return { playerName: '', playerSteamId: steamId, totalSeconds: 0, sequences: [] }
+  return backend().GenerateSequencesFiltered(demoId, steamId, filter || { rounds: [], minKillsPerRound: 0, minKillsPerClip: 0 })
+}
+
+export async function installTools() {
+  if (!isDesktop()) throw new Error('Setup disponível no app desktop.')
+  return backend().InstallTools()
+}
+
+export async function saveSettings(s) {
+  if (isDesktop()) return backend().SaveSettings(s)
+  return s
+}
+
+export async function chooseOutputDir() {
+  if (!isDesktop()) return sampleState.settings.outputDir
+  return backend().ChooseOutputDir()
+}
+
+export async function chooseCS2Path() {
+  if (!isDesktop()) return sampleState.setup
+  return backend().ChooseCS2Path()
+}
+
+export async function startRender(req) {
+  if (!isDesktop()) throw new Error('Render disponível no app desktop.')
+  return backend().StartRender(req)
+}
+
+export async function startRenderBatch(req) {
+  if (!isDesktop()) throw new Error('Render disponível no app desktop.')
+  return backend().StartRenderBatch(req)
+}
+
+export async function cancelRender(jobId) {
+  if (isDesktop()) await backend().CancelRender(jobId)
+}
+
+export function onEvent(name, cb) {
+  if (window.runtime?.EventsOn) return window.runtime.EventsOn(name, cb)
+  return () => {}
+}

@@ -1,0 +1,476 @@
+import { useEffect, useMemo, useState } from 'react'
+import * as api from './api.js'
+
+const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`
+const fmtMB = (b) => `${(b / 1048576).toFixed(1).replace('.', ',')} MB`
+const fmtSpeed = (bps) => (bps > 0 ? `${(bps / 1048576).toFixed(1).replace('.', ',')} MB/s` : '…')
+const score = (rounds) => {
+  let ct = 0, t = 0
+  for (const r of rounds || []) (r.winner === 'CT' ? ct++ : r.winner === 'T' ? t++ : null)
+  return `${ct}–${t}`
+}
+
+export default function App() {
+  const [view, setView] = useState('biblioteca')
+  const [state, setState] = useState(null)
+  const [selectedId, setSelectedId] = useState(null)
+  const [playerId, setPlayerId] = useState('')
+  const [seqs, setSeqs] = useState([])
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [setupLogs, setSetupLogs] = useState([])
+  const [setupProgress, setSetupProgress] = useState(null)
+  const [setupError, setSetupError] = useState('')
+  const [selectedRounds, setSelectedRounds] = useState([])
+  const [minRoundKills, setMinRoundKills] = useState(0)
+  const [minClipKills, setMinClipKills] = useState(0)
+
+  const refresh = async () => {
+    const s = await api.getState()
+    setState(s)
+    if (!selectedId && s.library.length) setSelectedId(s.library[0].id)
+    return s
+  }
+
+  useEffect(() => {
+    refresh().catch((e) => setError(String(e)))
+    const offJob = api.onEvent('job:changed', (job) => {
+      setState((prev) => {
+        if (!prev) return prev
+        const jobs = prev.jobs.some((j) => j.id === job.id)
+          ? prev.jobs.map((j) => (j.id === job.id ? job : j))
+          : [job, ...prev.jobs]
+        return { ...prev, jobs }
+      })
+    })
+    const offSetup = api.onEvent('setup:log', (line) => setSetupLogs((l) => [...l, line]))
+    const offProgress = api.onEvent('setup:progress', (p) => setSetupProgress(p))
+    const offChanged = api.onEvent('setup:changed', (setup) =>
+      setState((prev) => (prev ? { ...prev, setup } : prev)))
+    return () => { offJob?.(); offSetup?.(); offProgress?.(); offChanged?.() }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const entry = useMemo(
+    () => state?.library.find((e) => e.id === selectedId) || null,
+    [state, selectedId],
+  )
+
+  useEffect(() => {
+    if (entry && !entry.summary.players.some((p) => p.steamId === playerId)) {
+      setPlayerId(entry.summary.players[0]?.steamId || '')
+      setSeqs([])
+    }
+  }, [entry, playerId])
+
+  const run = async (label, fn) => {
+    setBusy(label); setError('')
+    try { return await fn() } catch (e) {
+      const msg = String(e?.message || e)
+      if (!msg.includes('cancelado')) setError(msg)
+    } finally { setBusy('') }
+  }
+
+  const doImport = () => run('import', async () => {
+    const e = await api.importDemo()
+    await refresh()
+    setSelectedId(e.id); setSeqs([]); setSelectedRounds([])
+  })
+
+  const doGenerate = () => run('seq', async () => {
+    const r = await api.generateSequences(entry.id, playerId, {
+      rounds: selectedRounds, minKillsPerRound: minRoundKills, minKillsPerClip: minClipKills,
+    })
+    setSeqs(r.sequences || [])
+  })
+
+  const player = entry?.summary.players.find((p) => p.steamId === playerId)
+  const killsInRound = (n) => entry ? entry.summary.kills.filter(
+    (k) => k.round === n && k.attackerSteamId === playerId && k.attackerSteamId !== k.victimSteamId).length : 0
+  const toggleRound = (n) => setSelectedRounds((r) =>
+    r.includes(n) ? r.filter((x) => x !== n) : [...r, n].sort((a, b) => a - b))
+
+  const doRenderBatch = () => run('render', async () => {
+    await api.startRenderBatch({
+      demoId: entry.id, playerSteamId: playerId, playerName: player?.name || '',
+      playerEntityId: player?.entityId || 0,
+      sequences: enabled, concat: !!state.settings.concat,
+    })
+    setView('fila')
+    await refresh()
+  })
+
+  const doRender = (seq) => run('render', async () => {
+    const player = entry.summary.players.find((p) => p.steamId === playerId)
+    await api.startRender({
+      demoId: entry.id, playerSteamId: playerId,
+      playerName: player?.name || '', playerEntityId: player?.entityId || 0, sequence: seq,
+    })
+    setView('fila')
+    await refresh()
+  })
+
+  const doInstall = async () => {
+    setBusy('setup'); setError(''); setSetupError(''); setSetupLogs([]); setSetupProgress(null)
+    try {
+      const setup = await api.installTools()
+      setState((prev) => ({ ...prev, setup }))
+    } catch (e) {
+      setSetupError(String(e?.message || e))
+    } finally {
+      setBusy(''); setSetupProgress(null)
+    }
+  }
+
+  if (!state) return <div className="loading">Carregando cs2-clipei…</div>
+
+  const enabled = seqs.filter((s) => s.enabled)
+  const totalSec = entry ? enabled.reduce((a, s) => a + (s.endTick - s.startTick) / entry.summary.tickRate, 0) : 0
+  const setupReady = state.setup.cs2.installed && state.setup.hlae.installed && state.setup.ffmpeg.installed
+
+  return (
+    <div className="shell">
+      <aside className="sidebar">
+        <div className="brand"><span className="brand-mark">▶</span> cs2-clipei</div>
+        <nav>
+          {[['biblioteca', 'Biblioteca'], ['downloads', 'Downloads'], ['fila', 'Fila'], ['config', 'Configurações']].map(([id, label]) => (
+            <button key={id} className={view === id ? 'nav active' : 'nav'} onClick={() => setView(id)}>
+              {label}
+              {id === 'fila' && state.jobs.some((j) => ['recording', 'encoding', 'preparing'].includes(j.status)) && <span className="dot" />}
+            </button>
+          ))}
+        </nav>
+        <div className="side-foot">
+          <div className={setupReady ? 'setup-ok' : 'setup-warn'}>
+            {setupReady ? '✓ Pronto para renderizar' : '⚠ Setup incompleto'}
+          </div>
+          <p>Local, sem conta.<br />Só reprodução de demos.</p>
+        </div>
+      </aside>
+
+      <main className="main">
+        {error && <div className="error">{error}</div>}
+
+        {view === 'biblioteca' && (
+          <>
+            <header className="head">
+              <div>
+                <h1>Biblioteca</h1>
+                <p>Importe uma demo, escolha o jogador e gere os clips das kills.</p>
+              </div>
+              <button className="primary" onClick={doImport} disabled={busy === 'import'}>
+                {busy === 'import' ? 'Lendo demo…' : '+ Importar demo (.dem)'}
+              </button>
+            </header>
+
+            {state.library.length === 0 ? (
+              <div className="empty">
+                <h2>Nenhuma demo ainda</h2>
+                <p>Clique em “Importar demo” e selecione um arquivo <code>.dem</code> do CS2.</p>
+              </div>
+            ) : (
+              <div className="grid">
+                <section className="card list">
+                  {state.library.map((e) => (
+                    <button key={e.id} className={e.id === selectedId ? 'demo active' : 'demo'}
+                      onClick={() => { setSelectedId(e.id); setSeqs([]); setSelectedRounds([]) }}>
+                      <strong>{e.summary.map || 'mapa desconhecido'}</strong>
+                      <span>{score(e.summary.rounds)} · {e.summary.rounds.length} rounds · {fmtTime(e.summary.durationTicks / e.summary.tickRate)}</span>
+                      <small>{e.name}</small>
+                    </button>
+                  ))}
+                </section>
+
+                {entry && (
+                  <section className="card detail">
+                    <div className="detail-head">
+                      <div>
+                        <h2>{entry.summary.map}</h2>
+                        <p>Placar {score(entry.summary.rounds)} · {entry.summary.rounds.length} rounds · {entry.summary.kills.length} kills · tick rate {entry.summary.tickRate}</p>
+                      </div>
+                      <button className="ghost" onClick={() => run('remove', async () => { await api.removeDemo(entry.id); setSelectedId(null); await refresh() })}>
+                        Remover
+                      </button>
+                    </div>
+
+                    <h3>Jogador</h3>
+                    <div className="players">
+                      {entry.summary.players.map((p) => (
+                        <button key={p.steamId} className={p.steamId === playerId ? 'player active' : 'player'}
+                          onClick={() => { setPlayerId(p.steamId); setSeqs([]); setSelectedRounds([]) }}>
+                          <span className={`team ${p.team}`}>{p.team || '—'}</span>
+                          <strong>{p.name}</strong>
+                          <span>{p.kills}/{p.deaths}</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    <h3>Rounds</h3>
+                    <p className="muted small-text">Selecione os rounds (nenhum = todos). O número é suas kills no round.</p>
+                    <div className="rounds">
+                      {entry.summary.rounds.map((r) => (
+                        <button key={r.number} title={`Round ${r.number}: ${killsInRound(r.number)} kills`}
+                          className={selectedRounds.includes(r.number) ? 'round active' : 'round'}
+                          onClick={() => toggleRound(r.number)}>
+                          R{r.number}<small>{killsInRound(r.number)}k</small>
+                        </button>
+                      ))}
+                    </div>
+                    <div className="row">
+                      <button className="ghost" onClick={() => setSelectedRounds([])}>Todos os rounds</button>
+                      <label className="inline-field">Mín. kills no round
+                        <select value={minRoundKills} onChange={(e) => setMinRoundKills(Number(e.target.value))}>
+                          {[0, 1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n === 0 ? 'qualquer' : n}</option>)}
+                        </select>
+                      </label>
+                      <label className="inline-field">Mín. kills no clipe
+                        <select value={minClipKills} onChange={(e) => setMinClipKills(Number(e.target.value))}>
+                          {[0, 1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n === 0 ? 'qualquer' : n}</option>)}
+                        </select>
+                      </label>
+                    </div>
+
+                    <div className="row">
+                      <button className="primary" onClick={doGenerate} disabled={busy === 'seq' || !playerId}>
+                        {busy === 'seq' ? 'Gerando…' : 'Gerar clips'}
+                      </button>
+                      {seqs.length > 0 && (
+                        <span className="muted">{enabled.length} de {seqs.length} clips · {fmtTime(totalSec)} no total</span>
+                      )}
+                      {enabled.length > 0 && (
+                        <>
+                          <button className="primary" onClick={doRenderBatch} disabled={busy === 'render'}>
+                            Renderizar selecionados ({enabled.length})
+                          </button>
+                          <label className="inline-field">
+                            <input type="checkbox" checked={!!state.settings.concat}
+                              onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, concat: e.target.checked } }))} />
+                            vídeo único ao final
+                          </label>
+                        </>
+                      )}
+                    </div>
+
+                    {seqs.length > 0 && (
+                      <div className="seqs">
+                        {seqs.map((s, i) => (
+                          <div key={s.id} className={s.enabled ? 'seq' : 'seq off'}>
+                            <label>
+                              <input type="checkbox" checked={s.enabled}
+                                onChange={() => setSeqs(seqs.map((x, j) => j === i ? { ...x, enabled: !x.enabled } : x))} />
+                              <strong>{s.type === 'multi-kill' ? `Multi-kill ×${s.events.length}` : 'Kill'}</strong>
+                              <span className="muted">round {s.round} · {s.events.length} kill{s.events.length > 1 ? 's' : ''}</span>
+                            </label>
+                            <span className="muted">
+                              {fmtTime(s.startTick / entry.summary.tickRate)} · {((s.endTick - s.startTick) / entry.summary.tickRate).toFixed(1)}s
+                            </span>
+                            <button className="small" disabled={!s.enabled || busy === 'render'} onClick={() => doRender(s)}>
+                              Renderizar
+                            </button>
+                          </div>
+                        ))}
+                        <p className="warn">⚠ O render abre o CS2 via HLAE apenas para reproduzir a demo (modo <code>-insecure</code>). Nunca entre em partida assim.</p>
+                      </div>
+                    )}
+                  </section>
+                )}
+              </div>
+            )}
+          </>
+        )}
+
+        {view === 'downloads' && (
+          <>
+            <header className="head"><div><h1>Downloads</h1><p>Baixar demos direto da Valve e da FACEIT.</p></div></header>
+            <div className="empty">
+              <h2>Em breve</h2>
+              <p>Downloads por share code da Valve e pela API da FACEIT ainda não estão implementados nesta versão. Por enquanto, baixe a demo e importe o arquivo <code>.dem</code> na Biblioteca.</p>
+            </div>
+          </>
+        )}
+
+        {view === 'fila' && (
+          <>
+            <header className="head"><div><h1>Fila de render</h1><p>Gravação no CS2 e encode para MP4 ({state.settings.width}×{state.settings.height}@{state.settings.fps}). Um clipe por vez, em sequência.</p></div></header>
+            {state.jobs.length === 0 ? (
+              <div className="empty"><h2>Nenhum render ainda</h2><p>Gere os clips na Biblioteca e clique em “Renderizar”.</p></div>
+            ) : state.jobs.map((j) => (
+              <section key={j.id} className="card job">
+                <div className="row between">
+                  <strong>{j.title}</strong>
+                  <span className={`status ${j.status}`}>{{
+                    queued: 'Na fila', preparing: 'Preparando', recording: 'Gravando no CS2',
+                    encoding: 'Encodando', done: 'Pronto', error: 'Erro', cancelled: 'Cancelado',
+                  }[j.status] || j.status}</span>
+                </div>
+                <div className="bar"><div style={{ width: `${j.progress}%` }} /></div>
+                {j.output && <p className="muted">Saída: {j.output}</p>}
+                {j.error && <p className="error-inline">{j.error}</p>}
+                {['recording', 'encoding', 'preparing', 'queued'].includes(j.status) && (
+                  <button className="ghost" onClick={() => api.cancelRender(j.id)}>Cancelar</button>
+                )}
+                {j.logs?.length > 0 && <pre className="logs">{j.logs.join('\n')}</pre>}
+              </section>
+            ))}
+          </>
+        )}
+
+        {view === 'config' && (
+          <>
+            <header className="head"><div><h1>Configurações</h1><p>Setup das ferramentas e preferências dos clips.</p></div></header>
+
+            <section className="card">
+              <h2>Setup</h2>
+              {[state.setup.cs2, state.setup.hlae, state.setup.ffmpeg].map((t) => (
+                <div key={t.name} className="tool">
+                  <span className={t.installed ? 'ok' : 'missing'}>{t.installed ? '✓' : '○'}</span>
+                  <div>
+                    <strong>{t.name}{t.version ? ` ${t.version}` : ''}</strong>
+                    <p className="muted">{t.installed ? t.path : t.detail}</p>
+                  </div>
+                </div>
+              ))}
+              <div className="row">
+                <button className="primary" onClick={doInstall} disabled={busy === 'setup'}>
+                  {busy === 'setup' ? 'Instalando…' : setupError ? 'Tentar de novo' : 'Instalar / atualizar HLAE + FFmpeg'}
+                </button>
+                <button className="ghost" onClick={() => run('cs2', async () => {
+                  const setup = await api.chooseCS2Path()
+                  setState((prev) => ({ ...prev, setup }))
+                })}>Apontar cs2.exe manualmente</button>
+              </div>
+              <p className="muted">Downloads só acontecem ao clicar no botão, das fontes oficiais, com SHA-256 conferido, numa pasta própria do app (sem administrador). Se a conexão travar, o app tenta de novo sozinho (até 3 vezes).</p>
+              {busy === 'setup' && setupProgress && (
+                <div className="dl-progress">
+                  <div className="row between">
+                    <strong>Baixando {setupProgress.tool}…</strong>
+                    <span className="muted">
+                      {fmtMB(setupProgress.downloaded)}{setupProgress.total > 0 ? ` de ${fmtMB(setupProgress.total)}` : ''}
+                      {setupProgress.total > 0 ? ` · ${setupProgress.percent.toFixed(0)}%` : ''}
+                      {` · ${fmtSpeed(setupProgress.bytesPerSecond)}`}
+                      {setupProgress.attempt > 1 ? ` · tentativa ${setupProgress.attempt}/${setupProgress.maxAttempts}` : ''}
+                    </span>
+                  </div>
+                  <div className="bar"><div style={{ width: `${setupProgress.total > 0 ? Math.min(100, setupProgress.percent) : 0}%` }} /></div>
+                </div>
+              )}
+              {setupError && <p className="error-inline">Não consegui concluir o setup: {setupError} Confira sua conexão e clique em “Tentar de novo” — o que já foi instalado é mantido.</p>}
+              {setupLogs.length > 0 && <pre className="logs">{setupLogs.join('\n')}</pre>}
+            </section>
+
+            <section className="card">
+              <h2>Vídeo e HUD</h2>
+              <div className="nums">
+                <label className="field">Resolução
+                  <select value={['1280x720','1920x1080','2560x1440','3840x2160'].includes(`${state.settings.width}x${state.settings.height}`) ? `${state.settings.width}x${state.settings.height}` : 'custom'}
+                    onChange={(e) => { if (e.target.value === 'custom') return
+                      const [w, h] = e.target.value.split('x').map(Number)
+                      setState((prev) => ({ ...prev, settings: { ...prev.settings, width: w, height: h } })) }}>
+                    <option value="1280x720">720p (1280×720)</option>
+                    <option value="1920x1080">1080p (1920×1080)</option>
+                    <option value="2560x1440">1440p (2560×1440)</option>
+                    <option value="3840x2160">4K (3840×2160)</option>
+                    <option value="custom">Personalizada…</option>
+                  </select>
+                </label>
+                <label className="field">Largura personalizada
+                  <input type="number" min="320" max="7680" step="2" value={state.settings.width}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, width: Number(e.target.value) } }))} />
+                </label>
+                <label className="field">Altura personalizada
+                  <input type="number" min="240" max="4320" step="2" value={state.settings.height}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, height: Number(e.target.value) } }))} />
+                </label>
+                <label className="field">Modo de exibição do CS2
+                  <select value={state.settings.displayMode || 'fullscreen'}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, displayMode: e.target.value } }))}>
+                    <option value="fullscreen">Tela cheia</option>
+                    <option value="windowed">Janela</option>
+                    <option value="borderless">Janela sem bordas</option>
+                  </select>
+                </label>
+                <label className="field">FPS de gravação
+                  <select value={state.settings.fps}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, fps: Number(e.target.value) } }))}>
+                    {[30, 60, 120, 240].map((n) => <option key={n} value={n}>{n} fps</option>)}
+                  </select>
+                </label>
+                <label className="field">Qualidade
+                  <select value={state.settings.quality}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, quality: e.target.value } }))}>
+                    <option value="leve">Leve (arquivo menor)</option>
+                    <option value="equilibrada">Equilibrada</option>
+                    <option value="alta">Alta</option>
+                    <option value="maxima">Máxima</option>
+                  </select>
+                </label>
+                <label className="field">Encoder
+                  <select value={state.settings.encoder}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, encoder: e.target.value } }))}>
+                    <option value="x264">x264 (CPU, sempre funciona)</option>
+                    <option value="nvenc">NVENC (NVIDIA)</option>
+                    <option value="amf">AMF (AMD)</option>
+                    <option value="qsv">Quick Sync (Intel)</option>
+                  </select>
+                </label>
+                <label className="field">HUD do clipe
+                  <select value={state.settings.hudPreset}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, hudPreset: e.target.value } }))}>
+                    <option value="pov">POV — igual ao jogo</option>
+                    <option value="clean">Limpa — só killfeed e mira</option>
+                    <option value="none">Sem HUD</option>
+                  </select>
+                </label>
+                <label className="field">X-ray dos jogadores
+                  <select value={state.settings.xray ? '1' : '0'}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, xray: e.target.value === '1' } }))}>
+                    <option value="0">Desligado (igual ao POV)</option>
+                    <option value="1">Ligado</option>
+                  </select>
+                </label>
+                <label className="field">Killfeed
+                  <select value={state.settings.killfeed ? '1' : '0'}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, killfeed: e.target.value === '1' } }))}>
+                    <option value="1">Mostrar (igual ao POV)</option>
+                    <option value="0">Ocultar</option>
+                  </select>
+                </label>
+              </div>
+              <p className="muted">Resolução personalizada: largura/altura livres (ajustadas para números pares ao salvar). Modo janela grava na resolução escolhida sem tomar a tela toda. FPS/resolução maiores = arquivo e tempo de render maiores. Encoder de GPU só funciona se sua placa suportar; na dúvida, x264. Salve para aplicar.</p>
+              <button className="primary" onClick={() => run('save', async () => {
+                const s = await api.saveSettings(state.settings)
+                setState((prev) => ({ ...prev, settings: s }))
+              })}>Salvar vídeo/HUD</button>
+            </section>
+
+            <section className="card">
+              <h2>Clips e saída</h2>
+              <label className="field">Pasta de saída
+                <div className="row">
+                  <input readOnly value={state.settings.outputDir} />
+                  <button className="ghost" onClick={() => run('out', async () => {
+                    const dir = await api.chooseOutputDir()
+                    setState((prev) => ({ ...prev, settings: { ...prev.settings, outputDir: dir } }))
+                  })}>Escolher…</button>
+                </div>
+              </label>
+              <div className="nums">
+                {[['pre', 'Segundos antes da kill'], ['post', 'Segundos depois'], ['multiGap', 'Multi-kill até (s)'], ['mergeGap', 'Fundir clips a menos de (s)']].map(([key, label]) => (
+                  <label key={key} className="field">{label}
+                    <input type="number" step="0.5" min="0" value={state.settings[key]}
+                      onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, [key]: Number(e.target.value) } }))} />
+                  </label>
+                ))}
+              </div>
+              <button className="primary" onClick={() => run('save', async () => {
+                const s = await api.saveSettings(state.settings)
+                setState((prev) => ({ ...prev, settings: s }))
+              })}>Salvar</button>
+              <p className="muted">Dados do app: {state.setup.dataDir || '—'}<br />Ferramentas: {state.setup.toolsDir || '—'}</p>
+            </section>
+          </>
+        )}
+      </main>
+    </div>
+  )
+}
