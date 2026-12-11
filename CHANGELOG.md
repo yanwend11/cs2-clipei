@@ -5,6 +5,27 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.23.0] - 2026-12-11
+
+### Adicionado
+
+- **Captura automática da gravação** (Configurações → Sobre →
+  "Gravar tela durante a renderização (para vídeo)", desligada
+  por padrão): com a opção ligada, a renderização grava a tela
+  do lançamento do CS2 até o fim da sessão (FFmpeg gdigrab,
+  15 fps, largura máxima de 1280px, sem áudio — custo modesto
+  para não disputar com a gravação do HLAE) e gera, numa pasta
+  `capturas-video-<data>` na pasta de saída, o vídeo bruto
+  (`07-gravacao-tela.mp4`), o timelapse acelerado de 4–16x para
+  caber em ~12s com carimbo da velocidade
+  (`08-gravacao-timelapse-Nx.mp4`) e uma cópia do clip final
+  (`09-clip-final.mp4`) — a cena "clica → CS2 grava sozinho →
+  clip pronto" do vídeo de apresentação, junto das capturas de
+  tela da v0.21.0. Aviso claro na interface de que a tela inteira
+  será gravada; nada é enviado automaticamente, os arquivos
+  ficam só na pasta local, e falha na captura vira aviso no
+  `job.log` sem derrubar a renderização.
+
 ## [0.22.0] - 2026-12-11
 
 ### Alterado

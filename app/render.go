@@ -1453,6 +1453,23 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		pluginLogAt = pluginLogOffset()
 		a.jobLog(jobs[0], fmt.Sprintf("Plugin POV experimental LIGADO (%s): %s (SHA-256 %s). Modo seguro: a DLL carrega e loga, sem chamar interfaces do jogo nem registrar comando (registro via ICvar deu AV e travou o jogo na 0.2.1); HUD nao muda.", povPluginVersion, path, hash))
 	}
+	// Captura automática da gravação (v0.23.0): com o toggle
+	// ligado, grava a tela do lançamento do CS2 até o fim da
+	// sessão para o vídeo de apresentação. Falha aqui é só aviso —
+	// o render segue igual. O defer garante parar em qualquer
+	// caminho de saída; o timelapse é gerado após finalizar os
+	// clips, junto da cópia do clip final.
+	var screenCap *screenCapture
+	if s.RecordScreenCapture {
+		sc, err := startScreenCapture(s.OutputDir)
+		if err != nil {
+			a.jobLog(jobs[0], "Captura de tela LIGADA, mas não iniciou ("+err.Error()+"); renderizando sem captura.")
+		} else {
+			screenCap = sc
+			defer screenCap.stop()
+			a.jobLog(jobs[0], fmt.Sprintf("Captura de tela LIGADA: gravando a tela a %d fps (largura máx. %dpx, sem áudio) em %s para o vídeo de apresentação. Nada sai do PC sozinho.", screenCaptureFPS, screenCaptureMaxWidth, sc.rawPath))
+		}
+	}
 	args := hlaeArgs(hookDLL, pluginDLL, st.CS2.Path, plan.CfgRoot, s)
 	a.jobLog(jobs[0], fmt.Sprintf("Lançando CS2 via HLAE uma única vez para %d clip(s) (somente demo, -insecure)…", len(plan.Sequences)))
 	// The HLAE loader normally exits right after injecting, but run
@@ -1671,6 +1688,12 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		a.jobLog(jobs[0], "Plugin POV em modo seguro (0.2.3): comando cs2clipei_pov nao registrado de proposito — o registro via ICvar deu access violation deterministico e travou o jogo na 0.2.1; sem mecanismo comprovado, a DLL nao chama interfaces do jogo. Render segue com o preset POV sem plugin.")
 	}
 
+	// A sessão do CS2 acabou: para a captura de tela aqui para o
+	// vídeo mostrar a gravação, não a espera da finalização.
+	if screenCap != nil {
+		screenCap.stop()
+	}
+
 	// Finalize each clip; failures are per-clip, finished ones kept.
 	for i, seq := range plan.Sequences {
 		job := jobBySeq[seq.ID]
@@ -1703,6 +1726,19 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 			a.setJobStatus(job, "done", 100)
 		}
 		a.writeJobLog(job)
+	}
+	// Captura de tela: timelapse + cópia do primeiro clip que
+	// finalizou, na pasta de capturas. Erro aqui é só aviso no log.
+	if screenCap != nil {
+		clipFinal := ""
+		for i, seq := range plan.Sequences {
+			if jobBySeq[seq.ID].Status == "done" {
+				clipFinal = plan.OutputPaths[i]
+				break
+			}
+		}
+		a.finishScreenCapture(ctx, jobs[0], screenCap, clipFinal)
+		a.writeJobLog(jobs[0])
 	}
 	// The raw takes are NOT deleted here: when any clip failed they
 	// are the primary evidence of what HLAE wrote, and even on success

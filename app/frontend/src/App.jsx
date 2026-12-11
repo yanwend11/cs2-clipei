@@ -1873,6 +1873,28 @@ export default function App() {
                 </button>
                 {captureBusy && <span className="muted capture-status">Não feche o app…</span>}
               </div>
+              <h3>Gravação automática dos clips</h3>
+              <p className="muted">Com a opção ligada, a próxima renderização grava a sua tela
+                enquanto o CS2 abre e grava os clips sozinho. Ao final, uma pasta de capturas
+                na pasta de saída recebe o vídeo acelerado (timelapse) e uma cópia do clip
+                pronto — a cena principal do vídeo de apresentação. A gravação é só local,
+                nada é enviado, e se a captura falhar a renderização continua normalmente.
+                Custo: captura a 15 fps com largura máxima de 1280px, para não atrapalhar
+                a gravação do HLAE.</p>
+              <label className="inline-field">
+                <input type="checkbox" checked={!!state.settings.recordScreenCapture}
+                  onChange={async (e) => {
+                    const next = { ...state.settings, recordScreenCapture: e.target.checked }
+                    setState((prev) => ({ ...prev, settings: next }))
+                    const s = await api.saveSettings(next)
+                    setState((prev) => ({ ...prev, settings: s }))
+                  }} />
+                Gravar tela durante a renderização (para vídeo)
+              </label>
+              {!!state.settings.recordScreenCapture && (
+                <p className="warn">A tela inteira será gravada durante a próxima renderização,
+                  do lançamento do CS2 até o fim da sessão. Feche o que não quer mostrar no vídeo.</p>
+              )}
               {captureResult && (
                 <div>
                   <p className="muted">

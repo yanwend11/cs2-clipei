@@ -177,6 +177,12 @@ type Settings struct {
 	// nossa embutida.
 	YoutubeClientID     string `json:"youtubeClientId"`
 	YoutubeClientSecret string `json:"youtubeClientSecret"`
+	// RecordScreenCapture (v0.23.0): grava a tela durante a sessão
+	// de render para o vídeo de apresentação (CS2 abrindo e
+	// gravando sozinho) e gera timelapse + cópia do clip final numa
+	// pasta de capturas local. Desligado por padrão; nada sai do PC
+	// sozinho e falha na captura nunca derruba o render.
+	RecordScreenCapture bool `json:"recordScreenCapture"`
 }
 
 // SkinSlot é uma troca de skin escolhida num slot visual
