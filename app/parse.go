@@ -79,7 +79,7 @@ func parseDemo(path string) (DemoSummary, error) {
 		kills = nil
 		currentRound = 0
 		for _, pl := range players {
-			pl.Kills, pl.Deaths = 0, 0
+			pl.Kills, pl.Deaths, pl.Assists = 0, 0, 0
 		}
 	})
 	p.RegisterEventHandler(func(events.RoundStart) {
@@ -110,6 +110,12 @@ func parseDemo(path string) (DemoSummary, error) {
 		if victim != nil {
 			k.VictimSteamID = victim.SteamID
 			victim.Deaths++
+		}
+		if assister := ensure(e.Assister); assister != nil &&
+			(killer == nil || assister.SteamID != killer.SteamID) {
+			k.AssisterSteamID = assister.SteamID
+			k.AssistedFlash = e.AssistedFlash
+			assister.Assists++
 		}
 		// Posições para o mapa de kills: pawn do atacante e da vítima
 		// neste tick. Vítima pode já estar morta no evento — o pawn

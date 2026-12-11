@@ -9,6 +9,7 @@ type Player struct {
 	Team     string `json:"team"`
 	Kills    int    `json:"kills"`
 	Deaths   int    `json:"deaths"`
+	Assists  int    `json:"assists"`
 }
 
 type Round struct {
@@ -23,6 +24,8 @@ type Kill struct {
 	AttackerSteamID string `json:"attackerSteamId"`
 	VictimSteamID   string `json:"victimSteamId"`
 	Weapon          string `json:"weapon"`
+	AssisterSteamID string `json:"assisterSteamId"`
+	AssistedFlash   bool   `json:"assistedFlash"`
 	Headshot        bool   `json:"headshot"`
 	Round           int    `json:"round"`
 	// Posições no mundo (unidades do jogo) no tick da kill, para o

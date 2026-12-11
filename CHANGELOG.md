@@ -5,6 +5,26 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.12.0] - 2026-12-11
+
+### Adicionado
+
+- **Biblioteca visual — momentos de kill** (referência de layout
+  enviada pelo Yan, design próprio): demos importadas com
+  miniatura do mapa (radar lido da instalação do CS2 em runtime,
+  sem redistribuir asset), jogadores em cards com K/D/A (parse
+  agora captura assist e assist de flash por kill), e a seção de
+  momentos com as kills do jogador agrupadas por round à
+  esquerda — tempo do round, atacante + assist, ícone da arma,
+  selo de headshot, vítima colorida por time — e o radar à
+  direita com os marcadores de TODAS as kills do round em foco,
+  destaque da selecionada e clique sincronizado nos dois
+  sentidos. Filtro "só do jogador" ligado por padrão (inclui
+  assists do jogador); desligado lista todas. Seleção de
+  rounds/clips para renderizar integrada na mesma tela, como
+  antes. Summaries antigos sem assist continuam importáveis
+  (reimportar preenche).
+
 ## [0.11.0] - 2026-12-11
 
 ### Adicionado
