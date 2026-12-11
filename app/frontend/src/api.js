@@ -87,6 +87,11 @@ export async function listFaceitMatches(nickname, apiKey) {
   return backend().ListFaceitMatches(nickname, apiKey)
 }
 
+export async function getFaceitMatchStats(matchId, nickname, apiKey) {
+  if (!isDesktop()) throw new Error('FACEIT disponível no app desktop.')
+  return backend().GetFaceitMatchStats(matchId, nickname, apiKey)
+}
+
 export async function openFaceitMatch(url) {
   if (isDesktop()) return backend().OpenFaceitMatch(url)
 }

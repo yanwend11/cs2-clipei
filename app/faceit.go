@@ -63,6 +63,37 @@ type FaceitMatch struct {
 	PlayerFaction string `json:"playerFaction"`
 }
 
+// FaceitPlayerStats: linha de um jogador nas estatísticas da
+// partida (Data API /matches/{id}/stats). Campos que a API não
+// trouxer ficam zerados e a UI omite.
+type FaceitPlayerStats struct {
+	Nickname  string  `json:"nickname"`
+	Kills     int     `json:"kills"`
+	Deaths    int     `json:"deaths"`
+	Assists   int     `json:"assists"`
+	ADR       float64 `json:"adr"`
+	HSPercent float64 `json:"hsPercent"`
+	MVPs      int     `json:"mvps"`
+	IsPlayer  bool    `json:"isPlayer"`
+}
+
+type FaceitTeamStats struct {
+	Name    string              `json:"name"`
+	Players []FaceitPlayerStats `json:"players"`
+}
+
+// FaceitMatchStats alimenta o "ver mais estatísticas" do card de
+// Downloads, sem mudar o layout aprovado do card.
+type FaceitMatchStats struct {
+	MatchID    string             `json:"matchId"`
+	Map        string             `json:"map"`
+	Score      string             `json:"score"`
+	FirstHalf  string             `json:"firstHalf"`
+	SecondHalf string             `json:"secondHalf"`
+	Player     *FaceitPlayerStats `json:"player,omitempty"`
+	Teams      []FaceitTeamStats  `json:"teams"`
+}
+
 type FaceitListResult struct {
 	Nickname string        `json:"nickname"`
 	Matches  []FaceitMatch `json:"matches"`
@@ -78,13 +109,13 @@ type faceitPlayerResp struct {
 
 type faceitHistoryResp struct {
 	Items []struct {
-		MatchID    string `json:"match_id"`
-		Status     string `json:"status"`
-		StartedAt  int64  `json:"started_at"`
-		FinishedAt int64  `json:"finished_at"`
-		FaceitURL  string `json:"faceit_url"`
+		MatchID    string                    `json:"match_id"`
+		Status     string                    `json:"status"`
+		StartedAt  int64                     `json:"started_at"`
+		FinishedAt int64                     `json:"finished_at"`
+		FaceitURL  string                    `json:"faceit_url"`
 		Teams      map[string]faceitTeamResp `json:"teams"`
-		Results struct {
+		Results    struct {
 			Winner string         `json:"winner"`
 			Score  map[string]int `json:"score"`
 		} `json:"results"`
@@ -103,7 +134,7 @@ type faceitMatchResp struct {
 			Pick []string `json:"pick"`
 		} `json:"map"`
 	} `json:"voting"`
-	Teams map[string]faceitTeamResp `json:"teams"`
+	Teams   map[string]faceitTeamResp `json:"teams"`
 	Results struct {
 		Winner string         `json:"winner"`
 		Score  map[string]int `json:"score"`
@@ -158,13 +189,14 @@ func playerFaction(teams map[string]faceitTeamResp, playerID string) string {
 
 type faceitStatsResp struct {
 	Rounds []struct {
-		Teams []struct {
-			Players []struct {
-				PlayerID    string `json:"player_id"`
-				PlayerStats struct {
-					Kills  string `json:"Kills"`
-					Deaths string `json:"Deaths"`
-				} `json:"player_stats"`
+		RoundStats map[string]string `json:"round_stats"`
+		Teams      []struct {
+			TeamID    string            `json:"team_id"`
+			TeamStats map[string]string `json:"team_stats"`
+			Players   []struct {
+				PlayerID    string            `json:"player_id"`
+				Nickname    string            `json:"nickname"`
+				PlayerStats map[string]string `json:"player_stats"`
 			} `json:"players"`
 		} `json:"teams"`
 	} `json:"rounds"`
@@ -173,17 +205,19 @@ type faceitStatsResp struct {
 // --- cache local (lista + detalhes + importadas) ---
 
 type faceitCache struct {
-	Nickname  string                 `json:"nickname"`
-	FetchedAt int64                  `json:"fetchedAt"`
-	Matches   []FaceitMatch          `json:"matches"`
-	Imported  map[string]string      `json:"imported"` // matchId -> demoPath
-	Details   map[string]FaceitMatch `json:"details"`  // matchId -> detalhe (mapa/demo)
+	Nickname  string                      `json:"nickname"`
+	FetchedAt int64                       `json:"fetchedAt"`
+	Matches   []FaceitMatch               `json:"matches"`
+	Imported  map[string]string           `json:"imported"` // matchId -> demoPath
+	Details   map[string]FaceitMatch      `json:"details"`  // matchId -> detalhe (mapa/demo)
+	Stats     map[string]FaceitMatchStats `json:"stats"`    // matchId -> estatísticas (imutáveis)
 }
 
 func faceitCachePath() string { return filepath.Join(dataDir(), "faceit-cache.json") }
 
 func loadFaceitCache() faceitCache {
-	c := faceitCache{Imported: map[string]string{}, Details: map[string]FaceitMatch{}}
+	c := faceitCache{Imported: map[string]string{}, Details: map[string]FaceitMatch{},
+		Stats: map[string]FaceitMatchStats{}}
 	if b, err := os.ReadFile(faceitCachePath()); err == nil {
 		_ = json.Unmarshal(b, &c)
 	}
@@ -192,6 +226,9 @@ func loadFaceitCache() faceitCache {
 	}
 	if c.Details == nil {
 		c.Details = map[string]FaceitMatch{}
+	}
+	if c.Stats == nil {
+		c.Stats = map[string]FaceitMatchStats{}
 	}
 	return c
 }
@@ -295,7 +332,7 @@ func (a *App) ListFaceitMatches(nickname, apiKey string) (FaceitListResult, erro
 			MatchID: it.MatchID, Status: it.Status,
 			StartedAt: it.StartedAt, FinishedAt: it.FinishedAt,
 			FaceitURL: it.FaceitURL, Winner: it.Results.Winner,
-			Score: faceitScore(it.Results.Score),
+			Score:  faceitScore(it.Results.Score),
 			Score1: it.Results.Score["faction1"], Score2: it.Results.Score["faction2"],
 			Team1: it.Teams["faction1"].displayName(), Team2: it.Teams["faction2"].displayName(),
 			PlayerFaction: playerFaction(it.Teams, player.PlayerID),
@@ -372,19 +409,148 @@ func (a *App) ListFaceitMatches(nickname, apiKey string) (FaceitListResult, erro
 	return FaceitListResult{Nickname: player.Nickname, Matches: matches}, nil
 }
 
+func faceitStatInt(stats map[string]string, keys ...string) int {
+	for _, k := range keys {
+		if v, ok := stats[k]; ok {
+			var n int
+			if _, err := fmt.Sscanf(v, "%d", &n); err == nil {
+				return n
+			}
+		}
+	}
+	return 0
+}
+
+func faceitStatFloat(stats map[string]string, keys ...string) float64 {
+	for _, k := range keys {
+		if v, ok := stats[k]; ok {
+			var f float64
+			if _, err := fmt.Sscanf(strings.TrimSuffix(v, "%"), "%g", &f); err == nil {
+				return f
+			}
+		}
+	}
+	return 0
+}
+
 func faceitPlayerKD(stats faceitStatsResp, playerID string) (kills, deaths int) {
 	for _, r := range stats.Rounds {
 		for _, t := range r.Teams {
 			for _, p := range t.Players {
 				if p.PlayerID == playerID {
-					fmt.Sscanf(p.PlayerStats.Kills, "%d", &kills)
-					fmt.Sscanf(p.PlayerStats.Deaths, "%d", &deaths)
-					return kills, deaths
+					return faceitStatInt(p.PlayerStats, "Kills"),
+						faceitStatInt(p.PlayerStats, "Deaths")
 				}
 			}
 		}
 	}
 	return 0, 0
+}
+
+// parseFaceitStats converte a resposta de /matches/{id}/stats.
+// teamNames/faction vêm do cache da lista (nome do time do jogador
+// e do adversário); sem eles, usa o nome que vier nas stats ou
+// omite. Jogadores ordenados por kills.
+func parseFaceitStats(matchID string, stats faceitStatsResp, playerID, myTeam, otherTeam string) FaceitMatchStats {
+	out := FaceitMatchStats{MatchID: matchID, Teams: []FaceitTeamStats{}}
+	if len(stats.Rounds) == 0 {
+		return out
+	}
+	r := stats.Rounds[0]
+	out.Map = r.RoundStats["Map"]
+	out.Score = r.RoundStats["Score"]
+	out.FirstHalf = r.RoundStats["First Half Score"]
+	out.SecondHalf = r.RoundStats["Second Half Score"]
+	for _, t := range r.Teams {
+		team := FaceitTeamStats{Name: t.TeamStats["Team"], Players: []FaceitPlayerStats{}}
+		mine := false
+		for _, p := range t.Players {
+			ps := FaceitPlayerStats{
+				Nickname:  p.Nickname,
+				Kills:     faceitStatInt(p.PlayerStats, "Kills"),
+				Deaths:    faceitStatInt(p.PlayerStats, "Deaths"),
+				Assists:   faceitStatInt(p.PlayerStats, "Assists"),
+				ADR:       faceitStatFloat(p.PlayerStats, "ADR", "Average Damage per Round"),
+				HSPercent: faceitStatFloat(p.PlayerStats, "Headshots %", "Headshot %"),
+				MVPs:      faceitStatInt(p.PlayerStats, "MVPs"),
+				IsPlayer:  p.PlayerID == playerID && playerID != "",
+			}
+			if ps.IsPlayer {
+				mine = true
+				cp := ps
+				out.Player = &cp
+			}
+			team.Players = append(team.Players, ps)
+		}
+		sort.Slice(team.Players, func(i, j int) bool {
+			return team.Players[i].Kills > team.Players[j].Kills
+		})
+		if team.Name == "" {
+			if mine {
+				team.Name = myTeam
+			} else {
+				team.Name = otherTeam
+			}
+		}
+		// Time do jogador primeiro.
+		if mine {
+			out.Teams = append([]FaceitTeamStats{team}, out.Teams...)
+		} else {
+			out.Teams = append(out.Teams, team)
+		}
+	}
+	return out
+}
+
+// GetFaceitMatchStats busca (ou lê do cache) as estatísticas
+// completas de uma partida para o "ver mais estatísticas" dos
+// Downloads. Stats de partida encerrada não mudam: cache local
+// por match_id evita repetir a chamada.
+func (a *App) GetFaceitMatchStats(matchID, nickname, apiKey string) (FaceitMatchStats, error) {
+	matchID = strings.TrimSpace(matchID)
+	nickname = strings.TrimSpace(nickname)
+	apiKey = strings.TrimSpace(apiKey)
+	if matchID == "" {
+		return FaceitMatchStats{}, fmt.Errorf("partida não informada")
+	}
+	cache := loadFaceitCache()
+	if st, ok := cache.Stats[matchID]; ok && len(st.Teams) > 0 {
+		return st, nil
+	}
+	if apiKey == "" {
+		return FaceitMatchStats{}, fmt.Errorf("informe sua API key client-side da FACEIT (grátis no Developer Portal)")
+	}
+	playerID := ""
+	if nickname != "" {
+		var player faceitPlayerResp
+		if err := faceitGet(apiKey, "/players?nickname="+url.QueryEscape(nickname)+"&game=cs2", &player); err == nil {
+			playerID = player.PlayerID
+		}
+	}
+	var stats faceitStatsResp
+	if err := faceitGet(apiKey, "/matches/"+url.PathEscape(matchID)+"/stats", &stats); err != nil {
+		return FaceitMatchStats{}, err
+	}
+	// Nomes dos times a partir da lista em cache, quando houver.
+	myTeam, otherTeam := "", ""
+	for _, m := range cache.Matches {
+		if m.MatchID != matchID {
+			continue
+		}
+		if m.PlayerFaction == "faction2" {
+			myTeam, otherTeam = m.Team2, m.Team1
+		} else {
+			myTeam, otherTeam = m.Team1, m.Team2
+		}
+		break
+	}
+	out := parseFaceitStats(matchID, stats, playerID, myTeam, otherTeam)
+	if len(out.Teams) == 0 {
+		return out, fmt.Errorf("estatísticas ainda não disponíveis para esta partida")
+	}
+	cache.Stats[matchID] = out
+	saveFaceitCache(cache)
+	return out, nil
 }
 
 // OpenFaceitMatch abre a sala da partida no navegador padrão para o

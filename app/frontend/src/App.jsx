@@ -407,6 +407,10 @@ function FaceitPanel({ settings, onSettings, onImported }) {
   const [err, setErr] = useState('')
   const [pasteUrl, setPasteUrl] = useState('')
   const [watching, setWatching] = useState('')
+  const [statsOpen, setStatsOpen] = useState('')
+  const [statsById, setStatsById] = useState({})
+  const [statsBusy, setStatsBusy] = useState('')
+  const [statsErr, setStatsErr] = useState({})
 
   useEffect(() => {
     const off = api.onEvent('faceit:progress', (p) => {
@@ -442,6 +446,19 @@ function FaceitPanel({ settings, onSettings, onImported }) {
     } catch (e) {
       setErr(String(e?.message || e)); setWatching('')
     }
+  }
+
+  const toggleStats = async (m) => {
+    if (statsOpen === m.matchId) { setStatsOpen(''); return }
+    setStatsOpen(m.matchId)
+    if (statsById[m.matchId]) return
+    setStatsBusy(m.matchId)
+    try {
+      const st = await api.getFaceitMatchStats(m.matchId, settings.faceitNickname || '', settings.faceitApiKey || '')
+      setStatsById((prev) => ({ ...prev, [m.matchId]: st }))
+    } catch (e) {
+      setStatsErr((prev) => ({ ...prev, [m.matchId]: String(e?.message || e) }))
+    } finally { setStatsBusy('') }
   }
 
   const stateLabel = {
@@ -520,11 +537,61 @@ function FaceitPanel({ settings, onSettings, onImported }) {
                 )}
                 <div className="match-foot">
                   {(m.kills || m.deaths) ? <span className="kd-chip">K/D <strong>{m.kills}/{m.deaths}</strong></span> : <span />}
+                  <button className="ghost match-stats-btn" title="Ver mais estatísticas da partida" aria-expanded={statsOpen === m.matchId}
+                    onClick={() => toggleStats(m)}>
+                    {statsOpen === m.matchId ? 'Ocultar' : '📊 Stats'}
+                  </button>
                   <button className="primary match-download" disabled={m.demoState === 'expired' || m.demoState === 'imported' || watching === m.matchId}
                     onClick={() => download(m)}>
                     {m.demoState === 'imported' ? '✓ Na Biblioteca' : watching === m.matchId ? 'Aguardando…' : '⬇ Baixar demo'}
                   </button>
                 </div>
+                {statsOpen === m.matchId && (
+                  <div className="match-stats">
+                    {statsBusy === m.matchId && <p className="muted small-text">Buscando estatísticas…</p>}
+                    {statsErr[m.matchId] && <p className="error-inline small-text">{statsErr[m.matchId]}</p>}
+                    {statsById[m.matchId] && (() => {
+                      const st = statsById[m.matchId]
+                      const pl = st.player
+                      return (
+                        <>
+                          {(st.firstHalf || st.secondHalf) && (
+                            <p className="match-halves">
+                              {st.firstHalf && <span>1º tempo <strong>{st.firstHalf}</strong></span>}
+                              {st.secondHalf && <span>2º tempo <strong>{st.secondHalf}</strong></span>}
+                            </p>
+                          )}
+                          {pl && (
+                            <div className="stat-chips">
+                              <span className="kd-chip">K/D/A <strong>{pl.kills}/{pl.deaths}/{pl.assists}</strong></span>
+                              {pl.adr > 0 && <span className="kd-chip">ADR <strong>{pl.adr.toFixed(0)}</strong></span>}
+                              {pl.hsPercent > 0 && <span className="kd-chip">HS <strong>{pl.hsPercent.toFixed(0)}%</strong></span>}
+                              {pl.mvps > 0 && <span className="kd-chip">MVP <strong>{pl.mvps}</strong></span>}
+                            </div>
+                          )}
+                          {(st.teams || []).map((t, ti) => (
+                            <div key={ti} className="stat-team">
+                              {t.name && <p className="stat-team-name">{t.name}</p>}
+                              <table className="stat-table">
+                                <thead><tr><th>Jogador</th><th>K</th><th>D</th><th>A</th><th>ADR</th><th>HS%</th></tr></thead>
+                                <tbody>
+                                  {(t.players || []).map((pp, pi) => (
+                                    <tr key={pi} className={pp.isPlayer ? 'me' : ''}>
+                                      <td>{pp.nickname}</td>
+                                      <td>{pp.kills}</td><td>{pp.deaths}</td><td>{pp.assists}</td>
+                                      <td>{pp.adr > 0 ? pp.adr.toFixed(0) : '—'}</td>
+                                      <td>{pp.hsPercent > 0 ? `${pp.hsPercent.toFixed(0)}%` : '—'}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          ))}
+                        </>
+                      )
+                    })()}
+                  </div>
+                )}
               </div>
             </article>
             )
@@ -564,6 +631,8 @@ export default function App() {
   const [minRoundKills, setMinRoundKills] = useState(0)
   const [minClipKills, setMinClipKills] = useState(0)
   const [skinCatalog, setSkinCatalog] = useState([])
+  const [killMapOpen, setKillMapOpen] = useState(false)
+  const [roundFocus, setRoundFocus] = useState(0)
 
   const refresh = async () => {
     const s = await api.getState()
@@ -738,13 +807,12 @@ export default function App() {
               <div className="grid">
                 <section className="card list">
                   {state.library.map((e) => (
-                    <button key={e.id} className={e.id === selectedId ? 'demo active' : 'demo'}
-                      onClick={() => { setSelectedId(e.id); setSeqs([]); setSelectedRounds([]) }}>
+                    <button key={e.id} className={e.id === selectedId ? 'demo active' : 'demo'} title={e.name}
+                      onClick={() => { setSelectedId(e.id); setSeqs([]); setSelectedRounds([]); setRoundFocus(0) }}>
                       <MapThumb map={e.summary.map} />
                       <span className="demo-meta">
-                        <strong>{e.summary.map || 'mapa desconhecido'}</strong>
-                        <span>{score(e.summary.rounds)} · {e.summary.rounds.length} rounds · {fmtTime(e.summary.durationTicks / e.summary.tickRate)}</span>
-                        <small>{e.name}</small>
+                        <strong>{prettyMap(e.summary.map)}</strong>
+                        <span>{score(e.summary.rounds)} · {e.summary.rounds.length} rounds</span>
                       </span>
                     </button>
                   ))}
@@ -753,73 +821,119 @@ export default function App() {
                 {entry && (
                   <section className="card detail">
                     <div className="detail-head">
-                      <div>
-                        <h2>{entry.summary.map}</h2>
-                        <div className="detail-score">{score(entry.summary.rounds)}</div>
-                        <p>{entry.summary.rounds.length} rounds · {entry.summary.kills.length} kills · tick rate {entry.summary.tickRate}</p>
+                      <div className="detail-title">
+                        <h2>{prettyMap(entry.summary.map)}</h2>
+                        <span className="detail-score">{score(entry.summary.rounds)}</span>
+                        <span className="muted">{entry.summary.rounds.length} rounds · {entry.summary.kills.length} kills</span>
                       </div>
-                      <button className="ghost" onClick={() => run('remove', async () => { await api.removeDemo(entry.id); setSelectedId(null); await refresh() })}>
+                      <button className="ghost small" onClick={() => run('remove', async () => { await api.removeDemo(entry.id); setSelectedId(null); await refresh() })}>
                         Remover
                       </button>
                     </div>
 
-                    <h3>👥 Jogador <span className="muted small-text">K/D/A</span></h3>
-                    <div className="players">
-                      {entry.summary.players.map((p) => (
-                        <button key={p.steamId} className={p.steamId === playerId ? 'player active' : 'player'}
-                          onClick={() => { setPlayerId(p.steamId); setSeqs([]); setSelectedRounds([]) }}>
-                          <span className={`team ${p.team}`}>{p.team || '—'}</span>
-                          <strong>{p.name}</strong>
-                          <span className="kda" title="Kills / Mortes / Assists">{p.kills}/{p.deaths}/{p.assists || 0}</span>
-                        </button>
-                      ))}
+                    <h3>👥 Jogador <span className="muted small-text">clique para escolher · K/D/A</span></h3>
+                    <div className="teams-grid">
+                      {[['CT', 'Contraterroristas'], ['T', 'Terroristas']].map(([team, label]) => {
+                        const members = entry.summary.players.filter((p) => p.team === team)
+                        if (!members.length) return null
+                        return (
+                          <div key={team} className={`team-group ${team.toLowerCase()}`}>
+                            <p className="team-group-head">
+                              <span className={`team ${team}`}>{team}</span> {label}
+                            </p>
+                            {members.map((p) => (
+                              <button key={p.steamId} className={p.steamId === playerId ? 'player-row active' : 'player-row'}
+                                onClick={() => { setPlayerId(p.steamId); setSeqs([]); setSelectedRounds([]); setRoundFocus(0) }}>
+                                <strong>{p.name}</strong>
+                                <span className="kda" title="Kills / Mortes / Assists">{p.kills}/{p.deaths}/{p.assists || 0}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )
+                      })}
+                      {entry.summary.players.some((p) => p.team !== 'CT' && p.team !== 'T') && (
+                        <div className="team-group">
+                          <p className="team-group-head">Sem time</p>
+                          {entry.summary.players.filter((p) => p.team !== 'CT' && p.team !== 'T').map((p) => (
+                            <button key={p.steamId} className={p.steamId === playerId ? 'player-row active' : 'player-row'}
+                              onClick={() => { setPlayerId(p.steamId); setSeqs([]); setSelectedRounds([]); setRoundFocus(0) }}>
+                              <strong>{p.name}</strong>
+                              <span className="kda" title="Kills / Mortes / Assists">{p.kills}/{p.deaths}/{p.assists || 0}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
-                    <h3>🏆 Rounds</h3>
-                    <p className="muted small-text">Clique para selecionar (nenhum = todos). Ícones = suas kills no round.</p>
-                    <div className="round-cards">
+                    <div className="rounds-head">
+                      <h3>🏆 Rounds</h3>
+                      <span className="rounds-summary">
+                        {selectedRounds.length === 0
+                          ? 'todos os rounds'
+                          : `${selectedRounds.length} selecionado${selectedRounds.length > 1 ? 's' : ''}`}
+                      </span>
+                      <span className="rounds-filters">
+                        <label className="inline-field">Mín. kills/round
+                          <select value={minRoundKills} onChange={(e) => setMinRoundKills(Number(e.target.value))}>
+                            {[0, 1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n === 0 ? 'qualquer' : n}</option>)}
+                          </select>
+                        </label>
+                        <label className="inline-field">Mín. kills/clipe
+                          <select value={minClipKills} onChange={(e) => setMinClipKills(Number(e.target.value))}>
+                            {[0, 1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n === 0 ? 'qualquer' : n}</option>)}
+                          </select>
+                        </label>
+                        {selectedRounds.length > 0 && (
+                          <button className="small" onClick={() => setSelectedRounds([])}>Limpar</button>
+                        )}
+                      </span>
+                    </div>
+                    <p className="muted small-text rounds-hint">
+                      Clique nos rounds para filtrar os clips (nenhum = todos). Pontos = suas kills; vermelho = headshot.
+                    </p>
+                    <div className="round-timeline" role="group" aria-label="Selecionar rounds">
                       {entry.summary.rounds.map((r) => {
                         const mine = playerKillsInRound(r.number)
                         return (
                           <button key={r.number}
-                            title={`Round ${r.number} · placar ${scoreAt(r.number)} · vencedor ${r.winner || '?'} · ${mine.length} kills suas`}
-                            className={`round-card${selectedRounds.includes(r.number) ? ' active' : ''} winner-${(r.winner || '').toLowerCase()}`}
-                            onClick={() => toggleRound(r.number)}>
-                            <span className="round-card-top">
-                              <strong>R{r.number}</strong>
-                              <span className="round-score">{scoreAt(r.number)}</span>
-                              <span className={`team ${r.winner}`}>{r.winner || '—'}</span>
-                            </span>
-                            <span className="round-kills">
-                              {mine.length === 0
-                                ? <span className="muted small-text">sem kills</span>
-                                : mine.slice(0, 5).map((k, i) => (
-                                  <span key={i} className="round-kill" title={`${k.weapon}${k.headshot ? ' · headshot' : ''}`}>
-                                    <WeaponIcon icons={weaponIcons} weapon={k.weapon} size={30} />
-                                    {k.headshot && <i className="hs-dot" />}
-                                  </span>
-                                ))}
-                              {mine.length > 5 && <span className="muted small-text">+{mine.length - 5}</span>}
+                            title={`Round ${r.number} · placar ${scoreAt(r.number)} · vencedor ${r.winner || '—'} · ${mine.length} kills suas${mine.length ? `: ${mine.map((k) => k.weapon + (k.headshot ? ' (HS)' : '')).join(', ')}` : ''}`}
+                            aria-pressed={selectedRounds.includes(r.number)}
+                            className={`round-seg winner-${(r.winner || '').toLowerCase()}${selectedRounds.includes(r.number) ? ' active' : ''}${roundFocus === r.number ? ' focus' : ''}`}
+                            onMouseEnter={() => setRoundFocus(r.number)}
+                            onFocus={() => setRoundFocus(r.number)}
+                            onClick={() => { toggleRound(r.number); setRoundFocus(r.number) }}>
+                            <span className="round-seg-num">{r.number}</span>
+                            <span className="round-seg-pips">
+                              {mine.slice(0, 5).map((k, i) => (
+                                <i key={i} className={k.headshot ? 'pip hs' : 'pip'} />
+                              ))}
+                              {mine.length > 5 && <span className="pip-more">+</span>}
                             </span>
                           </button>
                         )
                       })}
                     </div>
-                    <div className="row">
-                      <button className="ghost" onClick={() => setSelectedRounds([])}>Todos os rounds</button>
-                      <label className="inline-field">Mín. kills no round
-                        <select value={minRoundKills} onChange={(e) => setMinRoundKills(Number(e.target.value))}>
-                          {[0, 1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n === 0 ? 'qualquer' : n}</option>)}
-                        </select>
-                      </label>
-                      <label className="inline-field">Mín. kills no clipe
-                        <select value={minClipKills} onChange={(e) => setMinClipKills(Number(e.target.value))}>
-                          {[0, 1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n === 0 ? 'qualquer' : n}</option>)}
-                        </select>
-                      </label>
-                    </div>
-
-                    <KillMap key={entry.id} entry={entry} playerId={playerId} selectedRounds={selectedRounds} />
+                    {(() => {
+                      const r = entry.summary.rounds.find((x) => x.number === roundFocus)
+                      if (!r) return <p className="round-detail muted">Passe o mouse ou clique num round para ver placar e suas kills.</p>
+                      const mine = playerKillsInRound(r.number)
+                      return (
+                        <p className="round-detail">
+                          <strong>Round {r.number}</strong>
+                          <span className="round-detail-score">{scoreAt(r.number)}</span>
+                          {r.winner && <span className={`team ${r.winner}`}>{r.winner}</span>}
+                          {mine.length === 0
+                            ? <span className="muted">sem kills suas</span>
+                            : mine.map((k, i) => (
+                              <span key={i} className="round-detail-kill" title={`${k.weapon}${k.headshot ? ' · headshot' : ''}`}>
+                                <WeaponIcon icons={weaponIcons} weapon={k.weapon} size={36} />
+                                {k.headshot && <i className="hs-dot" />}
+                              </span>
+                            ))}
+                          <span className="muted">{selectedRounds.includes(r.number) ? '· selecionado' : ''}</span>
+                        </p>
+                      )
+                    })()}
 
                     <div className="row">
                       <button className="primary" onClick={doGenerate} disabled={busy === 'seq' || !playerId}>
@@ -862,6 +976,15 @@ export default function App() {
                         ))}
                         <p className="warn">⚠ O render abre o CS2 via HLAE apenas para reproduzir a demo (modo <code>-insecure</code>). Nunca entre em partida assim.</p>
                       </div>
+                    )}
+
+                    <button className="ghost killmap-toggle" aria-expanded={killMapOpen}
+                      onClick={() => setKillMapOpen((v) => !v)}>
+                      🎯 Momentos de kill {killMapOpen ? '▴' : '▾'}
+                      <span className="muted"> radar com onde cada kill aconteceu</span>
+                    </button>
+                    {killMapOpen && (
+                      <KillMap key={entry.id} entry={entry} playerId={playerId} selectedRounds={selectedRounds} />
                     )}
                   </section>
                 )}

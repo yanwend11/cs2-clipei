@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -169,5 +170,74 @@ func TestIsDemoArchive(t *testing.T) {
 		if got := isDemoArchive(name); got != want {
 			t.Errorf("isDemoArchive(%q) = %v, want %v", name, got, want)
 		}
+	}
+}
+
+func TestFaceitMatchStatsParsing(t *testing.T) {
+	statsJSON := `{"rounds":[{"round_stats":{"Map":"de_mirage","Score":"13 / 9",
+		"First Half Score":"7 / 5","Second Half Score":"6 / 4"},
+		"teams":[
+		 {"team_id":"t2","players":[
+		   {"player_id":"p9","nickname":"Rival","player_stats":{"Kills":"17","Deaths":"15","Assists":"4","ADR":"72.5","Headshots %":"44","MVPs":"2"}}]},
+		 {"team_id":"t1","players":[
+		   {"player_id":"p2","nickname":"Colega","player_stats":{"Kills":"18","Deaths":"15","Assists":"5","ADR":"79.1","Headshots %":"48","MVPs":"3"}},
+		   {"player_id":"p1","nickname":"JogadorTeste","player_stats":{"Kills":"21","Deaths":"14","Assists":"6","ADR":"88.4","Headshots %":"52","MVPs":"4"}}]}
+		]}]}`
+	var resp faceitStatsResp
+	if err := json.Unmarshal([]byte(statsJSON), &resp); err != nil {
+		t.Fatal(err)
+	}
+	out := parseFaceitStats("m1", resp, "p1", "Time A", "Time B")
+	if out.Map != "de_mirage" || out.Score != "13 / 9" || out.FirstHalf != "7 / 5" || out.SecondHalf != "6 / 4" {
+		t.Errorf("round stats inesperadas: %+v", out)
+	}
+	if out.Player == nil || out.Player.Kills != 21 || out.Player.Deaths != 14 ||
+		out.Player.Assists != 6 || out.Player.ADR != 88.4 || out.Player.HSPercent != 52 || out.Player.MVPs != 4 {
+		t.Errorf("stats do jogador inesperadas: %+v", out.Player)
+	}
+	// Time do jogador primeiro, com nome da lista; jogadores por kills.
+	if len(out.Teams) != 2 || out.Teams[0].Name != "Time A" || out.Teams[1].Name != "Time B" {
+		t.Fatalf("times inesperados: %+v", out.Teams)
+	}
+	if out.Teams[0].Players[0].Nickname != "JogadorTeste" || !out.Teams[0].Players[0].IsPlayer {
+		t.Errorf("ordenação/destaque inesperados: %+v", out.Teams[0].Players)
+	}
+	// Sem rounds = sem stats (UI mostra erro claro, sem "?" ).
+	if empty := parseFaceitStats("mX", faceitStatsResp{}, "p1", "", ""); len(empty.Teams) != 0 {
+		t.Errorf("stats vazias deveriam ter 0 times: %+v", empty)
+	}
+}
+
+func TestFaceitMatchStatsCache(t *testing.T) {
+	calls := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("/players", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"player_id":"p1","nickname":"JogadorTeste"}`)
+	})
+	mux.HandleFunc("/matches/m1/stats", func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		fmt.Fprint(w, `{"rounds":[{"round_stats":{"Map":"de_mirage","Score":"13 / 9"},
+			"teams":[{"players":[{"player_id":"p1","nickname":"JogadorTeste",
+			"player_stats":{"Kills":"21","Deaths":"14","Assists":"6","ADR":"88.4","Headshots %":"52"}}]}]}]}`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	old := faceitAPIBase
+	faceitAPIBase = srv.URL
+	defer func() { faceitAPIBase = old }()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	app := &App{store: loadStore()}
+	for i := 0; i < 2; i++ {
+		out, err := app.GetFaceitMatchStats("m1", "JogadorTeste", "test-key")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.Player == nil || out.Player.Kills != 21 {
+			t.Fatalf("stats inesperadas: %+v", out)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("stats buscadas %d vezes, want 1 (cache)", calls)
 	}
 }

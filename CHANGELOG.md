@@ -5,6 +5,29 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.17.0] - 2026-12-11
+
+### Alterado
+
+- **Biblioteca menos poluída**: o essencial primeiro (demo, placar,
+  jogador, gerar clips) e detalhes sob demanda. Jogadores separados
+  em dois grupos claros, **CT** (azul) e **T** (amarelo), com K/D/A.
+  Os blocos de rounds saíram: a seleção virou uma **timeline
+  compacta** de uma linha só — número do round, cor do vencedor e
+  pontos das suas kills (vermelho = headshot); passar o mouse ou
+  clicar mostra placar acumulado e os ícones das armas do round.
+  Filtros de mínimo de kills ficam na mesma linha do título.
+  **Momentos de kill** (radar) agora abre sob demanda, recolhido
+  por padrão. Nenhuma funcionalidade removida.
+
+### Adicionado
+
+- **Estatísticas da partida nos Downloads**: botão **Stats** em cada
+  card da FACEIT expande, sem mudar o layout aprovado, placar por
+  tempo, seus K/D/A, ADR, HS% e MVPs e a tabela dos dois times
+  (jogadores ordenados por kills, sua linha destacada). Dados da
+  Data API oficial com a sua chave, com cache local por partida.
+
 ## [0.16.0] - 2026-12-11
 
 ### Alterado
