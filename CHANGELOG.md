@@ -31,9 +31,12 @@ e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
 ### Adicionado
 
-- **CI no GitHub Actions**: a cada push, `go vet`/`go test` (Linux
-  e Windows), staticcheck, govulncheck e gitleaks rodam
-  automaticamente no repositório.
+- **CI no GitHub Actions** (`.github/workflows/ci.yml`): a cada
+  push, `go vet`/`go test` (Linux e Windows), staticcheck,
+  govulncheck e gitleaks. A publicação do workflow exige a
+  permissão "workflows" do GitHub App, que a integração atual não
+  tem — o arquivo está pronto para ser adicionado pelo dono do
+  repositório.
 
 ## [0.19.1] - 2026-12-11
 
