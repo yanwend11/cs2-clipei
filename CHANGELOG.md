@@ -5,6 +5,28 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.16.0] - 2026-12-11
+
+### Alterado
+
+- **Redesenho das telas** guiado pela skill **frontend-design**
+  oficial da Anthropic (Apache-2.0, incorporada com atribuição à
+  skill de design do projeto): identidade tirada do próprio CS2 —
+  placar grande como conteúdo na Biblioteca, geometria afiada com
+  canto cortado na ação primária, grade de mapa sutil no fundo,
+  seleção por barra laranja, títulos com régua laranja e rótulos
+  de seção em caixa de frase. Saem o visual genérico de cards
+  idênticos arredondados com sombra suave e gradiente decorativo.
+  Biblioteca, Downloads, Fila e Configurações seguem a mesma
+  linguagem; barra de progresso listrada e status com fundo
+  semântico na Fila; respeito a `prefers-reduced-motion`.
+  Nenhuma opção removida, nenhum padrão ou fluxo alterado.
+
+### Corrigido
+
+- **Setup nas Configurações**: nome/versão da ferramenta aparecia
+  colado na direita da linha; agora fica junto do indicador.
+
 ## [0.15.0] - 2026-12-11
 
 ### Adicionado

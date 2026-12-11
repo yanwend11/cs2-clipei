@@ -290,3 +290,74 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .kd-chip strong { color: var(--text); }
 .match-download { padding: 10px 16px; }
 .match-download:disabled { background: var(--panel); color: var(--muted); }
+
+/* v0.16.0: redesenho guiado pela skill frontend-design oficial da
+   Anthropic (ver custom skill cs2_clipei_design). Identidade do
+   assunto: placar/scoreboard, radar, cores CT/T. Sem kit genérico:
+   nada de cards idênticos arredondados com sombra suave e gradiente
+   decorativo — geometria afiada, canto cortado na ação primária,
+   número grande como conteúdo, chrome quieto ao redor da imagem. */
+:root { --bg:#0b0d12; --panel:#12161f; --panel2:#171d29; --line:#232b3d; }
+body { background:
+  linear-gradient(rgba(125,180,255,.025) 1px, transparent 1px),
+  linear-gradient(90deg, rgba(125,180,255,.025) 1px, transparent 1px),
+  var(--bg);
+  background-size: 44px 44px, 44px 44px, auto; }
+::selection { background: rgba(255,122,26,.4); }
+.sidebar { background:#0e1119; width:224px; padding:24px 14px; }
+.brand { display:flex; align-items:center; gap:10px; font-size:20px; letter-spacing:-.2px; }
+.brand-mark { display:inline-flex; align-items:center; justify-content:center;
+  width:30px; height:30px; background:var(--accent); color:#1a0e02; font-size:13px;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%); }
+.nav { border-radius:8px; font-weight:600; padding:11px 12px; }
+.nav.active { background:rgba(255,122,26,.13); box-shadow:inset 3px 0 0 var(--accent); }
+.main { padding:32px 40px; }
+.head { margin-bottom:24px; }
+.head h1 { font-size:34px; font-weight:800; letter-spacing:-.6px; line-height:1.05;
+  border-left:4px solid var(--accent); padding-left:14px; }
+.head p { padding-left:18px; margin-top:7px; font-size:14.5px; }
+h2 { font-size:19px; letter-spacing:-.2px; }
+h3 { text-transform:none; letter-spacing:0; color:var(--text); font-size:15px;
+  display:flex; align-items:center; gap:8px; }
+h3::before { content:''; width:8px; height:8px; background:var(--accent); flex:none;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%); }
+.card { border-radius:10px; box-shadow:none; padding:22px; }
+.primary { background:var(--accent); border-radius:6px; padding:12px 20px;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%); }
+.primary:hover:not(:disabled) { background:var(--accent2); filter:none; }
+.ghost, .small { border-radius:8px; }
+.ghost:hover { border-color:rgba(255,122,26,.6); }
+input, select, textarea { border-radius:8px !important; }
+.form-grid input, .field input, .inline-field select, .field select,
+.skin-search, .skin-nums input { background:#0e121b; }
+.empty { border-radius:10px; padding:52px 44px; }
+.empty h2 { font-size:22px; }
+.error { border-radius:8px; border-left:4px solid var(--err); }
+.demo { border-radius:8px; padding:10px; }
+.demo.active { box-shadow:inset 3px 0 0 var(--accent); border-color:var(--line); }
+.demo-thumb { width:62px; height:62px; border-radius:6px; }
+.detail-score { font-size:40px; font-weight:800; letter-spacing:-1px;
+  font-variant-numeric:tabular-nums; line-height:1; margin:2px 0 4px; }
+.player, .seq, .kill-row, .round-card, .skin-slot, .skin-item,
+.edit-thumb, .killmap-card { border-radius:8px; }
+.player.active, .kill-row.active, .round-card.active, .small.active,
+.edit-thumb.active { box-shadow:inset 3px 0 0 var(--accent); }
+.round-card { border-top-width:3px; }
+.tool > div { flex:1; min-width:0; }
+.tool .ok, .tool .missing { font-size:15px; width:18px; text-align:center; }
+.match-card { border-radius:10px; }
+.match-card:hover { transform:none; }
+.match-thumb-name { font-size:23px; letter-spacing:-.3px; }
+.job .bar, .dl-progress .bar { height:10px; border-radius:3px; }
+.job .bar div, .dl-progress .bar div { background:
+  repeating-linear-gradient(115deg, var(--accent) 0 12px, #e86a10 12px 24px); }
+.status { border-radius:6px; text-transform:none; }
+.status.done { background:rgba(62,207,142,.14); }
+.status.error { background:rgba(255,92,92,.14); }
+.status.recording, .status.encoding, .status.preparing { background:rgba(255,122,26,.15); }
+.logs { border-radius:8px; }
+.killmap { border-radius:8px; }
+.overlay-screen { border-radius:8px; }
+@media (prefers-reduced-motion: reduce) {
+  * { transition:none !important; animation:none !important; }
+}

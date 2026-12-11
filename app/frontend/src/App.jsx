@@ -755,7 +755,8 @@ export default function App() {
                     <div className="detail-head">
                       <div>
                         <h2>{entry.summary.map}</h2>
-                        <p>Placar {score(entry.summary.rounds)} · {entry.summary.rounds.length} rounds · {entry.summary.kills.length} kills · tick rate {entry.summary.tickRate}</p>
+                        <div className="detail-score">{score(entry.summary.rounds)}</div>
+                        <p>{entry.summary.rounds.length} rounds · {entry.summary.kills.length} kills · tick rate {entry.summary.tickRate}</p>
                       </div>
                       <button className="ghost" onClick={() => run('remove', async () => { await api.removeDemo(entry.id); setSelectedId(null); await refresh() })}>
                         Remover
