@@ -42,6 +42,9 @@ func TestHlaeArgsWithPovPlugin(t *testing.T) {
 // pasta de ferramentas tem que produzir arquivo idêntico (e reparar
 // um arquivo divergente).
 func TestEnsurePovPluginExtractsAndVerifies(t *testing.T) {
+	if len(povPluginDLL) == 0 {
+		t.Skip("DLL placeholder vazia (checkout limpo/CI): hash só vale no build real")
+	}
 	if got := sha256Hex(povPluginDLL); got != povPluginSHA256 {
 		t.Fatalf("hash da DLL embutida = %s, pinado = %s (regenere com plugin/build.sh e atualize povPluginSHA256)", got, povPluginSHA256)
 	}
@@ -76,6 +79,9 @@ func TestEnsurePovPluginExtractsAndVerifies(t *testing.T) {
 
 // A evidência de carregamento é lida só do trecho novo do log.
 func TestReadPluginLogSince(t *testing.T) {
+	if len(povPluginDLL) == 0 {
+		t.Skip("DLL placeholder vazia (checkout limpo/CI)")
+	}
 	tmp := t.TempDir()
 	t.Setenv("LOCALAPPDATA", tmp)
 	if _, _, err := ensurePovPlugin(); err != nil {
