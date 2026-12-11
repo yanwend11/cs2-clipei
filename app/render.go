@@ -542,6 +542,35 @@ func consoleLogFresh(plan renderPlan, since time.Time) bool {
 	return false
 }
 
+// consoleLogProgress returns the size of the freshest console.log
+// modified this session (0 if none yet). Startup stall detection
+// (v0.2.2): on 2026-12-11 09:14 CS2 hung "nao respondendo" with
+// console.log stopping at "[Workshop] Requesting subscribed
+// files..." — before our cfg even ran (the working 08:40 session
+// passed that line to Source2Init OK in ~5 s). A live CS2 whose
+// console.log stops growing before recording starts is hung in
+// Steam/Workshop startup, not rendering; report that clearly
+// instead of waiting out the 4-minute record deadline.
+func consoleLogProgress(plan renderPlan, since time.Time) int64 {
+	var best int64
+	var bestMod time.Time
+	for _, c := range consoleLogCandidates(plan) {
+		if st, err := os.Stat(c); err == nil && st.Size() > 0 && !st.ModTime().Before(since.Add(-10*time.Second)) {
+			if st.ModTime().After(bestMod) {
+				best, bestMod = st.Size(), st.ModTime()
+			}
+		}
+	}
+	return best
+}
+
+// startupStalled reports whether CS2 startup has hung: process
+// alive, recording not started, console.log already written this
+// session but not growing for the stall window.
+func startupStalled(now, lastProgress time.Time, sawRecording, alive bool, consoleBytes int64) bool {
+	return alive && !sawRecording && consoleBytes > 0 && now.Sub(lastProgress) > 75*time.Second
+}
+
 // findConsoleLogLine returns the last line containing needle from
 // the freshest console.log candidate modified since the session
 // launched (stale logs from earlier CS2 runs never count), plus
@@ -1223,6 +1252,9 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	clipStartAt := make([]time.Time, len(plan.Sequences))
 	lastGrowth := time.Now()
 	sawAny := false
+	var lastConsoleBytes int64
+	lastConsoleProgress := time.Now()
+	startupStallWarned := false
 	watchdogErr := error(nil)
 	for {
 		if !loaderFinished {
@@ -1342,7 +1374,18 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 				break
 			}
 		}
-		if !sawAny && consoleLogContains(plan, "VConComm failed to listen") {
+		if cb := consoleLogProgress(plan, started); cb != lastConsoleBytes {
+			lastConsoleBytes = cb
+			lastConsoleProgress = time.Now()
+			startupStallWarned = false
+		}
+		if !sawAny && aliveNow > 0 && lastConsoleBytes > 0 && !startupStallWarned && time.Since(lastConsoleProgress) > 30*time.Second {
+			startupStallWarned = true
+			a.jobLog(jobs[0], "CS2 vivo, mas o console.log nao cresce ha 30s e a demo ainda nao carregou — possivel travamento na subida (Steam/Workshop). Aguardando mais um pouco antes de concluir travamento.")
+		}
+		if startupStalled(time.Now(), lastConsoleProgress, sawAny, aliveNow > 0, lastConsoleBytes) {
+			watchdogErr = fmt.Errorf("o CS2 travou na subida (vivo, mas sem progresso no console.log ha mais de 75s, antes de carregar a demo — na sessao de 2026-12-11 09:14 ele parou em [Workshop] Requesting subscribed files); CS2 fechado pelo watchdog. Feche qualquer CS2 residual, abra o CS2 uma vez pela Steam ate o menu (deixa o Workshop/Steam sincronizar), verifique os arquivos do jogo na Steam se repetir, e renderize de novo. Se estava com o Plugin POV ligado, teste tambem com ele desligado. Veja console.log em %s", plan.JobDir)
+		} else if !sawAny && consoleLogContains(plan, "VConComm failed to listen") {
 			watchdogErr = fmt.Errorf("o CS2 não conseguiu abrir a porta %d do VConsole e mostrou um diálogo de erro; CS2 fechado pelo watchdog. Feche o diálogo se ele ainda estiver na tela e renderize de novo. Veja console.log em %s", vconsolePort, plan.JobDir)
 		} else if !sawAny && time.Now().After(recordDeadline) {
 			watchdogErr = fmt.Errorf("a gravação não começou em 4 minutos (seek/spec/record não disparou); CS2 fechado pelo watchdog. Veja console.log em %s", plan.JobDir)

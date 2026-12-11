@@ -135,7 +135,7 @@ func TestFindConsoleLogLinePovResponse(t *testing.T) {
 	dir := t.TempDir()
 	plan := renderPlan{CfgRoot: dir}
 	logPath := filepath.Join(dir, "console.log")
-	content := "linha qualquer\ncs2clipei-pov 0.2.1: estado=off, etapa 2 (comando) - HUD ainda nao muda (registrado)\noutra linha\n"
+	content := "linha qualquer\ncs2clipei-pov 0.2.2: estado=off, etapa 2 (comando) - HUD ainda nao muda (registrado)\noutra linha\n"
 	if err := os.WriteFile(logPath, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yanwend11/cs2-clipei/core/sequences"
 )
@@ -454,5 +455,24 @@ func TestRecordNameRelativeAndNoSpecSpam(t *testing.T) {
 	}
 	if scheduled == 0 {
 		t.Error("HUD must be re-applied after load via mirv_cmd")
+	}
+}
+
+func TestStartupStalled(t *testing.T) {
+	now := time.Now()
+	if !startupStalled(now, now.Add(-80*time.Second), false, true, 1234) {
+		t.Fatal("expected stall: alive, no recording, console.log frozen 80s")
+	}
+	if startupStalled(now, now.Add(-30*time.Second), false, true, 1234) {
+		t.Fatal("30s without growth is slow startup, not a stall yet")
+	}
+	if startupStalled(now, now.Add(-80*time.Second), true, true, 1234) {
+		t.Fatal("recording already started: not a startup stall")
+	}
+	if startupStalled(now, now.Add(-80*time.Second), false, false, 1234) {
+		t.Fatal("no CS2 alive: grace-period path handles it, not stall")
+	}
+	if startupStalled(now, now.Add(-80*time.Second), false, true, 0) {
+		t.Fatal("no console.log yet: bootstrap grace handles it, not stall")
 	}
 }

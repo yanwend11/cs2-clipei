@@ -5,6 +5,34 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.2.2] - 2026-12-11
+
+### Corrigido
+
+- **CS2 travando "não respondendo" na subida sem diagnóstico** — no
+  teste real de 2026-12-11 09:14, o `console.log` parou em
+  `[Workshop] Requesting subscribed files...`, antes de o cfg do
+  cs2-clipei executar (na sessão que funcionou, às 08:40, essa linha
+  levava ao menu/`Source2Init OK` em ~5 s). É um travamento na fase
+  Steam/Workshop da subida, e o app só percebia no watchdog de
+  4 minutos. Agora o monitoramento acompanha o crescimento do
+  `console.log`: 30 s sem progresso gera aviso no `job.log` e 75 s
+  sem progresso (CS2 vivo, gravação não começou) encerra com erro
+  claro e instrução prática — fechar CS2 residual, abrir o CS2 uma
+  vez pela Steam até o menu para o Workshop sincronizar, verificar
+  os arquivos do jogo se repetir e, se o Plugin POV estava ligado,
+  testar com ele desligado.
+- **Plugin POV sem handler de exceção permanente (0.2.2)** — a DLL
+  0.2.1 mantinha um VEH instalado como primeiro handler do processo
+  inteiro, para sempre, tocando estado thread-local em exceções de
+  qualquer thread do jogo/Steam: um vetor plausível de interferência
+  durante a subida. Agora o handler só existe durante cada chamada
+  estrangeira guardada (milissegundos), confere a thread antes de
+  tocar qualquer estado e é removido ao sair. O registro do comando
+  também foi adiado (módulos estáveis por 5 s e ≥15 s desde o
+  carregamento da DLL). A etapa 2 (comando responder no console)
+  continua aguardando validação no PC do Yan.
+
 ## [0.2.1] - 2026-12-11
 
 ### Corrigido

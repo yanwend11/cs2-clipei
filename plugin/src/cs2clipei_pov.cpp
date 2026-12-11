@@ -1,4 +1,4 @@
-// cs2clipei_pov — plugin POV do cs2-clipei (etapa 2: comando, 0.2.1).
+// cs2clipei_pov — plugin POV do cs2-clipei (etapa 2: comando, 0.2.2).
 //
 // Injetado no CS2 como 2o -hookDllPath do HLAE customLoader (depois do
 // AfxHookSource2), somente em reproducao de demo com -insecure.
@@ -15,8 +15,8 @@
 // carregamento: morreu no meio, sem logar etapa nenhuma.
 // Agora:
 //   - so inicializa se o processo for cs2.exe;
-//   - espera tier0+engine2+client carregados e estaveis por 3 s e
-//     pelo menos 8 s desde o carregamento da DLL, sem tocar no
+//   - espera tier0+engine2+client carregados e estaveis por 5 s e
+//     pelo menos 15 s desde o carregamento da DLL, sem tocar no
 //     ICvar nesse periodo (so GetModuleHandle);
 //   - loga CADA etapa imediatamente (arquivo aberto/fechado por
 //     linha = flush), antes e depois de cada chamada estrangeira;
@@ -43,7 +43,7 @@
 
 namespace {
 
-constexpr const char* kVersion = "cs2clipei-pov 0.2.1 (etapa 2: comando)";
+constexpr const char* kVersion = "cs2clipei-pov 0.2.2 (etapa 2: comando)";
 constexpr const char* kInterfaceName = "CS2CLIPEI_POV_001";
 constexpr int kIfaceOk = 0;
 constexpr int kIfaceFailed = 1;
@@ -154,16 +154,26 @@ void LogFmt(const char* fmt, ...) {
 
 // ---- Guarda de excecao (VEH + setjmp) -----------------------------
 // O toolchain Zig/mingw nao tem __try/__except. Um handler vetorizado
-// instalado por nos captura AV/instrucao ilegal NA NOSSA thread
-// enquanto uma chamada estrangeira esta sob guarda e volta via
-// longjmp para o ponto de recuperacao. Fora da guarda, nao tocamos
-// em nada (CONTINUE_SEARCH).
-thread_local std::jmp_buf* g_guard = nullptr;
-thread_local volatile DWORD g_guardCode = 0;
+// captura AV/instrucao ilegal NA NOSSA thread enquanto uma chamada
+// estrangeira esta sob guarda e volta via longjmp para o ponto de
+// recuperacao.
+//
+// 0.2.2: o VEH NAO fica mais instalado permanentemente. Na 0.2.1 ele
+// era o primeiro handler do processo inteiro, para sempre, e tocava
+// thread_local em excecoes de QUALQUER thread do jogo/Steam — um
+// vetor plausivel de interferencia/travamento durante a subida do
+// CS2 (log parou em "[Workshop] Requesting subscribed files...").
+// Agora o handler so existe durante a chamada estrangeira guardada
+// (milissegundos), confere o ID da thread antes de tocar qualquer
+// estado, e e' removido ao sair — inclusive no caminho do longjmp.
+std::jmp_buf g_guardJmp;
+std::atomic<DWORD> g_guardThread{0};
+volatile DWORD g_guardCode = 0;
+void* g_guardVeh = nullptr;
 
 LONG WINAPI GuardHandler(EXCEPTION_POINTERS* info) {
-    if (g_guard == nullptr || info == nullptr ||
-        info->ExceptionRecord == nullptr) {
+    if (GetCurrentThreadId() != g_guardThread.load(std::memory_order_acquire) ||
+        info == nullptr || info->ExceptionRecord == nullptr) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
     DWORD code = info->ExceptionRecord->ExceptionCode;
@@ -174,8 +184,22 @@ LONG WINAPI GuardHandler(EXCEPTION_POINTERS* info) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
     g_guardCode = code;
-    std::longjmp(*g_guard, 1);
+    std::longjmp(g_guardJmp, 1);
     return EXCEPTION_CONTINUE_SEARCH; // inalcancavel
+}
+
+bool GuardBegin() {
+    g_guardThread.store(GetCurrentThreadId(), std::memory_order_release);
+    g_guardVeh = AddVectoredExceptionHandler(1, GuardHandler);
+    return g_guardVeh != nullptr;
+}
+
+void GuardEnd() {
+    if (g_guardVeh != nullptr) {
+        RemoveVectoredExceptionHandler(g_guardVeh);
+        g_guardVeh = nullptr;
+    }
+    g_guardThread.store(0, std::memory_order_release);
 }
 
 // Resultados das chamadas guardadas em globais: locais nao-volateis
@@ -184,67 +208,63 @@ void* g_callPtrResult = nullptr;
 uint64_t g_callU64Result = 0;
 
 bool GuardedCreateInterface(CreateInterfaceFn fn, const char* name) {
-    std::jmp_buf jb;
-    g_guard = &jb;
-    if (setjmp(jb) != 0) {
-        g_guard = nullptr;
+    if (!GuardBegin()) return false;
+    if (setjmp(g_guardJmp) != 0) {
+        GuardEnd();
         LogFmt("EXCECAO 0x%08lx em CreateInterface(\"%s\") — desistindo do registro (fail-closed)",
                static_cast<unsigned long>(g_guardCode), name);
         return false;
     }
     g_callPtrResult = fn(name, nullptr);
-    g_guard = nullptr;
+    GuardEnd();
     return true;
 }
 
 bool GuardedFind(FindConCommandFn fn, void* icvar, const char* name) {
-    std::jmp_buf jb;
-    g_guard = &jb;
-    if (setjmp(jb) != 0) {
-        g_guard = nullptr;
+    if (!GuardBegin()) return false;
+    if (setjmp(g_guardJmp) != 0) {
+        GuardEnd();
         LogFmt("EXCECAO 0x%08lx em FindConCommand(\"%s\") — desistindo do registro (fail-closed)",
                static_cast<unsigned long>(g_guardCode), name);
         return false;
     }
     g_callU64Result = fn(icvar, name, false);
-    g_guard = nullptr;
+    GuardEnd();
     return true;
 }
 
 bool GuardedRegister(RegisterConCommandFn fn, void* icvar,
                      const ConCommandCreation* setup) {
-    std::jmp_buf jb;
-    g_guard = &jb;
-    if (setjmp(jb) != 0) {
-        g_guard = nullptr;
+    if (!GuardBegin()) return false;
+    if (setjmp(g_guardJmp) != 0) {
+        GuardEnd();
         LogFmt("EXCECAO 0x%08lx em RegisterConCommand — desistindo do registro (fail-closed)",
                static_cast<unsigned long>(g_guardCode));
         return false;
     }
     g_callU64Result = fn(icvar, setup, 0);
-    g_guard = nullptr;
+    GuardEnd();
     return true;
 }
 
 bool GuardedMsg(const char* text) {
-    std::jmp_buf jb;
-    g_guard = &jb;
-    if (setjmp(jb) != 0) {
-        g_guard = nullptr;
+    if (!GuardBegin()) return false;
+    if (setjmp(g_guardJmp) != 0) {
+        GuardEnd();
         LogFmt("EXCECAO 0x%08lx em Msg do tier0 — resposta so no log da DLL",
                static_cast<unsigned long>(g_guardCode));
         g_msg = nullptr;
         return false;
     }
     g_msg("%s\n", text);
-    g_guard = nullptr;
+    GuardEnd();
     return true;
 }
 
 void PrintStatus(const char* note) {
     char line[512] = {};
     std::snprintf(line, sizeof(line),
-                  "cs2clipei-pov 0.2.1: estado=%s, etapa 2 (comando) - HUD ainda nao muda%s%s",
+                  "cs2clipei-pov 0.2.2: estado=%s, etapa 2 (comando) - HUD ainda nao muda%s%s",
                   g_enabled.load() ? "on" : "off",
                   note != nullptr ? " " : "",
                   note != nullptr ? note : "");
@@ -353,7 +373,7 @@ bool WaitEngineReady() {
                        static_cast<void*>(tier0), static_cast<void*>(engine2),
                        static_cast<void*>(client));
             }
-            if (now - stableSince >= 3000 && now - start >= 8000) {
+            if (now - stableSince >= 5000 && now - start >= 15000) {
                 LogFmt("init: motor estavel apos %llu ms", now - start);
                 return true;
             }
@@ -463,12 +483,7 @@ DWORD WINAPI InitThread(LPVOID) {
         LogLine("init: processo nao e cs2.exe (bootstrap/transitorio?) — nao inicializando");
         return 0;
     }
-    void* veh = AddVectoredExceptionHandler(1, GuardHandler);
-    LogFmt("init: guarda VEH %s", veh != nullptr ? "instalada" : "FALHOU");
-    if (veh == nullptr) {
-        LogLine("init: sem guarda de excecao nao registro nada (fail-closed)");
-        return 0;
-    }
+    LogLine("init: guarda VEH so durante chamadas estrangeiras (0.2.2, sem handler permanente)");
     if (!WaitEngineReady()) {
         g_gaveUp.store(true);
         return 0;
