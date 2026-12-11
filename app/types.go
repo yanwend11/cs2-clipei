@@ -104,6 +104,10 @@ type Settings struct {
 	Fog             string `json:"fog"`             // preset de fog/tint
 	CameraCleanup   bool   `json:"cameraCleanup"`   // view_punch_decay + sem bob novo
 	ColorGrade      string `json:"colorGrade"`      // preset FFmpeg eq no encode
+	// MotionBlur (v0.11.0): fps de amostragem do sampler do
+	// mirv_streams (0=desligado, 300/600/900). O clip sai no FPS
+	// configurado; o custo de render multiplica ~amostragem/FPS.
+	MotionBlur int `json:"motionBlur"`
 	// Input overlay (v0.5.0): WASD+mouse do jogador queimados no
 	// vídeo na pós-produção, a partir dos usercmds da demo.
 	// Desligado por padrão; ligado, cada clip é re-encodado no mux

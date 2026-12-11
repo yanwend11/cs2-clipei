@@ -161,6 +161,11 @@ func normalizeSettings(s Settings) Settings {
 	if _, ok := fogPresets[s.Fog]; !ok {
 		s.Fog = ""
 	}
+	switch s.MotionBlur {
+	case 0, 300, 600, 900:
+	default:
+		s.MotionBlur = 0
+	}
 	switch s.ColorGrade {
 	case "", "vivido", "cinema", "frio", "quente", "pb":
 	default:

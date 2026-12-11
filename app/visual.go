@@ -113,10 +113,10 @@ func visualCommands(s Settings) []string {
 
 // elementColorPresets: {cor T, cor CT} para smoke/trails/glow/teamid.
 var elementColorPresets = map[string][2]string{
-	"vermelho-azul":  {"red", "blue"},
-	"laranja-ciano":  {"yellow", "cyan"},
-	"magenta-verde":  {"magenta", "green"},
-	"branco-branco":  {"white", "white"},
+	"vermelho-azul": {"red", "blue"},
+	"laranja-ciano": {"yellow", "cyan"},
+	"magenta-verde": {"magenta", "green"},
+	"branco-branco": {"white", "white"},
 }
 
 type fogPreset struct{ color, start, end, density string }
@@ -175,6 +175,9 @@ func visualSummary(s Settings) string {
 	if s.CameraCleanup {
 		parts = append(parts, "limpeza de câmera")
 	}
+	if s.MotionBlur > 0 {
+		parts = append(parts, fmt.Sprintf("motion blur %d FPS de amostragem (render ~%dx mais lento)", s.MotionBlur, motionBlurFactor(s)))
+	}
 	if s.ColorGrade != "" {
 		parts = append(parts, "cor "+s.ColorGrade+" (encode, atinge a HUD junto)")
 	}
@@ -186,4 +189,24 @@ func visualSummary(s Settings) string {
 		out += ", " + p
 	}
 	return out
+}
+
+// motionBlurFactor: quantas vezes mais frames o CS2 renderiza com
+// o sampler ligado (amostragem / fps de saída), no mínimo 1.
+func motionBlurFactor(s Settings) int {
+	if s.MotionBlur <= 0 || s.FPS <= 0 {
+		return 1
+	}
+	f := s.MotionBlur / s.FPS
+	if f < 1 {
+		return 1
+	}
+	return f
+}
+
+// motionBlurActive: sampler só faz sentido amostrando acima do
+// fps de saída; senão o cfg fica idêntico ao caminho padrão.
+func motionBlurActive(s Settings) bool {
+	return (s.MotionBlur == 300 || s.MotionBlur == 600 || s.MotionBlur == 900) &&
+		s.FPS > 0 && s.MotionBlur > s.FPS
 }

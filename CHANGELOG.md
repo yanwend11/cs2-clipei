@@ -5,6 +5,24 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.11.0] - 2026-12-11
+
+### Adicionado
+
+- **Motion blur** (Efeitos visuais, desligado por padrão): sampler
+  do `mirv_streams` (wiki oficial Source2:mirv_streams, seção
+  screen recording) com amostragem 300/600/900 FPS gerando o clip
+  no FPS configurado (`settings add sampler cs2clipeiBlur`,
+  `method rectangle`, `exposure 0.65`, `strength 1`, saída no fps
+  do clip; `record fps` vira o fps de entrada). Encode continua
+  só no fps final; custo é render frame-a-frame proporcional à
+  amostragem (~5×/10×/15× a 60 FPS, estimativa na UI e no
+  `job.log`), e a HUD embutida também borra em flicks rápidos.
+  Áudio via `startMovieWav` inalterado. Vale nos dois modos
+  (oficial e mirv_pov); desligado ou amostragem ≤ fps de saída =
+  cfg idêntico ao padrão, travado por teste. Falta validar
+  sampler+áudio num clip real no PC do Yan.
+
 ## [0.10.0] - 2026-12-11
 
 ### Corrigido

@@ -401,8 +401,23 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 	// (Source2:mirv_streams): enabled 1 + record fps/name +
 	// afxDefault preset + record start/end, and it captures the
 	// HUD exactly as displayed, which is what the POV preset sets.
+	// Motion blur (v0.11.0): sampler do mirv_streams (wiki
+	// Source2:mirv_streams, seção screen recording). record fps
+	// vira o fps de ENTRADA (amostragem 300/600/900) e o preset
+	// sampler mistura os frames gerando o clip no fps de saída
+	// (settings edit ... fps). O encode FFmpeg continua só no fps
+	// final; o custo é render frame-a-frame proporcional à
+	// amostragem. Áudio: startMovieWav é a cadeia separada, com a
+	// duração do tempo de demo — mux inalterado. Desligado, o cfg
+	// é byte a byte o de antes.
+	recordFPS := s.FPS
+	afxPreset := "cs2clipei"
+	if motionBlurActive(s) {
+		recordFPS = s.MotionBlur
+		afxPreset = "cs2clipeiBlur"
+	}
 	b.WriteString("mirv_streams record screen enabled 1\n")
-	fmt.Fprintf(&b, "mirv_streams record fps %d\n", s.FPS)
+	fmt.Fprintf(&b, "mirv_streams record fps %d\n", recordFPS)
 	b.WriteString("mirv_streams record startMovieWav 1\n")
 	// Direct-to-MP4 via FFmpeg preset: no giant TGA sequence on disk.
 	// Syntax per advancedfx wiki Source2:mirv_streams (single
@@ -410,7 +425,15 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 	// The preset only works if ffmpeg.exe exists in
 	// <hlae>/ffmpeg/bin — ensured before launch (ensureHlaeFFmpeg).
 	fmt.Fprintf(&b, "mirv_streams settings add ffmpeg cs2clipei \"%s {QUOTE}{AFX_STREAM_PATH}\\video.mp4{QUOTE}\"\n", encoderPreset(s))
-	b.WriteString("mirv_streams settings edit afxDefault settings cs2clipei\n")
+	if motionBlurActive(s) {
+		b.WriteString("mirv_streams settings add sampler cs2clipeiBlur\n")
+		b.WriteString("mirv_streams settings edit cs2clipeiBlur settings cs2clipei\n")
+		fmt.Fprintf(&b, "mirv_streams settings edit cs2clipeiBlur fps %d\n", s.FPS)
+		b.WriteString("mirv_streams settings edit cs2clipeiBlur method rectangle\n")
+		b.WriteString("mirv_streams settings edit cs2clipeiBlur exposure 0.65\n")
+		b.WriteString("mirv_streams settings edit cs2clipeiBlur strength 1\n")
+	}
+	fmt.Fprintf(&b, "mirv_streams settings edit afxDefault settings %s\n", afxPreset)
 	b.WriteString("mirv_cmd clear\n")
 	// Re-apply the recording setup after the demo loads (tick 32,
 	// before the tick-64 seek): whether mirv_streams state set in
@@ -419,7 +442,7 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 	// reset on load would produce. settings add is not repeated
 	// (duplicate-name error); edit re-points afxDefault at the
 	// preset created above.
-	fmt.Fprintf(&b, "mirv_cmd addAtTick 32 \"echo CS2CLIPEI_RECORD_SETUP; mirv_streams record screen enabled 1; mirv_streams record fps %d; mirv_streams record startMovieWav 1; mirv_streams settings edit afxDefault settings cs2clipei\"\n", s.FPS)
+	fmt.Fprintf(&b, "mirv_cmd addAtTick 32 \"echo CS2CLIPEI_RECORD_SETUP; mirv_streams record screen enabled 1; mirv_streams record fps %d; mirv_streams record startMovieWav 1; mirv_streams settings edit afxDefault settings %s\"\n", recordFPS, afxPreset)
 	// Plugin POV 0.2.3 (modo seguro): a DLL nao registra comando
 	// nenhum — FindConCommand via ICvar deu AV deterministico no PC
 	// do Yan (2026-12-11 09:14/09:18) e capturar com VEH+longjmp

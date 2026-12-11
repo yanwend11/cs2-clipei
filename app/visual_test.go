@@ -173,3 +173,56 @@ func itoa(n int) string {
 	}
 	return digits
 }
+
+// Motion blur (v0.11.0): sampler do mirv_streams. Ligado, record
+// fps vira a amostragem e o afxDefault aponta para o sampler que
+// sai no fps do clip; desligado, cfg idêntico ao padrão.
+func TestMotionBlurSamplerCfg(t *testing.T) {
+	for _, mirv := range []bool{false, true} {
+		s := normalizeSettings(Settings{FPS: 60, MotionBlur: 600, MirvPov: mirv})
+		cfg := buildBatchRenderCfg("C:/demos/x.dem", "player", "76561198000000000", 6,
+			"cs2clipei-record/batch-1", mirvPovSeqs(), s)
+		for _, want := range []string{
+			"mirv_streams record fps 600",
+			"mirv_streams settings add sampler cs2clipeiBlur",
+			"mirv_streams settings edit cs2clipeiBlur settings cs2clipei",
+			"mirv_streams settings edit cs2clipeiBlur fps 60",
+			"mirv_streams settings edit cs2clipeiBlur method rectangle",
+			"mirv_streams settings edit cs2clipeiBlur exposure 0.65",
+			"mirv_streams settings edit afxDefault settings cs2clipeiBlur",
+			"mirv_streams record startMovieWav 1",
+		} {
+			if !strings.Contains(cfg, want) {
+				t.Fatalf("mirvPov=%v cfg sem %q", mirv, want)
+			}
+		}
+		// Sampler criado uma vez só (duplicado gera warning e
+		// mantém o antigo); tick 32 só reaplica fps/afxDefault.
+		if n := strings.Count(cfg, "settings add sampler"); n != 1 {
+			t.Fatalf("mirvPov=%v sampler criado %d vezes", mirv, n)
+		}
+		if !strings.Contains(cfg, "addAtTick 32") ||
+			!strings.Contains(cfg, "record fps 600; mirv_streams record startMovieWav 1; mirv_streams settings edit afxDefault settings cs2clipeiBlur") {
+			t.Fatalf("mirvPov=%v tick32 sem reaplicação do sampler", mirv)
+		}
+	}
+	// Desligado e inválido: nenhum sampler, record fps = fps do clip.
+	for _, mb := range []int{0, 123, 60} {
+		s := normalizeSettings(Settings{FPS: 60, MotionBlur: mb})
+		cfg := buildBatchRenderCfg("C:/demos/x.dem", "player", "76561198000000000", 6,
+			"cs2clipei-record/batch-1", mirvPovSeqs(), s)
+		if strings.Contains(cfg, "sampler") || strings.Contains(cfg, "cs2clipeiBlur") {
+			t.Fatalf("motionBlur=%d não deveria gerar sampler", mb)
+		}
+		if !strings.Contains(cfg, "mirv_streams record fps 60") ||
+			!strings.Contains(cfg, "settings edit afxDefault settings cs2clipei\n") {
+			t.Fatalf("motionBlur=%d cfg padrão mudou", mb)
+		}
+	}
+	if f := motionBlurFactor(Settings{FPS: 60, MotionBlur: 900}); f != 15 {
+		t.Fatalf("fator 900/60 = %d, want 15", f)
+	}
+	if !strings.Contains(visualSummary(Settings{FPS: 60, MotionBlur: 300}), "motion blur 300") {
+		t.Fatal("visualSummary sem motion blur")
+	}
+}

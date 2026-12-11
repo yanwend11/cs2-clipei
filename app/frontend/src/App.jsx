@@ -898,6 +898,15 @@ export default function App() {
                   <input type="number" step="10" min="-500" max="500" value={state.settings.inputOverlayOffsetMs || 0}
                     onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, inputOverlayOffsetMs: Number(e.target.value) } }))} />
                 </label>
+                <label className="field">Motion blur (sampler HLAE)
+                  <select value={state.settings.motionBlur || 0}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, motionBlur: Number(e.target.value) } }))}>
+                    <option value={0}>Desligado</option>
+                    <option value={300}>300 FPS — leve (~5× o render a 60)</option>
+                    <option value={600}>600 FPS — recomendado (~10×)</option>
+                    <option value={900}>900 FPS — máximo (~15×)</option>
+                  </select>
+                </label>
                 <label className="field">Correção de cor do vídeo
                   <select value={state.settings.colorGrade || ''}
                     onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, colorGrade: e.target.value } }))}>
@@ -911,7 +920,7 @@ export default function App() {
                 </label>
               </div>
               <Details>
-                <p className="muted">Tudo desligado por padrão — com tudo no padrão, a gravação é idêntica à de antes. Os efeitos valem com ou sem o mirv_pov. Cores de smoke/trails só pegam em granadas lançadas depois que o clip começa. A correção de cor é aplicada no vídeo inteiro, incluindo a HUD. O input overlay lê as teclas dos usercmds da demo (WASD, mouse, Shift, Ctrl, Space — pulo no scroll acende com um flash) e é queimado no vídeo na pós-produção: cada clip é re-encodado (um pouco mais lento, barato no NVENC) e o vídeo único continua rápido. Se as teclas parecerem adiantadas/atrasadas, ajuste o offset em ms.</p>
+                <p className="muted">Tudo desligado por padrão — com tudo no padrão, a gravação é idêntica à de antes. Os efeitos valem com ou sem o mirv_pov. Cores de smoke/trails só pegam em granadas lançadas depois que o clip começa. A correção de cor é aplicada no vídeo inteiro, incluindo a HUD. O input overlay lê as teclas dos usercmds da demo (WASD, mouse, Shift, Ctrl, Space — pulo no scroll acende com um flash) e é queimado no vídeo na pós-produção: cada clip é re-encodado (um pouco mais lento, barato no NVENC) e o vídeo único continua rápido. Se as teclas parecerem adiantadas/atrasadas, ajuste o offset em ms. Motion blur usa o sampler do HLAE: o CS2 renderiza a 300/600/900 FPS e mistura os frames gerando o clip no seu FPS — visual cinematográfico, mas o render fica ~5×/10×/15× mais lento (a 60 FPS) e a HUD também borra em movimentos rápidos. Comece com 300 num clip curto.</p>
               </Details>
               <button className="primary" onClick={saveSettings}>Salvar efeitos</button>
             </section>
