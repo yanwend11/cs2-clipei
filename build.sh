@@ -12,7 +12,10 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 APP="$ROOT/app"
 DIST="$ROOT/dist"
 GO="${GO:-go}"
-OUT="$DIST/cs2-clipei.exe"
+VERSION="$(sed -n 's/.*"productVersion": *"\([^"]*\)".*/\1/p' "$APP/wails.json" | head -1)"
+if [ -z "$VERSION" ]; then echo "ERRO: productVersion não encontrada em app/wails.json" >&2; exit 1; fi
+OUT="$DIST/cs2-clipei-v$VERSION.exe"
+ZIP="$DIST/cs2-clipei-v$VERSION-windows.zip"
 MIN_SIZE=16500000
 
 if [ ! -f "$APP/plugin/cs2clipei_pov.dll" ]; then
@@ -46,3 +49,13 @@ if ! grep -a -q "frontend/dist/assets" "$OUT"; then
   exit 1
 fi
 echo "OK: $OUT ($size bytes, tags corretas, frontend embutido)"
+# Zip versionado da entrega: exe + LEIA-ME (pedido do Yan: versão no nome).
+python3 - "$ZIP" "$OUT" "$DIST/LEIA-ME.md" <<'PYEOF'
+import sys, zipfile, os
+zip_path, exe, readme = sys.argv[1], sys.argv[2], sys.argv[3]
+with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
+    z.write(exe, os.path.basename(exe))
+    if os.path.exists(readme):
+        z.write(readme, "LEIA-ME.md")
+print("OK:", zip_path)
+PYEOF

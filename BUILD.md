@@ -7,7 +7,13 @@ O único caminho oficial de build é o script [`build.sh`](build.sh):
 ```
 
 Ele compila o frontend (`npm run build` em `app/frontend`), compila o
-app para Windows e verifica o executável gerado em `dist/cs2-clipei.exe`.
+app para Windows e verifica o executável gerado em
+`dist/cs2-clipei-vX.Y.Z.exe` — a versão no nome do arquivo é o padrão
+permanente de entrega (pedido do Yan), lida de `productVersion` em
+`app/wails.json`. O script também gera o zip da entrega,
+`dist/cs2-clipei-vX.Y.Z-windows.zip` (exe + LEIA-ME). Antes de buildar,
+atualize `productVersion`, o CHANGELOG e o `dist/LEIA-ME.md` para a
+versão da entrega.
 
 ## Por que não `go build` puro
 
@@ -25,7 +31,7 @@ cd app/frontend && npm run build && cd ..
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build \
   -tags "desktop production" \
   -ldflags "-s -w -H windowsgui" \
-  -o ../dist/cs2-clipei.exe .
+  -o ../dist/cs2-clipei-vX.Y.Z.exe .
 ```
 
 ## Verificação anti-regressão

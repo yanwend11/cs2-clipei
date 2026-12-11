@@ -5,6 +5,27 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.17.1] - 2026-12-11
+
+### Corrigido
+
+- **Layout responsivo**: com muitos rounds (ex.: 41), a timeline de
+  rounds estourava a largura e criava rolagem horizontal da página,
+  cortando o painel T e o K/D/A. Agora a timeline quebra em linhas,
+  os painéis CT/T dividem a largura igualmente (empilham em janela
+  estreita) e nenhuma tela gera rolagem horizontal — grades
+  redimensionam abaixo do conteúdo em qualquer largura. Auditoria
+  aplicada também a Downloads, Fila, Configurações e Momentos de
+  kill; regressão visual headless em 900/1280/1600px com demo de 41
+  rounds sem overflow.
+
+### Alterado
+
+- **Versão no nome do executável entregue**: o build oficial gera
+  `dist/cs2-clipei-vX.Y.Z.exe` e `dist/cs2-clipei-vX.Y.Z-windows.zip`
+  (versão lida de `productVersion` em `app/wails.json`), padrão
+  permanente de entrega documentado no `BUILD.md`.
+
 ## [0.17.0] - 2026-12-11
 
 ### Alterado
