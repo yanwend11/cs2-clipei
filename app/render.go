@@ -53,9 +53,27 @@ func hudCommands(s Settings) []string {
 		// CVars de POV e salva/restaura o estado ao desligar. Não
 		// reaplicar o preset de espectador por cima a cada record:
 		// os panelstyle de opacidade e os convars de radar/loadout
-		// brigariam com o estado que o fork restaura. Só o básico:
-		// cheats liberado, telemetria fora e o x-ray escolhido.
+		// brigariam com o estado que o fork restaura.
+		//
+		// v0.3.1 (teste real do Yan, 2026-12-11): o fork NÃO cobre a
+		// barra de controle da demo nem os convars de espectador —
+		// quem usa manualmente esconde a barra com demoui. Sem
+		// demo_ui_mode 0 (padrão do jogo é 2 = barra completa), a
+		// timeline/controles da demo foram gravados no vídeo, mesmo
+		// com vida/munição/radar de POV funcionando. Os convars
+		// abaixo são os que o fork não gerencia (ele só ajusta
+		// radar/trueview/build info) e não brigam com o estado que
+		// ele salva/restaura: barra da demo fora, binds/stats/vote
+		// de espectador fora, HUD ligada.
 		cmds := []string{"mirv_cvar_unlock_sv_cheats", "sv_cheats 1",
+			"demo_ui_mode 0",
+			"cl_spec_show_bindings 0",
+			"cl_spec_stats 0",
+			"cl_drawhud_specvote 0",
+			"cl_trueview_show_status 0",
+			"cl_drawhud 1",
+			"cl_draw_only_deathnotices 0",
+			"cl_observercrosshair 1",
 			"cl_hud_telemetry_frametime_show 0",
 			"cl_hud_telemetry_ping_show 0",
 			"cl_hud_telemetry_net_misdelivery_show 0",
@@ -74,6 +92,10 @@ func hudCommands(s Settings) []string {
 	// Spectator-only elements off in every preset: none of this is
 	// part of what the player saw.
 	cmds = append(cmds,
+		// v0.3.1: sem isto a barra de controle da demo (timeline,
+		// Round, Quit) é gravada no vídeo — padrão do jogo é
+		// demo_ui_mode 2 (barra completa). Vale para todos os modos.
+		"demo_ui_mode 0",
 		"cl_spec_show_bindings 0",
 		"cl_spec_stats 0",
 		"cl_drawhud_specvote 0",

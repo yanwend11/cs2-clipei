@@ -5,6 +5,32 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.3.1] - 2026-12-11
+
+### Corrigido
+
+- **Barra de controle da demo gravada no vídeo (mirv_pov e caminho
+  padrão)**: no primeiro teste real da v0.3.0, o mirv_pov funcionou
+  (vida/munição/loadout e radar de POV no vídeo, linhas
+  `[mirv_pov_*]` no console), mas a barra da demo (timeline, Round,
+  Quit) apareceu gravada. Causa: o fork não esconde essa barra —
+  quem usa manualmente a esconde com `demoui` — e o padrão do jogo
+  é `demo_ui_mode 2` (barra completa); o app nunca enviava o
+  convar. Agora o cfg envia `demo_ui_mode 0` antes do `playdemo` e
+  reaplica nos pontos de preparação de cada clip, em todos os
+  modos. No modo mirv_pov voltaram também os convars de espectador
+  que o fork não gerencia e que não brigam com o estado que ele
+  salva/restaura (`cl_spec_show_bindings 0`, `cl_spec_stats 0`,
+  `cl_drawhud_specvote 0`, `cl_trueview_show_status 0`,
+  `cl_drawhud 1`, `cl_draw_only_deathnotices 0`,
+  `cl_observercrosshair 1`); os panelstyle de opacidade e os
+  convars de radar/loadout continuam fora desse modo, para não
+  brigar com o fork. A barra de avatares/score no topo e os nomes
+  de companheiros são a HUD de POV do próprio jogo (o fork
+  sanitiza a vida dos inimigos nela); x-ray de espectador segue
+  desligado por padrão. Regressões novas em `app/mirvpov_test.go`
+  travam `demo_ui_mode 0` antes do `playdemo` nos dois modos.
+
 ## [0.3.0] - 2026-12-11
 
 ### Adicionado

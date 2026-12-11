@@ -30,6 +30,11 @@ func TestMirvPovCfgOffByDefault(t *testing.T) {
 	if strings.Contains(cfg, "mirv_pov") {
 		t.Fatalf("cfg com mirv_pov desligado contém mirv_pov:\n%s", cfg)
 	}
+	// v0.3.1: a barra da demo também não pode ser gravada no
+	// caminho padrão.
+	if !strings.Contains(cfg, "demo_ui_mode 0") {
+		t.Fatal("cfg padrão precisa desligar a barra da demo (demo_ui_mode 0)")
+	}
 }
 
 // Opção ligada: mirv_pov 1 uma única vez, depois do spec lock
@@ -65,6 +70,22 @@ func TestMirvPovCfgOnOrder(t *testing.T) {
 	// Sem o preset de espectador brigando com o fork.
 	if strings.Contains(cfg, "HudSpectator") || strings.Contains(cfg, "cl_radar_always_centered") {
 		t.Fatal("cfg mirv_pov não deve reaplicar o preset de espectador")
+	}
+	// v0.3.1 (teste real): o fork não esconde a barra de controle
+	// da demo nem os convars de espectador — demo_ui_mode 0 precisa
+	// estar no cfg ANTES do playdemo (e reaplicado nos prepares) e
+	// antes do primeiro record, senão a timeline é gravada.
+	if !strings.Contains(cfg, "demo_ui_mode 0") {
+		t.Fatal("cfg mirv_pov precisa desligar a barra da demo (demo_ui_mode 0)")
+	}
+	if strings.Index(cfg, "demo_ui_mode 0") > strings.Index(cfg, "playdemo") {
+		t.Fatal("demo_ui_mode 0 precisa vir antes do playdemo")
+	}
+	for _, want := range []string{"cl_spec_show_bindings 0", "cl_spec_stats 0",
+		"cl_drawhud_specvote 0", "cl_drawhud 1", "spec_show_xray 0"} {
+		if !strings.Contains(cfg, want) {
+			t.Fatalf("cfg mirv_pov precisa conter %q", want)
+		}
 	}
 	for _, line := range strings.Split(cfg, "\n") {
 		if len(line) > 500 {
