@@ -10,12 +10,13 @@ import (
 	"strings"
 )
 
-// Plugin POV (experimental, etapa 1): a DLL própria do cs2-clipei é
+// Plugin POV (experimental, etapa 2): a DLL própria do cs2-clipei é
 // injetada no CS2 como 2º -hookDllPath do HLAE customLoader, atrás da
-// opção "Plugin POV (experimental)" (desligada por padrão). Nesta
-// etapa ela não muda a HUD: só registra o carregamento em
-// cs2clipei_pov.log ao lado da DLL, para validar que carrega sem
-// crash. Fonte em plugin/src/cs2clipei_pov.cpp, plano em
+// opção "Plugin POV (experimental)" (desligada por padrão). Etapa 1
+// validou o carregamento no PC do Yan; nesta etapa a DLL registra o
+// comando de console cs2clipei_pov <0|1|status> (estado guardado
+// para a etapa 3), ainda sem mudar a HUD. Fonte em
+// plugin/src/cs2clipei_pov.cpp, plano em
 // plugin/PLAN.md. Uso restrito a reprodução de demo com -insecure.
 
 //go:embed plugin/cs2clipei_pov.dll
@@ -25,9 +26,14 @@ var povPluginDLL []byte
 // checked against the embedded bytes and against the extracted file
 // before every launch, so a corrupted/tampered DLL never gets
 // injected. Update it whenever plugin/build.sh regenerates the DLL.
-const povPluginSHA256 = "9283d2b0528203be7f1ce64c435bcc5c373c0e6cb0d2ec87f879c686045903ad"
+const povPluginSHA256 = "58746aa5d88e9d2e6b19b996a58e4ba2db65e1ef2efcf84c5b02c22eb0b3eee1"
 
-const povPluginVersion = "cs2clipei-pov 0.1.0 (etapa 1: carregamento)"
+const povPluginVersion = "cs2clipei-pov 0.2.0 (etapa 2: comando)"
+
+// povCommandResponseNeedle is the prefix of the plugin command's
+// console reply, searched in console.log after the session to
+// confirm cs2clipei_pov answered inside CS2.
+const povCommandResponseNeedle = "cs2clipei-pov 0.2.0: estado="
 
 func povPluginDir() string {
 	return filepath.Join(toolsDir(), "plugin")

@@ -65,8 +65,8 @@ type Settings struct {
 	// DisplayMode: "fullscreen" | "windowed" | "borderless".
 	DisplayMode string `json:"displayMode"`
 	Concat      bool   `json:"concat"` // gerar também vídeo único no batch
-	// PovPlugin: injeta a DLL própria (etapa 1: só valida o
-	// carregamento) como 2º -hookDllPath. Experimental, desligado
+	// PovPlugin: injeta a DLL própria (etapa 2: comando
+	// cs2clipei_pov no console) como 2º -hookDllPath. Experimental, desligado
 	// por padrão; só reprodução de demo com -insecure.
 	PovPlugin bool `json:"povPlugin"`
 }

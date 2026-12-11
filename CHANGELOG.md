@@ -5,6 +5,30 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.2.0] - 2026-12-11
+
+### Adicionado
+
+- **Plugin POV (experimental) — etapa 2: comando no console** — a
+  DLL própria `cs2clipei_pov.dll` (v0.2.0) agora registra o comando
+  `cs2clipei_pov <0|1|status>` no console do CS2 via ICvar
+  (`VEngineCvar007` do tier0, registro handle-based da build atual),
+  responde com o estado (`cs2clipei-pov 0.2.0: estado=off/on, etapa
+  2 (comando) - HUD ainda nao muda`) e guarda o estado para a etapa
+  3. **A HUD ainda não muda nesta etapa.** Registro fail-closed: a
+  DLL valida a vtable do ICvar e um comando conhecido (`echo`) antes
+  de registrar; se a assinatura não bater (ex.: atualização do
+  CS2), nada é registrado, o motivo vai para `cs2clipei_pov.log` e
+  o jogo/render seguem normais com o preset POV sem plugin.
+- Com a opção ligada, o cfg consulta `cs2clipei_pov status` logo
+  após a demo carregar (tick 48, antes do primeiro record) e o
+  `job.log` registra se a resposta apareceu no `console.log`
+  ("Plugin POV: comando cs2clipei_pov respondeu no console ✔") ou
+  não. O POV não é ligado ainda (só status, sem efeito visual).
+- DLL nova embutida no executável com SHA-256 pinado atualizado;
+  extração/reparo como na etapa 1. Testes novos: cfg com/sem
+  plugin e detecção da resposta em console.log sintético.
+
 ## [0.1.9] - 2026-12-11
 
 ### Adicionado

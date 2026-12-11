@@ -317,6 +317,15 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 	// (duplicate-name error); edit re-points afxDefault at the
 	// preset created above.
 	fmt.Fprintf(&b, "mirv_cmd addAtTick 32 \"echo CS2CLIPEI_RECORD_SETUP; mirv_streams record screen enabled 1; mirv_streams record fps %d; mirv_streams record startMovieWav 1; mirv_streams settings edit afxDefault settings cs2clipei\"\n", s.FPS)
+	// Plugin POV etapa 2: ask the plugin command for its status
+	// after the demo loads (tick 48, before the tick-64 seek and
+	// the first record) so its reply lands in console.log and the
+	// job log can confirm cs2clipei_pov answered inside CS2. The
+	// POV state is NOT turned on yet (stage 3); this is status
+	// only, with no visual effect.
+	if s.PovPlugin {
+		b.WriteString("mirv_cmd addAtTick 48 \"echo CS2CLIPEI_POV_STATUS; cs2clipei_pov status\"\n")
+	}
 
 	for i, seq := range sorted {
 		seekTick := seq.StartTick - 256 // ~4s de margem p/ carregar e travar
@@ -484,6 +493,40 @@ func consoleLogContains(plan renderPlan, substr string) bool {
 	return false
 }
 
+// findConsoleLogLine returns the last line containing needle from
+// the freshest console.log candidate modified since the session
+// launched (stale logs from earlier CS2 runs never count), plus
+// where it was found. Used to confirm the POV plugin command
+// answered inside CS2 (etapa 2).
+func findConsoleLogLine(plan renderPlan, since time.Time, needle string) (line, found string) {
+	type cand struct {
+		path string
+		mod  time.Time
+	}
+	var cands []cand
+	for _, c := range consoleLogCandidates(plan) {
+		if st, err := os.Stat(c); err == nil && st.Size() > 0 && !st.ModTime().Before(since.Add(-10*time.Second)) {
+			cands = append(cands, cand{c, st.ModTime()})
+		}
+	}
+	sort.Slice(cands, func(i, j int) bool { return cands[i].mod.After(cands[j].mod) })
+	for _, c := range cands {
+		b, err := os.ReadFile(c.path)
+		if err != nil {
+			continue
+		}
+		for _, l := range strings.Split(string(b), "\n") {
+			if strings.Contains(l, needle) {
+				line, found = strings.TrimSpace(l), c.path
+			}
+		}
+		if line != "" {
+			return line, found
+		}
+	}
+	return "", ""
+}
+
 // hlaeArgs builds the HLAE customLoader command line that launches CS2
 // with the AfxHookSource2 DLL injected, demo-only flags and an isolated
 // config folder (USRLOCALCSGO). -condebug writes console.log into the
@@ -507,7 +550,7 @@ func hlaeArgs(hookDLL, pluginDLL, cs2Exe, cfgRoot string, s Settings) []string {
 		"-customLoader", "-noGui", "-autoStart", "-noConfig",
 		"-hookDllPath", hookDLL,
 	}
-	// Plugin POV experimental (etapa 1): 2º -hookDllPath, depois do
+	// Plugin POV experimental (etapa 2): 2º -hookDllPath, depois do
 	// AfxHookSource2 — mesmo caminho do pov_plugin do CS Chrono.
 	// Com a opção desligada (pluginDLL == ""), a linha é idêntica à
 	// de antes do plugin existir.
@@ -1053,7 +1096,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		failAll(fmt.Errorf("já existe um CS2 aberto; feche o CS2 e renderize de novo (a gravação precisa abrir a própria instância via HLAE)"))
 		return plan.RecordDir, true
 	}
-	// Plugin POV experimental (etapa 1): extrai/verifica a DLL e
+	// Plugin POV experimental (etapa 2): extrai/verifica a DLL e
 	// injeta como 2º -hookDllPath. Se a extração falhar, não lança
 	// nada e o erro manda desligar a opção — render sem plugin
 	// continua sendo o caminho padrão.
@@ -1067,7 +1110,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		}
 		pluginDLL = path
 		pluginLogAt = pluginLogOffset()
-		a.jobLog(jobs[0], fmt.Sprintf("Plugin POV experimental LIGADO (%s): %s (SHA-256 %s). Etapa 1: só valida o carregamento, ainda não muda a HUD.", povPluginVersion, path, hash))
+		a.jobLog(jobs[0], fmt.Sprintf("Plugin POV experimental LIGADO (%s): %s (SHA-256 %s). Etapa 2: registra o comando cs2clipei_pov no console (status consultado no tick 48), ainda não muda a HUD.", povPluginVersion, path, hash))
 	}
 	args := hlaeArgs(hlaeHook(), pluginDLL, st.CS2.Path, plan.CfgRoot, s)
 	a.jobLog(jobs[0], fmt.Sprintf("Lançando CS2 via HLAE uma única vez para %d clip(s) (somente demo, -insecure)…", len(plan.Sequences)))
@@ -1224,6 +1267,13 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 			a.jobLog(jobs[0], "Plugin POV: DLL carregou no CS2 ✔ ("+strings.Join(lines, " | ")+")")
 		} else {
 			a.jobLog(jobs[0], "Plugin POV: NENHUMA evidência de carregamento em "+povPluginLogPath()+" — a DLL pode não ter carregado (antivírus/atualização do CS2?). Se o render falhar, desligue \"Plugin POV (experimental)\" em Configurações e tente de novo; sem o plugin o render funciona como antes.")
+		}
+		// Etapa 2 acceptance: the cs2clipei_pov command must answer
+		// in the CS2 console (cfg asks for status at tick 48).
+		if line, found := findConsoleLogLine(plan, started, povCommandResponseNeedle); line != "" {
+			a.jobLog(jobs[0], "Plugin POV: comando cs2clipei_pov respondeu no console ✔ ("+line+") [console.log: "+found+"]")
+		} else {
+			a.jobLog(jobs[0], "Plugin POV: resposta do comando cs2clipei_pov NÃO encontrada no console.log — o comando pode não ter registrado (veja "+povPluginLogPath()+": a DLL loga o motivo, fail-closed). O render segue com o preset POV sem plugin; se o CS2 atualizou, o registro pode ter quebrado.")
 		}
 	}
 

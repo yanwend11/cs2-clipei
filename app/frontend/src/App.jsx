@@ -439,11 +439,11 @@ export default function App() {
                   <select value={state.settings.povPlugin ? '1' : '0'}
                     onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, povPlugin: e.target.value === '1' } }))}>
                     <option value="0">Desligado (padrão)</option>
-                    <option value="1">Ligado — etapa 1: só testa o carregamento</option>
+                    <option value="1">Ligado — etapa 2: comando cs2clipei_pov no console</option>
                   </select>
                 </label>
               </div>
-              <p className="muted">Plugin POV experimental: injeta a DLL própria do cs2-clipei no CS2 (junto do HLAE) para, nas próximas etapas, trocar a HUD de demo pela do POV. Nesta etapa ela só registra que carregou — ainda não muda a HUD. Só funciona em reprodução de demo com -insecure, nunca em partida; pode quebrar com atualizações do CS2 e antivírus pode implicar com a DLL. Se algo falhar, desligue e renderize de novo.</p>
+              <p className="muted">Plugin POV experimental: injeta a DLL própria do cs2-clipei no CS2 (junto do HLAE) para, nas próximas etapas, trocar a HUD de demo pela do POV. Nesta etapa ela registra o comando cs2clipei_pov {'<0|1|status>'} no console do CS2 e guarda o estado — ainda não muda a HUD. Só funciona em reprodução de demo com -insecure, nunca em partida; pode quebrar com atualizações do CS2 e antivírus pode implicar com a DLL. Se algo falhar, desligue e renderize de novo.</p>
               <p className="muted">Resolução personalizada: largura/altura livres (ajustadas para números pares ao salvar). Modo janela grava na resolução escolhida sem tomar a tela toda. FPS/resolução maiores = arquivo e tempo de render maiores. Encoder de GPU só funciona se sua placa suportar; na dúvida, x264. Salve para aplicar.</p>
               <button className="primary" onClick={() => run('save', async () => {
                 const s = await api.saveSettings(state.settings)

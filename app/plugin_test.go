@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/yanwend11/cs2-clipei/core/sequences"
 )
 
 // Etapa 1 do plugin POV: com a opção desligada a linha de lançamento
@@ -97,5 +100,51 @@ func TestReadPluginLogSince(t *testing.T) {
 	lines := readPluginLogSince(at)
 	if len(lines) != 1 || !strings.Contains(lines[0], "pid 42") {
 		t.Errorf("linhas novas = %q", lines)
+	}
+}
+
+// Etapa 2 do plugin POV: com a opção ligada o cfg consulta
+// `cs2clipei_pov status` após o load da demo (tick 48, antes do
+// seek/record); desligada, o comando nem aparece no cfg.
+func TestCfgPovPluginStatus(t *testing.T) {
+	seqs := []sequences.Sequence{
+		{ID: "seq-001", Round: 1, StartTick: 10000, EndTick: 10500, Events: []int{10200}, Enabled: true},
+	}
+	off := buildBatchRenderCfg(`C:\demos\match.dem`, "jogador", "76561198000000001", 5,
+		`cs2clipei-record/batch-1`, seqs, normalizeSettings(Settings{}))
+	if strings.Contains(off, "cs2clipei_pov") {
+		t.Errorf("sem plugin o cfg não deveria citar cs2clipei_pov:\n%s", off)
+	}
+	on := buildBatchRenderCfg(`C:\demos\match.dem`, "jogador", "76561198000000001", 5,
+		`cs2clipei-record/batch-1`, seqs, normalizeSettings(Settings{PovPlugin: true}))
+	want := `mirv_cmd addAtTick 48 "echo CS2CLIPEI_POV_STATUS; cs2clipei_pov status"`
+	if !strings.Contains(on, want) {
+		t.Errorf("com plugin o cfg deveria conter %q:\n%s", want, on)
+	}
+	if strings.Index(on, want) > strings.Index(on, "CS2CLIPEI_CLIP_START 1") {
+		t.Errorf("status do plugin tem que vir antes do primeiro record")
+	}
+	if strings.Contains(on, "cs2clipei_pov 1") {
+		t.Errorf("etapa 2 não liga o POV ainda, só consulta status")
+	}
+}
+
+// A resposta do comando é procurada no console.log fresco da sessão;
+// log antigo (sessão anterior) nunca conta como evidência.
+func TestFindConsoleLogLinePovResponse(t *testing.T) {
+	dir := t.TempDir()
+	plan := renderPlan{CfgRoot: dir}
+	logPath := filepath.Join(dir, "console.log")
+	content := "linha qualquer\ncs2clipei-pov 0.2.0: estado=off, etapa 2 (comando) - HUD ainda nao muda (registrado)\noutra linha\n"
+	if err := os.WriteFile(logPath, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	line, found := findConsoleLogLine(plan, time.Now(), povCommandResponseNeedle)
+	if !strings.Contains(line, "estado=off") || found != logPath {
+		t.Errorf("resposta não detectada: line=%q found=%q", line, found)
+	}
+	// Sessão "futura": o arquivo é anterior ao lançamento, não conta.
+	if line, _ := findConsoleLogLine(plan, time.Now().Add(2*time.Hour), povCommandResponseNeedle); line != "" {
+		t.Errorf("log antigo não deveria contar, achou %q", line)
 	}
 }

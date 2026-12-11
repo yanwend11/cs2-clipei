@@ -83,12 +83,17 @@ superfície em exports C + hooks/pattern scanning próprios.
 
 ## 5. Plano de implementação (etapas com aceite)
 
-1. **Carregar a PoC no CS2 do Yan** — app injeta `cs2clipei_pov.dll` como 2º
-   `-hookDllPath` (atrás de opção nas Configurações, desligada por padrão).
-   Aceite: CS2 abre a demo sem crash e o log mostra a DLL carregada/versão.
-2. **Comando responde** — plugin registra `cs2clipei_pov <0|1|status>` no
-   console (via interface de convars do cliente ou hook mínimo) e loga estado.
-   Aceite: comando aparece no console.log com resposta de status.
+1. **Carregar a PoC no CS2 do Yan** — ✅ VALIDADA em 2026-12-11 (v0.1.9):
+   DLL carregou sem crash, log da Fila mostrou "Plugin POV: DLL carregou
+   no CS2 ✔" e o clip saiu com áudio.
+2. **Comando responde** — implementada na v0.2.0 (plugin 0.2.0): registro
+   via ICvar (`VEngineCvar007` do tier0, `RegisterConCommand` com
+   `ConCommandCreation_t` e callback de função C simples — layouts dos
+   headers públicos do hl2sdk branch cs2; sem MSVC). Fail-closed:
+   valida vtable no tier0 + `FindConCommand("echo")` antes de registrar.
+   App consulta `cs2clipei_pov status` no tick 48 e confere a resposta
+   no console.log. Aceite: "Plugin POV: comando cs2clipei_pov respondeu
+   no console ✔" no job.log (aguardando teste do Yan).
 3. **HUD troca (núcleo)** — investigar no cliente, com pattern scanning
    fail-closed, o estado que faz a HUD tratar o observado como local
    (observer target/modo + painéis Panorama de espectador). Começar pelo
@@ -107,4 +112,6 @@ superfície em exports C + hooks/pattern scanning próprios.
 
 Dependência externa provável na etapa 3: headers/assinaturas do cliente CS2
 não são SDK público limpo; pode exigir build MSVC (CI Windows) se a fronteira
-C não bastar. Decidir com a evidência da etapa 2.
+C não bastar. A etapa 2 mostrou que a fronteira C simples basta para o
+registro de comando; decidir de novo na etapa 3 conforme o que a troca de
+HUD exigir.
