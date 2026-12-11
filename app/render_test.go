@@ -326,7 +326,7 @@ func TestBatchCfgLimits(t *testing.T) {
 		})
 	}
 	s := normalizeSettings(Settings{Width: 1280, Height: 960, FPS: 60, Quality: "alta", Encoder: "x264", HudPreset: "pov", Killfeed: true, DisplayMode: "windowed"})
-	cfg := buildBatchRenderCfg(`C:\Users\Yan Wendling\Downloads\match.dem`, "krMhs", "76561198000000001", 6,
+	cfg := buildBatchRenderCfg(`C:\Users\Nome Com Espaco\Downloads\match.dem`, "jogador1", "76561198000000001", 6,
 		`C:\Users\YANWEN~1\AppData\Roaming\cs2-clipei\jobs\batch-1\record`, seqs, s)
 	for _, line := range strings.Split(cfg, "\n") {
 		if len(line) > 500 {
@@ -336,8 +336,16 @@ func TestBatchCfgLimits(t *testing.T) {
 			t.Errorf("mirv_cmd line with nested quotes: %s", line)
 		}
 	}
-	if !strings.Contains(cfg, "alias cs2clipei_hud ") || !strings.Contains(cfg, "alias cs2clipei_spec ") {
-		t.Errorf("aliases missing:\n%s", cfg[:2000])
+	// v0.1.3: no alias dependence in the record path; HUD/spec are
+	// scheduled inline and record start has its own line.
+	if strings.Contains(cfg, "alias cs2clipei") {
+		t.Error("cfg must not depend on aliases")
+	}
+	if !strings.Contains(cfg, `mirv_cmd addAtTick 10000 "echo CS2CLIPEI_CLIP_START 1; mirv_streams record start"`) {
+		t.Error("record start must be its own scheduled line")
+	}
+	if !strings.Contains(cfg, "cl_spec_show_bindings 0") || !strings.Contains(cfg, "mirv_script_spec_lock 7") {
+		t.Error("inline HUD/spec commands missing")
 	}
 	parts := splitCfg(cfg, 9000)
 	for i, p := range parts {
@@ -352,9 +360,18 @@ func TestBatchCfgLimits(t *testing.T) {
 		t.Error("splitCfg must reassemble to the original cfg")
 	}
 	// 6 clips (the failing case) must now be a small cfg.
-	cfg6 := buildBatchRenderCfg(`C:\demos\match.dem`, "krMhs", "76561198000000001", 6,
+	cfg6 := buildBatchRenderCfg(`C:\demos\match.dem`, "jogador1", "76561198000000001", 6,
 		`C:\jobs\record`, seqs[:6], s)
-	if len(cfg6) > 9000 {
-		t.Errorf("6-clip cfg too big: %d bytes", len(cfg6))
+	// Inline HUD/spec makes the full cfg larger, but splitCfg keeps
+	// every part <=9 KB and playdemo in the last part (checked above
+	// for 26 clips); assert the same for the 6-clip case.
+	parts6 := splitCfg(cfg6, 9000)
+	for i, p := range parts6 {
+		if len(p) > 9000 {
+			t.Errorf("6-clip part %d too big: %d bytes", i, len(p))
+		}
+	}
+	if !strings.Contains(parts6[len(parts6)-1], "playdemo") {
+		t.Error("6-clip playdemo must be in the last cfg part")
 	}
 }

@@ -110,16 +110,36 @@ func installTools(logf func(string), progress func(DownloadProgress)) error {
 		}
 		logf(fmt.Sprintf("%s %s instalado em %s", t.Name, t.Version, dest))
 	}
-	// HLAE's mirv_streams FFmpeg presets look for ffmpeg in
-	// <hlae>/ffmpeg/bin; point them at our pinned build by copying it.
-	src := ffmpegExe()
-	dst := filepath.Join(toolsDir(), "hlae", "ffmpeg", "bin", "ffmpeg.exe")
-	if fileExists(src) && !fileExists(dst) {
-		if err := copyFile(src, dst); err != nil {
-			logf("Aviso: não consegui copiar o FFmpeg para a pasta do HLAE: " + err.Error())
-		}
+	if err := ensureHlaeFFmpeg(); err != nil {
+		logf("Aviso: não consegui copiar o FFmpeg para a pasta do HLAE: " + err.Error())
 	}
 	return nil
+}
+
+// hlaeFFmpegExe is where HLAE's mirv_streams FFmpeg presets look for
+// ffmpeg.exe: <hlae>/ffmpeg/bin (advancedfx wiki Source2:mirv_streams:
+// "You have installed/extracted it correctly if ffmpeg.exe exists in
+// the ffmpeg\bin folder"). Without it the preset fails inside CS2
+// (AFXERROR: Failed writing image) and recording produces NO file,
+// while the demo still plays through the clips.
+func hlaeFFmpegExe() string {
+	return filepath.Join(toolsDir(), "hlae", "ffmpeg", "bin", "ffmpeg.exe")
+}
+
+// ensureHlaeFFmpeg copies our pinned FFmpeg into the HLAE folder.
+// It must run before every render, not only at tool-install time:
+// tools installed by an older app version (or a cleaned HLAE folder)
+// would otherwise leave the preset without an encoder and every clip
+// would silently produce nothing.
+func ensureHlaeFFmpeg() error {
+	src, dst := ffmpegExe(), hlaeFFmpegExe()
+	if fileExists(dst) {
+		return nil
+	}
+	if !fileExists(src) {
+		return fmt.Errorf("FFmpeg não encontrado em %s; rode o setup", src)
+	}
+	return copyFile(src, dst)
 }
 
 // Download tuning. The inactivity timeout (not a total timeout) is what

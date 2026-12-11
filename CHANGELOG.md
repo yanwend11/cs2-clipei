@@ -5,6 +5,36 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.1.3] - 2026-12-11
+
+### Corrigido
+
+- **Clips não gravavam (demo passava pelos clips, nenhum arquivo)** —
+  revisão do pipeline de gravação após o teste real da v0.1.2:
+  - O preset FFmpeg do HLAE só funciona se `ffmpeg.exe` existir em
+    `<hlae>/ffmpeg/bin` (wiki oficial do advancedfx); sem ele a
+    gravação falha dentro do CS2 e nenhum arquivo é gerado, embora a
+    demo toque normalmente. A cópia só acontecia na instalação das
+    ferramentas; agora ela é garantida antes de cada render, com erro
+    claro se não for possível.
+  - HUD/spec deixaram de depender de aliases do console (expansão de
+    alias dentro de comandos agendados via `mirv_cmd` não é
+    documentada): os comandos agora são agendados inline, em linhas
+    curtas, e o `record start` tem linha própria, para nenhuma falha
+    de HUD/spec engolir o início da gravação.
+  - Caminho de gravação sem espaços garantido: se o formato curto do
+    Windows (8.3) não estiver disponível no volume, o caminho longo
+    com espaço (ex.: `C:\Users\<nome com espaço>`) quebrava as aspas
+    do comando agendado; nesse caso a gravação usa uma pasta sem
+    espaços na raiz do volume.
+  - Preset FFmpeg aplicado também como `afxDefault` e sintaxe de
+    caminho igual à dos exemplos oficiais; qualidade "alta" usa
+    preset x264 `medium` (antes `slow`, que deixava a reprodução
+    lenta durante a gravação).
+  - Erro de clip sem vídeo agora lista o que foi encontrado na pasta
+    de gravação, e a pasta é mantida para diagnóstico quando algum
+    clip falha (antes era apagada sempre).
+
 ## [0.1.2] - 2026-12-11
 
 ### Corrigido

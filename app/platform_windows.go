@@ -99,7 +99,7 @@ func hideWindow(cmd *exec.Cmd) {
 // never contains spaces. Record paths go inside quoted mirv_cmd
 // strings in the render cfg, where a space would need inner quotes
 // that break the Source console tokenizer (the user's profile path
-// "C:\Users\Yan Wendling\..." is exactly that case). Falls back to
+// "C:\Users\Nome Com Espaco\..." is exactly that case). Falls back to
 // the original path when no short name exists.
 func shortPath(p string) string {
 	if !strings.Contains(p, " ") {

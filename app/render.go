@@ -102,7 +102,7 @@ func encoderPreset(s Settings) string {
 	case "qsv":
 		return fmt.Sprintf("%s -c:v h264_qsv -preset medium -global_quality %d", scale, crf)
 	default:
-		preset := map[string]string{"leve": "fast", "equilibrada": "medium", "alta": "slow", "maxima": "slow"}[s.Quality]
+		preset := map[string]string{"leve": "fast", "equilibrada": "medium", "alta": "medium", "maxima": "slow"}[s.Quality]
 		if preset == "" {
 			preset = "medium"
 		}
@@ -188,47 +188,61 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 	// under 512 chars, no nested quotes (record paths use the
 	// space-free short path), and split the cfg into chained parts
 	// (see splitCfg) so playdemo is never beyond a size limit.
-	prepareCmd := "cs2clipei_hud; cs2clipei_spec"
-
+	// v0.1.3: HUD/spec are scheduled INLINE, chunked across several
+	// addAtTick lines at the same tick, instead of via aliases.
+	// Whether a CS2 alias expands when HLAE executes a mirv_cmd
+	// string is not documented; on the real-PC v0.1.2 test the demo
+	// seeked through the clips but the spectator HUD stayed and no
+	// clip file was produced, so nothing in the record path may
+	// depend on alias expansion anymore. Each scheduled line stays
+	// well under the ~512-char console limit and carries no nested
+	// quotes; record start gets its own line so a failure in a
+	// HUD/spec command can never swallow it.
 	var b strings.Builder
+	hud := hudCommands(s)
+	spec := specCommand(playerName, playerSteamID, playerEntityID)
+	prepareAt := func(tick int, nameCmd string) {
+		chunk := []string{}
+		chunkLen := 0
+		flush := func() {
+			if len(chunk) == 0 {
+				return
+			}
+			fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"%s\"\n", tick, strings.Join(chunk, "; "))
+			chunk, chunkLen = nil, 0
+		}
+		for _, c := range append(append([]string{}, hud...), spec) {
+			if chunkLen+len(c)+2 > 340 {
+				flush()
+			}
+			chunk = append(chunk, c)
+			chunkLen += len(c) + 2
+		}
+		flush()
+		if nameCmd != "" {
+			fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"%s\"\n", tick, nameCmd)
+		}
+	}
+
 	b.WriteString("// Gerado pelo cs2-clipei - gravacao de demo, nao usar em partida.\n")
 	fmt.Fprintf(&b, "// Sessao unica: %d clip(s), HUD %s, %dx%d@%d, %s.\n", len(sorted), s.HudPreset, s.Width, s.Height, s.FPS, s.DisplayMode)
 	b.WriteString("echo CS2CLIPEI_CFG_START\n")
 	b.WriteString("mirv_cvar_unhide_all\n")
-	for _, c := range hudCommands(s) {
+	for _, c := range hud {
 		b.WriteString(c + "\n")
 	}
-	// HUD alias in chunks so no alias line approaches the limit.
-	hudAliases := []string{}
-	chunk := []string{}
-	chunkLen := 0
-	flush := func() {
-		if len(chunk) == 0 {
-			return
-		}
-		name := fmt.Sprintf("cs2clipei_hud%d", len(hudAliases)+1)
-		fmt.Fprintf(&b, "alias %s \"%s\"\n", name, strings.Join(chunk, "; "))
-		hudAliases = append(hudAliases, name)
-		chunk, chunkLen = nil, 0
-	}
-	for _, c := range hudCommands(s) {
-		if chunkLen+len(c)+2 > 360 {
-			flush()
-		}
-		chunk = append(chunk, c)
-		chunkLen += len(c) + 2
-	}
-	flush()
-	fmt.Fprintf(&b, "alias cs2clipei_hud \"%s\"\n", strings.Join(hudAliases, "; "))
-	fmt.Fprintf(&b, "alias cs2clipei_spec \"%s\"\n", specCommand(playerName, playerSteamID, playerEntityID))
 	b.WriteString("mirv_script_load \"mirv_script_spec_lock.js\"\n")
 	b.WriteString("mirv_streams record screen enabled 0\n")
 	b.WriteString("mirv_streams add normal clip\n")
 	fmt.Fprintf(&b, "mirv_streams record fps %d\n", s.FPS)
 	b.WriteString("mirv_streams record startMovieWav 1\n")
 	// Direct-to-MP4 via FFmpeg preset: no giant TGA sequence on disk.
-	// Syntax per advancedfx wiki Source2:mirv_streams.
-	fmt.Fprintf(&b, "mirv_streams settings add ffmpeg cs2clipei \"%s {QUOTE}{AFX_STREAM_PATH}\\\\video.mp4{QUOTE}\"\n", encoderPreset(s))
+	// Syntax per advancedfx wiki Source2:mirv_streams (single
+	// backslash before the file name, as in the official examples).
+	// The preset only works if ffmpeg.exe exists in
+	// <hlae>/ffmpeg/bin — ensured before launch (ensureHlaeFFmpeg).
+	fmt.Fprintf(&b, "mirv_streams settings add ffmpeg cs2clipei \"%s {QUOTE}{AFX_STREAM_PATH}\\video.mp4{QUOTE}\"\n", encoderPreset(s))
+	b.WriteString("mirv_streams settings edit afxDefault settings cs2clipei\n")
 	b.WriteString("mirv_streams edit clip settings cs2clipei\n")
 	b.WriteString("mirv_cmd clear\n")
 
@@ -246,19 +260,21 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 			nameCmd = fmt.Sprintf(`mirv_streams record name "%s"`, rec)
 		}
 		if i == 0 {
-			fmt.Fprintf(&b, "mirv_cmd addAtTick 64 \"cs2clipei_hud; demo_gototick %d; demo_resume\"\n", seekTick)
+			prepareAt(64, "")
+			fmt.Fprintf(&b, "mirv_cmd addAtTick 64 \"demo_gototick %d; demo_resume\"\n", seekTick)
 		}
 		// Spec+HUD repeats between seek/previous end and record start.
 		low := seekTick
 		if i > 0 && sorted[i-1].EndTick > low {
 			low = sorted[i-1].EndTick
 		}
-		for _, t := range []int{low + 32, seq.StartTick - 64, seq.StartTick - 2} {
+		for _, t := range []int{low + 32, seq.StartTick - 2} {
 			if t > low && t < seq.StartTick {
-				fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"%s; %s\"\n", t, prepareCmd, nameCmd)
+				prepareAt(t, nameCmd)
 			}
 		}
-		fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"echo CS2CLIPEI_CLIP_START %d; %s; %s; mirv_streams record start\"\n", seq.StartTick, i+1, prepareCmd, nameCmd)
+		fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"%s\"\n", seq.StartTick, nameCmd)
+		fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"echo CS2CLIPEI_CLIP_START %d; mirv_streams record start\"\n", seq.StartTick, i+1)
 		endCmd := fmt.Sprintf("echo CS2CLIPEI_CLIP_END %d; mirv_streams record end", i+1)
 		if i+1 < len(sorted) {
 			next := sorted[i+1]
@@ -434,6 +450,25 @@ func prepareBatchRender(batchID, demoPath, playerName, playerSteamID string, pla
 	for i := range sorted {
 		if err := os.MkdirAll(clipRecordDir(recordDir, i), 0o755); err != nil {
 			return renderPlan{}, err
+		}
+	}
+	// The record path goes inside quoted mirv_cmd strings, where a
+	// space would need nested quotes that break the console
+	// tokenizer — and with it possibly the record start in the same
+	// string. The 8.3 short path is space-free only when the volume
+	// has 8.3 names enabled; GetShortPathName silently returns the
+	// long path (with the space from e.g. "C:\\Users\\<nome com espaco>")
+	// when it does not. If that happens, record under a space-free
+	// folder at the volume root instead.
+	if strings.Contains(shortPath(recordDir), " ") {
+		if vol := filepath.VolumeName(jobDir); vol != "" {
+			rootRecord := filepath.Join(vol+string(filepath.Separator), "cs2clipei-record", batchID)
+			if err := os.MkdirAll(rootRecord, 0o755); err == nil {
+				recordDir = rootRecord
+				for i := range sorted {
+					_ = os.MkdirAll(clipRecordDir(recordDir, i), 0o755)
+				}
+			}
 		}
 	}
 	cfg := buildBatchRenderCfg(demoPath, playerName, playerSteamID, playerEntityID, recordDir, sorted, s)
@@ -612,7 +647,18 @@ func (a *App) finalizeClip(ctx context.Context, job *Job, clipDir, outputPath st
 			return fmt.Errorf("FFmpeg falhou: %w", err)
 		}
 	} else {
-		return fmt.Errorf("nenhum vídeo gravado para este clip")
+		found := []string{}
+		_ = filepath.Walk(clipDir, func(path string, info os.FileInfo, err error) error {
+			if err == nil && !info.IsDir() {
+				rel, _ := filepath.Rel(clipDir, path)
+				found = append(found, fmt.Sprintf("%s (%d bytes)", rel, info.Size()))
+			}
+			return nil
+		})
+		if len(found) == 0 {
+			return fmt.Errorf("nenhum vídeo gravado para este clip (pasta %s vazia; o HLAE não escreveu nada — veja o console.log)", clipDir)
+		}
+		return fmt.Errorf("nenhum vídeo gravado para este clip (encontrado em %s: %s)", clipDir, strings.Join(found, ", "))
 	}
 	job.Output = outputPath
 	a.jobLog(job, "MP4 pronto: "+outputPath)
@@ -650,6 +696,10 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		return
 	}
 	s := normalizeSettings(a.store.settings)
+	if err := ensureHlaeFFmpeg(); err != nil {
+		failAll(fmt.Errorf("FFmpeg do HLAE ausente e não consegui copiar: %w (sem ele a gravação não gera arquivo)", err))
+		return
+	}
 	batchID := jobs[0].BatchID
 	plan, err := prepareBatchRender(batchID, entry.Summary.DemoPath, req.PlayerName, req.PlayerSteamID, req.PlayerEntityID, req.Sequences, s.OutputDir, entry.Summary.Map, s)
 	if err != nil {
@@ -851,7 +901,20 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		}
 		a.writeJobLog(job)
 	}
-	_ = os.RemoveAll(plan.RecordDir)
+	// Keep the record folder when any clip failed: it is the primary
+	// evidence of what HLAE actually wrote (and where). Deleting it
+	// unconditionally destroyed that evidence on the v0.1.2 test.
+	failed := false
+	for _, job := range jobs {
+		if job.Status == "error" {
+			failed = true
+		}
+	}
+	if failed {
+		a.jobLog(jobs[0], "Pasta de gravação mantida para diagnóstico: "+plan.RecordDir)
+	} else {
+		_ = os.RemoveAll(plan.RecordDir)
+	}
 }
 
 func tailLines(s string, n int) string {
