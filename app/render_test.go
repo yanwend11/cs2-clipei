@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -50,12 +49,41 @@ func TestAccountID(t *testing.T) {
 	}
 }
 
-func TestHlaeArgs(t *testing.T) {
-	args := hlaeArgs(`C:\tools\hlae\x64\AfxHookSource2.dll`, `C:\Steam\cs2.exe`, `C:\jobs\mmcfg`, normalizeSettings(Settings{Width: 1280, Height: 720}), 54321)
-	joined := strings.Join(args, " ")
-	for _, want := range []string{"-customLoader", "-noGui", "-autoStart", "-noConfig", "-hookDllPath", "-programPath", "-cmdLine", "-insecure", "+exec cs2clipei_render", "-addEnv", "USRLOCALCSGO=", "-condebug", "-vconport 54321", "-w 1280", "-h 720"} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("args missing %q: %s", want, joined)
+// TestHlaeArgsExactLaunchLine locks the complete HLAE customLoader
+// argument list and the exact CS2 cmdLine token order. Regression:
+// adding "-vconport <port>" to the cmdLine (v0.1.0) broke rendering
+// on a real PC — CS2 opened without -insecure taking effect, HLAE
+// did not appear and the demo never loaded. Any change to this line
+// must be deliberate and proven on a real CS2/HLAE install.
+func TestHlaeArgsExactLaunchLine(t *testing.T) {
+	cases := []struct {
+		mode    string
+		cmdLine string
+	}{
+		{"fullscreen", "-steam -insecure +sv_lan 1 -console -condebug -novid -fullscreen -w 1280 -h 720 -afxDisableSteamStorage +exec cs2clipei_render"},
+		{"windowed", "-steam -insecure +sv_lan 1 -console -condebug -novid -sw -w 1280 -h 720 -afxDisableSteamStorage +exec cs2clipei_render"},
+		{"borderless", "-steam -insecure +sv_lan 1 -console -condebug -novid -sw -noborder -w 1280 -h 720 -afxDisableSteamStorage +exec cs2clipei_render"},
+	}
+	for _, tc := range cases {
+		args := hlaeArgs(`C:\tools\hlae\x64\AfxHookSource2.dll`, `C:\Steam\cs2.exe`, `C:\jobs\mmcfg`,
+			normalizeSettings(Settings{Width: 1280, Height: 720, DisplayMode: tc.mode}))
+		want := []string{
+			"-customLoader", "-noGui", "-autoStart", "-noConfig",
+			"-hookDllPath", `C:\tools\hlae\x64\AfxHookSource2.dll`,
+			"-programPath", `C:\Steam\cs2.exe`,
+			"-cmdLine", tc.cmdLine,
+			"-addEnv", `USRLOCALCSGO=C:\jobs\mmcfg`,
+		}
+		if len(args) != len(want) {
+			t.Fatalf("%s: args = %q, want %q", tc.mode, args, want)
+		}
+		for i := range want {
+			if args[i] != want[i] {
+				t.Errorf("%s: args[%d] = %q, want %q (full: %q)", tc.mode, i, args[i], want[i], args)
+			}
+		}
+		if strings.Contains(strings.Join(args, " "), "-vconport") {
+			t.Errorf("%s: cmdLine must not contain -vconport: %q", tc.mode, args)
 		}
 	}
 }
@@ -211,15 +239,15 @@ func TestBatchCfgSingleSession(t *testing.T) {
 }
 
 func TestDisplayModeAndCustomResolution(t *testing.T) {
-	win := strings.Join(hlaeArgs("h.dll", "cs2.exe", "cfg", normalizeSettings(Settings{Width: 1600, Height: 900, DisplayMode: "windowed"}), 54321), " ")
+	win := strings.Join(hlaeArgs("h.dll", "cs2.exe", "cfg", normalizeSettings(Settings{Width: 1600, Height: 900, DisplayMode: "windowed"})), " ")
 	if !strings.Contains(win, "-sw -w 1600 -h 900") || strings.Contains(win, "-fullscreen") {
 		t.Errorf("windowed args: %s", win)
 	}
-	bl := strings.Join(hlaeArgs("h.dll", "cs2.exe", "cfg", normalizeSettings(Settings{DisplayMode: "borderless"}), 54321), " ")
+	bl := strings.Join(hlaeArgs("h.dll", "cs2.exe", "cfg", normalizeSettings(Settings{DisplayMode: "borderless"})), " ")
 	if !strings.Contains(bl, "-sw -noborder") {
 		t.Errorf("borderless args: %s", bl)
 	}
-	fs := strings.Join(hlaeArgs("h.dll", "cs2.exe", "cfg", normalizeSettings(Settings{}), 54321), " ")
+	fs := strings.Join(hlaeArgs("h.dll", "cs2.exe", "cfg", normalizeSettings(Settings{})), " ")
 	if !strings.Contains(fs, "-fullscreen") {
 		t.Errorf("fullscreen args: %s", fs)
 	}
@@ -250,20 +278,22 @@ func TestHudPovSpectatorOff(t *testing.T) {
 	}
 }
 
-func TestPickFreeTCPPort(t *testing.T) {
-	port, err := pickFreeTCPPort()
+func TestTCPPortFree(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if port <= 0 || port > 65535 || port == 29000 {
-		t.Errorf("porta inválida: %d", port)
-	}
-	// The returned port must actually be bindable right after.
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
-	if err != nil {
-		t.Fatalf("porta %d não está livre: %v", port, err)
+	port := ln.Addr().(*net.TCPAddr).Port
+	if tcpPortFree(port) {
+		t.Errorf("porta %d ocupada deveria ser detectada como não livre", port)
 	}
 	_ = ln.Close()
+	if !tcpPortFree(port) {
+		t.Errorf("porta %d liberada deveria ser detectada como livre", port)
+	}
+	if vconsolePort != 29000 {
+		t.Errorf("vconsolePort = %d, want 29000 (porta fixa do VConsole do CS2)", vconsolePort)
+	}
 }
 
 func TestConsoleLogContains(t *testing.T) {

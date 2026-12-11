@@ -5,6 +5,25 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.1.1] - 2026-12-11
+
+### Corrigido
+
+- **Regressão de render da v0.1.0** — a opção de lançamento
+  `-vconport <porta>`, adicionada para contornar o diálogo
+  "VConComm failed to listen on port 29000", quebrou a gravação:
+  o CS2 abria sem o modo `-insecure` fazer efeito, o HLAE não
+  aparecia e a demo não carregava. A opção foi removida e a linha
+  de lançamento do CS2 via HLAE voltou exatamente à que funcionava
+  (travada por teste de regressão com a ordem completa dos
+  argumentos).
+- **Conflito de porta 29000 sem mexer no lançamento** — antes de
+  abrir o CS2, o app confere se a porta do VConsole está livre e
+  aguarda ela liberar (a colisão é intermitente); se continuar
+  ocupada, avisa com erro claro sem abrir o jogo. O watchdog que
+  detecta o erro VConComm no `console.log` e fecha o CS2 em vez de
+  travar no diálogo foi mantido.
+
 ## [0.1.0] - 2026-12-11
 
 Primeira versão utilizável: importar uma demo do CS2, escolher o

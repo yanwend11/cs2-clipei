@@ -239,37 +239,54 @@ func buildRenderCfg(demoPath, playerName, playerSteamID string, playerEntityID i
 	return buildBatchRenderCfg(demoPath, playerName, playerSteamID, playerEntityID, recordDir, []sequences.Sequence{seq}, s)
 }
 
-// pickFreeTCPPort returns a currently-free TCP port for the CS2
-// VConsole listener. CS2 (Source 2) listens on 29000 by default and
-// shows a modal "VConComm failed to listen on port 29000" dialog when
-// that port is taken — which happens in practice because this app's
-// own WebView2 process may hold 29000 as the local port of an
-// outbound HTTPS connection. Binding 127.0.0.1:0 lets the OS pick a
-// free ephemeral port; we then also verify it binds on all
-// interfaces (how the game listens) before handing it to CS2 via
-// -vconport, the Source 2 launch option that overrides the VConsole
-// port. There is an inherent tiny race between closing our probe
-// listener and CS2 binding the port; the watchdog detects the
-// VConComm failure in console.log and reports it instead of hanging.
-func pickFreeTCPPort() (int, error) {
-	for attempt := 0; attempt < 20; attempt++ {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			return 0, err
-		}
-		port := ln.Addr().(*net.TCPAddr).Port
-		_ = ln.Close()
-		if port == 29000 {
-			continue
-		}
-		probe, err := net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", port))
-		if err != nil {
-			continue
-		}
-		_ = probe.Close()
-		return port, nil
+// vconsolePort is the fixed TCP port CS2 (Source 2) listens on for
+// VConsole. When it is taken — which happens in practice because this
+// app's own WebView2 process may hold 29000 as the local port of an
+// outbound HTTPS connection — CS2 shows a modal "VConComm failed to
+// listen on port 29000" dialog and the render hangs.
+//
+// NOTE (regression v0.1.0 -> v0.1.1): do NOT try to move this port
+// with a "-vconport <port>" launch option. That was added in the
+// previous build and broke rendering entirely on a real PC: CS2
+// opened without -insecure taking effect, HLAE did not appear and
+// the demo never loaded. The official HLAE customLoader command line
+// has no such option and there is no documented safe position for it
+// in CS2, so the launch line stays exactly the one that worked and
+// the port conflict is handled outside it: preflight check + wait
+// below, plus the watchdog that detects the VConComm error in
+// console.log and fails fast instead of hanging on the dialog.
+const vconsolePort = 29000
+
+// tcpPortFree reports whether port can currently be bound on all
+// interfaces, the way CS2 listens for VConsole.
+func tcpPortFree(port int) bool {
+	ln, err := net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", port))
+	if err != nil {
+		return false
 	}
-	return 0, fmt.Errorf("não encontrei uma porta TCP livre para o VConsole do CS2")
+	_ = ln.Close()
+	return true
+}
+
+// waitVConsolePortFree polls until the VConsole port is free or the
+// timeout elapses. The collision is intermittent (an ephemeral local
+// port of some outbound connection), so waiting a few seconds often
+// lets it clear. Returns true when the port is free.
+func waitVConsolePortFree(ctx context.Context, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		if tcpPortFree(vconsolePort) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 // consoleLogContains reports whether the CS2 console.log (written by
@@ -292,11 +309,14 @@ func consoleLogContains(plan renderPlan, substr string) bool {
 // hlaeArgs builds the HLAE customLoader command line that launches CS2
 // with the AfxHookSource2 DLL injected, demo-only flags and an isolated
 // config folder (USRLOCALCSGO). -condebug writes console.log into the
-// isolated cfg folder for diagnosis. -vconport moves the Source 2
-// VConsole listener off the default 29000 (see pickFreeTCPPort).
+// isolated cfg folder for diagnosis. The cmdLine token order is
+// locked by TestHlaeArgsExactLaunchLine: adding an undocumented
+// option here (-vconport) broke -insecure/HLAE/demo loading on a
+// real PC, so do not insert new launch options without proof they
+// are accepted by CS2 via the HLAE customLoader.
 // Per the official HLAE Interfaces wiki: parameters are case
 // sensitive; -noConfig avoids touching HLAE's own saved settings.
-func hlaeArgs(hookDLL, cs2Exe, cfgRoot string, s Settings, vconPort int) []string {
+func hlaeArgs(hookDLL, cs2Exe, cfgRoot string, s Settings) []string {
 	display := "-fullscreen"
 	switch s.DisplayMode {
 	case "windowed":
@@ -304,7 +324,7 @@ func hlaeArgs(hookDLL, cs2Exe, cfgRoot string, s Settings, vconPort int) []strin
 	case "borderless":
 		display = "-sw -noborder"
 	}
-	cmdLine := fmt.Sprintf("-steam -insecure +sv_lan 1 -console -condebug -novid -vconport %d %s -w %d -h %d -afxDisableSteamStorage +exec cs2clipei_render", vconPort, display, s.Width, s.Height)
+	cmdLine := fmt.Sprintf("-steam -insecure +sv_lan 1 -console -condebug -novid %s -w %d -h %d -afxDisableSteamStorage +exec cs2clipei_render", display, s.Width, s.Height)
 	return []string{
 		"-customLoader", "-noGui", "-autoStart", "-noConfig",
 		"-hookDllPath", hookDLL,
@@ -569,14 +589,24 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	}
 	a.jobLog(jobs[0], "Plano da sessão: "+plan.JobDir+" (cfg em "+plan.CfgPath+")")
 
-	vconPort, err := pickFreeTCPPort()
-	if err != nil {
-		failAll(err)
-		return
+	if !tcpPortFree(vconsolePort) {
+		a.jobLog(jobs[0], fmt.Sprintf("Porta %d (VConsole do CS2) ocupada; aguardando liberar para não travar no diálogo VConComm…", vconsolePort))
+		if !waitVConsolePortFree(ctx, 20*time.Second) {
+			if ctx.Err() != nil {
+				failAll(fmt.Errorf("cancelado pelo usuário"))
+				return
+			}
+			failAll(fmt.Errorf("a porta %d, que o CS2 usa para o VConsole, está ocupada por outro processo (pode ser o próprio cs2-clipei); feche e reabra o cs2-clipei e renderize de novo", vconsolePort))
+			return
+		}
+		a.jobLog(jobs[0], "Porta do VConsole liberada.")
 	}
-	a.jobLog(jobs[0], fmt.Sprintf("Porta do VConsole do CS2: %d (via -vconport, fora da padrão 29000).", vconPort))
+	// Remove any stale console.log so the VConComm watchdog only
+	// reacts to this session's output.
+	_ = os.Remove(filepath.Join(plan.CfgRoot, "console.log"))
+	_ = os.Remove(filepath.Join(plan.CfgRoot, "cfg", "console.log"))
 	before := cs2PIDs()
-	args := hlaeArgs(hlaeHook(), st.CS2.Path, plan.CfgRoot, s, vconPort)
+	args := hlaeArgs(hlaeHook(), st.CS2.Path, plan.CfgRoot, s)
 	a.jobLog(jobs[0], fmt.Sprintf("Lançando CS2 via HLAE uma única vez para %d clip(s) (somente demo, -insecure)…", len(plan.Sequences)))
 	cmd := exec.Command(hlaeExe(), args...)
 	hideWindow(cmd)
@@ -646,7 +676,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 			break
 		}
 		if !sawAny && consoleLogContains(plan, "VConComm failed to listen") {
-			watchdogErr = fmt.Errorf("o CS2 não conseguiu abrir a porta do VConsole (%d) e mostrou um diálogo de erro; CS2 fechado pelo watchdog. Feche o diálogo se ele ainda estiver na tela e renderize de novo. Veja console.log em %s", vconPort, plan.JobDir)
+			watchdogErr = fmt.Errorf("o CS2 não conseguiu abrir a porta %d do VConsole e mostrou um diálogo de erro; CS2 fechado pelo watchdog. Feche o diálogo se ele ainda estiver na tela e renderize de novo. Veja console.log em %s", vconsolePort, plan.JobDir)
 		} else if !sawAny && time.Now().After(recordDeadline) {
 			watchdogErr = fmt.Errorf("a gravação não começou em 4 minutos (seek/spec/record não disparou); CS2 fechado pelo watchdog. Veja console.log em %s", plan.JobDir)
 		} else if sawAny && time.Since(lastGrowth) > 3*time.Minute {
