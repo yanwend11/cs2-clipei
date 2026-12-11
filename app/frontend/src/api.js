@@ -72,6 +72,11 @@ export async function getMapRadar(map) {
   return backend().GetMapRadar(map)
 }
 
+export async function listWeaponIcons() {
+  if (!isDesktop()) return {}
+  return backend().ListWeaponIcons()
+}
+
 export async function listSkinCatalog() {
   if (!isDesktop()) return []
   return backend().ListSkinCatalog()

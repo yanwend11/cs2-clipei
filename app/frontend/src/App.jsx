@@ -108,6 +108,30 @@ function OverlayPicker({ settings, onChange }) {
   )
 }
 
+// Ícones de arma (catálogo público, runtime). Sem ícone = texto.
+let weaponIconsCache = null
+function useWeaponIcons() {
+  const [icons, setIcons] = useState(weaponIconsCache || {})
+  useEffect(() => {
+    if (weaponIconsCache) return
+    api.listWeaponIcons().then((m) => { weaponIconsCache = m || {}; setIcons(weaponIconsCache) }).catch(() => {})
+  }, [])
+  return icons
+}
+const weaponIcon = (icons, weapon) => {
+  if (!weapon) return ''
+  if (icons[weapon]) return icons[weapon]
+  const w = weapon.toLowerCase()
+  if (w.includes('knife') || w.includes('bayonet') || w.includes('karambit') || w.includes('daggers')) return icons.__knife__ || ''
+  return ''
+}
+function WeaponIcon({ icons, weapon, size = 34 }) {
+  const src = weaponIcon(icons, weapon)
+  if (!src) return <span className="weapon-name">{weapon}</span>
+  return <img className="weapon-icon" src={src} alt={weapon} title={weapon}
+    style={{ width: size }} loading="lazy" draggable={false} />
+}
+
 // Mapa de kills estilo HLTV: radar do mapa (lido da instalação do
 // CS2 pelo backend; fundo esquemático se indisponível) com X onde a
 // vítima morreu, ponto do atacante e linha entre eles. Lista do
@@ -119,6 +143,7 @@ function KillMap({ entry, playerId, selectedRounds }) {
   const [onlyMine, setOnlyMine] = useState(false)
   const [selected, setSelected] = useState(-1)
   const [level, setLevel] = useState('')
+  const icons = useWeaponIcons()
 
   useEffect(() => {
     let live = true
@@ -255,7 +280,9 @@ function KillMap({ entry, playerId, selectedRounds }) {
                 onClick={() => setSelected(k.idx === selected ? -1 : k.idx)}>
                 <span className="kill-time">{fmtTime((k.tick - roundStart) / summary.tickRate)}</span>
                 <strong style={{ color: teamColor(k.attackerTeam) }}>{nameOf(k.attackerSteamId)}</strong>
-                <span className="muted">{k.weapon}{k.headshot ? ' ⌖' : ''} →</span>
+                <WeaponIcon icons={icons} weapon={k.weapon} />
+                {k.headshot && <span className="hs-badge" title="Headshot">⌖ HS</span>}
+                <span className="muted">→</span>
                 <strong style={{ color: teamColor(k.victimTeam) }}>{nameOf(k.victimSteamId)}</strong>
                 {sections.length > 1 && !inSection(k) && <span className="muted">(outro nível)</span>}
               </button>
@@ -354,6 +381,18 @@ export default function App() {
     (k) => k.round === n && k.attackerSteamId === playerId && k.attackerSteamId !== k.victimSteamId).length : 0
   const toggleRound = (n) => setSelectedRounds((r) =>
     r.includes(n) ? r.filter((x) => x !== n) : [...r, n].sort((a, b) => a - b))
+  const weaponIcons = useWeaponIcons()
+  // Placar acumulado até cada round (para os cards visuais).
+  const scoreAt = (n) => {
+    let ct = 0, t = 0
+    for (const r of entry?.summary.rounds || []) {
+      if (r.number > n) break
+      if (r.winner === 'CT') ct++; else if (r.winner === 'T') t++
+    }
+    return `${ct}–${t}`
+  }
+  const playerKillsInRound = (n) => entry ? entry.summary.kills.filter(
+    (k) => k.round === n && k.attackerSteamId === playerId && k.attackerSteamId !== k.victimSteamId) : []
 
   const doRenderBatch = () => run('render', async () => {
     // Salva as settings atuais antes: mudança não salva (ex.: fog)
@@ -484,16 +523,35 @@ export default function App() {
                       ))}
                     </div>
 
-                    <h3>Rounds</h3>
-                    <p className="muted small-text">Selecione os rounds (nenhum = todos). O número é suas kills no round.</p>
-                    <div className="rounds">
-                      {entry.summary.rounds.map((r) => (
-                        <button key={r.number} title={`Round ${r.number}: ${killsInRound(r.number)} kills`}
-                          className={selectedRounds.includes(r.number) ? 'round active' : 'round'}
-                          onClick={() => toggleRound(r.number)}>
-                          R{r.number}<small>{killsInRound(r.number)}k</small>
-                        </button>
-                      ))}
+                    <h3>🏆 Rounds</h3>
+                    <p className="muted small-text">Clique para selecionar (nenhum = todos). Ícones = suas kills no round.</p>
+                    <div className="round-cards">
+                      {entry.summary.rounds.map((r) => {
+                        const mine = playerKillsInRound(r.number)
+                        return (
+                          <button key={r.number}
+                            title={`Round ${r.number} · placar ${scoreAt(r.number)} · vencedor ${r.winner || '?'} · ${mine.length} kills suas`}
+                            className={`round-card${selectedRounds.includes(r.number) ? ' active' : ''} winner-${(r.winner || '').toLowerCase()}`}
+                            onClick={() => toggleRound(r.number)}>
+                            <span className="round-card-top">
+                              <strong>R{r.number}</strong>
+                              <span className="round-score">{scoreAt(r.number)}</span>
+                              <span className={`team ${r.winner}`}>{r.winner || '—'}</span>
+                            </span>
+                            <span className="round-kills">
+                              {mine.length === 0
+                                ? <span className="muted small-text">sem kills</span>
+                                : mine.slice(0, 5).map((k, i) => (
+                                  <span key={i} className="round-kill" title={`${k.weapon}${k.headshot ? ' · headshot' : ''}`}>
+                                    <WeaponIcon icons={weaponIcons} weapon={k.weapon} size={30} />
+                                    {k.headshot && <i className="hs-dot" />}
+                                  </span>
+                                ))}
+                              {mine.length > 5 && <span className="muted small-text">+{mine.length - 5}</span>}
+                            </span>
+                          </button>
+                        )
+                      })}
                     </div>
                     <div className="row">
                       <button className="ghost" onClick={() => setSelectedRounds([])}>Todos os rounds</button>

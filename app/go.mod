@@ -3,6 +3,7 @@ module github.com/yanwend11/cs2-clipei/app
 go 1.27.5
 
 require (
+	github.com/klauspost/compress v1.20.5
 	github.com/markus-wa/demoinfocs-golang/v6 v6.0.0-rc.2
 	github.com/wailsapp/wails/v2 v2.17.2
 	github.com/yanwend11/cs2-clipei/core v0.0.0

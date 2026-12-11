@@ -5,6 +5,34 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.10.0] - 2026-12-11
+
+### Corrigido
+
+- **Radar do mapa de kills em branco**: no PC do Yan a imagem caía
+  no fundo esquemático com "COMPRESSED_MIP_SIZE inconsistente". O
+  formato real guarda o array de tamanhos de mip depois do header
+  de 12 bytes, fora do `size` declarado do extra-data, com
+  `mipsOffset` relativo ao próprio campo — o parser antigo
+  validava contra o `size` e rejeitava o arquivo. Agora lê como o
+  ValveResourceFormat atual (método 0/1/2 = nenhum/LZ4/Zstd,
+  array em `payload+4+mipsOffset`, limitado ao bloco DATA), com
+  decodificador Zstd (klauspost/compress) e skip de mips no
+  tamanho cru quando o "comprimido" é maior. Regressões com o
+  layout real (size curto, offset com padding, Zstd).
+
+### Adicionado
+
+- **Rounds e kills visuais na Biblioteca**: cards de round com
+  placar acumulado, vencedor (barra CT/T) e ícones das armas das
+  kills do jogador no round (headshot com ponto vermelho); na
+  lista de kills do mapa, ícone da arma entre atacante e vítima
+  e selo de headshot. Ícones do catálogo público
+  ByMykel/CSGO-API (`base_weapons.json`, MIT) baixado em runtime
+  com cache de 7 dias — nenhum asset da Valve no app/repo; sem
+  rede/cache, fallback para o nome da arma em texto. Seleção de
+  rounds/clips para renderizar inalterada.
+
 ## [0.9.0] - 2026-12-11
 
 ### Adicionado

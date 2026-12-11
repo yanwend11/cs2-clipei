@@ -8,6 +8,8 @@ import (
 	"image/jpeg"
 	"image/png"
 	"testing"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 type extra struct {
@@ -447,5 +449,63 @@ func TestBC7AllModesSolidWhiteAndRotation(t *testing.T) {
 	decodeBC7Block(bw.buf, &px)
 	if px[0] != 0 || px[1] != 0 || px[2] != 0 || px[3] != 255 {
 		t.Fatalf("modo5 rotação: %v", px[:4])
+	}
+}
+
+// Regressão do radar real (v0.9.0 no PC do Yan): o size declarado do
+// COMPRESSED_MIP_SIZE é só o header de 12 bytes e o array de tamanhos
+// vem depois, fora do size. O parser antigo rejeitava com
+// "COMPRESSED_MIP_SIZE inconsistente".
+func TestCompressedMipSizeDeclaredSizeExcludesArray(t *testing.T) {
+	comp := []byte{0x4F, 10, 20, 30, 255, 4, 0, 60 - 4 - 15}
+	le := binary.LittleEndian
+	// Payload físico: header 12 + array 4, mas buildVTex declara
+	// size=len(payload); simulamos o arquivo real truncando o size
+	// via payload com padding extra e ajuste manual abaixo.
+	payload := make([]byte, 12+4)
+	le.PutUint32(payload[0:], 1)
+	le.PutUint32(payload[4:], 8)
+	le.PutUint32(payload[8:], 1)
+	le.PutUint32(payload[12:], uint32(len(comp)))
+	data := buildVTex(vtexRGBA8888, 4, 4, 1, []extra{{extraCompressed, payload}}, comp)
+	// DATA em 44; tabela extra em 44+40; size do 1º extra em +8.
+	le.PutUint32(data[44+40+8:], 12)
+	out, _, _, err := decodeVTex(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := pixel(decodePNG(t, out), 3, 3); p != (color.NRGBA{10, 20, 30, 255}) {
+		t.Fatalf("size curto: %v", p)
+	}
+}
+
+// mipsOffset maior que 8 (padding entre header e array) e método Zstd.
+func TestCompressedMipZstdWithOffset(t *testing.T) {
+	raw := make([]byte, 64*64*4)
+	for i := range raw {
+		raw[i] = byte(i)
+		if i%4 == 3 {
+			raw[i] = 255
+		}
+	}
+	enc, err := zstd.NewWriter(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	comp := enc.EncodeAll(raw, nil)
+	enc.Close()
+	le := binary.LittleEndian
+	payload := make([]byte, 12+8+4) // header + padding 8 + array
+	le.PutUint32(payload[0:], 2)    // Zstd
+	le.PutUint32(payload[4:], 16)   // array em payload+4+16 = +20
+	le.PutUint32(payload[8:], 1)
+	le.PutUint32(payload[20:], uint32(len(comp)))
+	out, _, _, err := decodeVTex(buildVTex(vtexRGBA8888, 64, 64, 1,
+		[]extra{{extraCompressed, payload}}, comp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := pixel(decodePNG(t, out), 1, 0); p != (color.NRGBA{4, 5, 6, 255}) {
+		t.Fatalf("zstd: %v", p)
 	}
 }

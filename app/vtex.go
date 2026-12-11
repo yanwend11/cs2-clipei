@@ -11,8 +11,11 @@
 //     extraDataOffset u32 (relativo ao próprio campo), extraDataCount u32.
 //     Cada extra-data: type u32, offset u32 (relativo ao campo offset), size u32.
 //     Tipos: 3=METADATA (u16 ?, nonPow2Width u16, nonPow2Height u16, ...),
-//     4=COMPRESSED_MIP_SIZE (u32 compressed?0/1, u32 =8, u32 numMips,
-//     depois numMips × i32 com o tamanho armazenado de cada mip, por nível).
+//     4=COMPRESSED_MIP_SIZE (u32 método 0=nenhum/1=LZ4/2=Zstd,
+//     u32 mipsOffset relativo ao próprio campo, u32 numMips; o array
+//     numMips × i32 fica em payload+4+mipsOffset e pode passar do
+//     size declarado do extra-data — o VRF atual lê assim, sem
+//     validar contra o size; foi isso que quebrou o radar real).
 //   - Os pixels NÃO ficam dentro do DATA: começam em DATA.offset+DATA.size
 //     (DataOffset no VRF), após todos os blocos do resource. Mips são
 //     armazenados do menor para o maior (nível numMipLevels-1 ... 1, 0).
@@ -29,7 +32,10 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"math/bits"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 // VTexFormat (valores do enum do ValveResourceFormat).
@@ -96,7 +102,7 @@ func decodeVTex(data []byte) (pngBytes []byte, width, height int, err error) {
 
 	nonPow2W, nonPow2H := 0, 0
 	var compressedMips []int
-	actuallyCompressed := false
+	mipMethod := 0 // 0=nenhum, 1=LZ4, 2=Zstd
 	if extraCount > 0 {
 		table := 32 + extraOff // extraOff é relativo ao campo em d[32]
 		for i := 0; i < extraCount; i++ {
@@ -107,10 +113,17 @@ func decodeVTex(data []byte) (pngBytes []byte, width, height int, err error) {
 			typ := le.Uint32(d[e:])
 			payload := e + 4 + int(le.Uint32(d[e+4:])) // relativo ao campo offset
 			size := int(le.Uint32(d[e+8:]))
-			if payload < 0 || size < 0 || payload+size > len(d) {
+			if payload < 0 || payload > len(d) || size < 0 {
 				return nil, 0, 0, fmt.Errorf("vtex: extra-data %d fora do DATA", typ)
 			}
-			p := d[payload : payload+size]
+			// O size declarado pode ser menor que o conteúdo real
+			// (COMPRESSED_MIP_SIZE: struct de 12 bytes + array depois).
+			// Limita ao DATA, não ao size.
+			end := payload + size
+			if end > len(d) {
+				end = len(d)
+			}
+			p := d[payload:end]
 			switch typ {
 			case extraMetadata:
 				if size >= 6 {
@@ -120,18 +133,22 @@ func decodeVTex(data []byte) (pngBytes []byte, width, height int, err error) {
 					}
 				}
 			case extraCompressed:
-				if size < 12 {
+				if payload+12 > len(d) {
 					return nil, 0, 0, fmt.Errorf("vtex: COMPRESSED_MIP_SIZE curto demais")
 				}
-				actuallyCompressed = le.Uint32(p[0:]) == 1
-				// p[4:8] deve ser 8 no VRF; não tratamos como fatal.
-				n := int(le.Uint32(p[8:]))
-				if n < 0 || 12+4*n > size {
-					return nil, 0, 0, fmt.Errorf("vtex: COMPRESSED_MIP_SIZE inconsistente")
+				mipMethod = int(le.Uint32(d[payload:]))
+				mipsOffset := int(le.Uint32(d[payload+4:]))
+				n := int(le.Uint32(d[payload+8:]))
+				// Array em payload+4+mipsOffset (mipsOffset relativo
+				// ao próprio campo; 8 = logo após o header de 12).
+				arrayAt := payload + 4 + mipsOffset
+				if mipMethod < 0 || mipMethod > 2 || n < 0 || n > 64 ||
+					arrayAt < payload+12 || arrayAt+4*n > len(d) {
+					return nil, 0, 0, fmt.Errorf("vtex: COMPRESSED_MIP_SIZE inconsistente (método=%d offset=%d mips=%d size=%d)", mipMethod, mipsOffset, n, size)
 				}
 				compressedMips = make([]int, n)
 				for m := 0; m < n; m++ {
-					compressedMips[m] = int(int32(le.Uint32(p[12+4*m:])))
+					compressedMips[m] = int(int32(le.Uint32(d[arrayAt+4*m:])))
 				}
 			}
 		}
@@ -186,11 +203,16 @@ func decodeVTex(data []byte) (pngBytes []byte, width, height int, err error) {
 	}
 	mip := pixels[pos:]
 	var raw []byte
-	if actuallyCompressed && stored < rawSize {
+	if mipMethod != 0 && stored < rawSize {
 		if pos+stored > len(pixels) {
-			return nil, 0, 0, fmt.Errorf("vtex: mip LZ4 truncado")
+			return nil, 0, 0, fmt.Errorf("vtex: mip comprimido truncado")
 		}
-		raw, err = lz4BlockDecode(mip[:stored], rawSize)
+		switch mipMethod {
+		case 1:
+			raw, err = lz4BlockDecode(mip[:stored], rawSize)
+		case 2:
+			raw, err = zstdDecode(mip[:stored], rawSize)
+		}
 		if err != nil {
 			return nil, 0, 0, err
 		}
@@ -271,11 +293,17 @@ func blocks(n int) int {
 }
 
 func storedMipSize(format, w, h, depth, level int, compressedMips []int) int {
+	raw := mipSize(format, w, h, depth, level)
 	if level < len(compressedMips) && compressedMips[level] >= 0 {
+		// Como o SkipMipmaps do VRF: mip "comprimido" maior ou igual
+		// ao cru está armazenado cru, no tamanho cru.
+		if raw > 0 && compressedMips[level] > raw {
+			return raw
+		}
 		return compressedMips[level]
 	}
-	if s := mipSize(format, w, h, depth, level); s > 0 {
-		return s
+	if raw > 0 {
+		return raw
 	}
 	return 0
 }
@@ -749,4 +777,34 @@ func decodeBC7Block(blk []byte, px *[64]byte) {
 			px[i*4+ch] = byte(c[ch])
 		}
 	}
+}
+
+// --- Zstd (método 2 de compressão de mip, builds recentes do CS2) ---
+
+func zstdDecode(src []byte, dstSize int) ([]byte, error) {
+	dec, err := zstd.NewReader(bytes.NewReader(src),
+		zstd.WithDecoderMaxMemory(uint64(dstSize)+1<<20))
+	if err != nil {
+		return nil, fmt.Errorf("vtex: Zstd inválido: %w", err)
+	}
+	defer dec.Close()
+	out := make([]byte, 0, dstSize)
+	buf := make([]byte, 64<<10)
+	for {
+		n, rerr := dec.Read(buf)
+		out = append(out, buf[:n]...)
+		if len(out) > dstSize {
+			return nil, fmt.Errorf("vtex: Zstd produziu mais que %d bytes", dstSize)
+		}
+		if rerr != nil {
+			if rerr == io.EOF {
+				break
+			}
+			return nil, fmt.Errorf("vtex: Zstd: %w", rerr)
+		}
+	}
+	if len(out) != dstSize {
+		return nil, fmt.Errorf("vtex: Zstd produziu %d bytes, esperado %d", len(out), dstSize)
+	}
+	return out, nil
 }
