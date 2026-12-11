@@ -56,6 +56,11 @@ type FaceitMatch struct {
 	// Kills/Deaths do jogador na partida, quando as stats vierem.
 	Kills  int `json:"kills"`
 	Deaths int `json:"deaths"`
+	// Placar estruturado e lado do jogador, para o card visual
+	// (vitória/derrota). PlayerFaction: "faction1"|"faction2"|"".
+	Score1        int    `json:"score1"`
+	Score2        int    `json:"score2"`
+	PlayerFaction string `json:"playerFaction"`
 }
 
 type FaceitListResult struct {
@@ -78,9 +83,7 @@ type faceitHistoryResp struct {
 		StartedAt  int64  `json:"started_at"`
 		FinishedAt int64  `json:"finished_at"`
 		FaceitURL  string `json:"faceit_url"`
-		Teams      map[string]struct {
-			Name string `json:"name"`
-		} `json:"teams"`
+		Teams      map[string]faceitTeamResp `json:"teams"`
 		Results struct {
 			Winner string         `json:"winner"`
 			Score  map[string]int `json:"score"`
@@ -100,13 +103,57 @@ type faceitMatchResp struct {
 			Pick []string `json:"pick"`
 		} `json:"map"`
 	} `json:"voting"`
-	Teams map[string]struct {
-		Name string `json:"name"`
-	} `json:"teams"`
+	Teams map[string]faceitTeamResp `json:"teams"`
 	Results struct {
 		Winner string         `json:"winner"`
 		Score  map[string]int `json:"score"`
 	} `json:"results"`
+}
+
+// Time numa resposta da API: no histórico o nome vem em
+// "nickname" (com players), no detalhe da partida em "name"
+// (com roster). Aceitar os dois — era a origem dos "?" na tela.
+type faceitTeamResp struct {
+	Name     string `json:"name"`
+	Nickname string `json:"nickname"`
+	Players  []struct {
+		PlayerID string `json:"player_id"`
+	} `json:"players"`
+	Roster []struct {
+		PlayerID string `json:"player_id"`
+	} `json:"roster"`
+}
+
+func (t faceitTeamResp) displayName() string {
+	if t.Name != "" {
+		return t.Name
+	}
+	return t.Nickname
+}
+
+func (t faceitTeamResp) hasPlayer(playerID string) bool {
+	for _, p := range t.Players {
+		if p.PlayerID == playerID {
+			return true
+		}
+	}
+	for _, p := range t.Roster {
+		if p.PlayerID == playerID {
+			return true
+		}
+	}
+	return false
+}
+
+// playerFaction diz em qual faction o jogador estava ("" se a
+// resposta não trouxer os elencos).
+func playerFaction(teams map[string]faceitTeamResp, playerID string) string {
+	for _, f := range []string{"faction1", "faction2"} {
+		if teams[f].hasPlayer(playerID) {
+			return f
+		}
+	}
+	return ""
 }
 
 type faceitStatsResp struct {
@@ -249,7 +296,9 @@ func (a *App) ListFaceitMatches(nickname, apiKey string) (FaceitListResult, erro
 			StartedAt: it.StartedAt, FinishedAt: it.FinishedAt,
 			FaceitURL: it.FaceitURL, Winner: it.Results.Winner,
 			Score: faceitScore(it.Results.Score),
-			Team1: it.Teams["faction1"].Name, Team2: it.Teams["faction2"].Name,
+			Score1: it.Results.Score["faction1"], Score2: it.Results.Score["faction2"],
+			Team1: it.Teams["faction1"].displayName(), Team2: it.Teams["faction2"].displayName(),
+			PlayerFaction: playerFaction(it.Teams, player.PlayerID),
 		}
 		if det, ok := cache.Details[it.MatchID]; ok && det.Map != "" {
 			m.Map = det.Map
@@ -276,6 +325,18 @@ func (a *App) ListFaceitMatches(nickname, apiKey string) (FaceitListResult, erro
 			}
 			if matches[idx].FaceitURL == "" {
 				matches[idx].FaceitURL = det.FaceitURL
+			}
+			if matches[idx].Team1 == "" {
+				matches[idx].Team1 = det.Teams["faction1"].displayName()
+			}
+			if matches[idx].Team2 == "" {
+				matches[idx].Team2 = det.Teams["faction2"].displayName()
+			}
+			if matches[idx].PlayerFaction == "" {
+				matches[idx].PlayerFaction = playerFaction(det.Teams, player.PlayerID)
+			}
+			if matches[idx].Winner == "" {
+				matches[idx].Winner = det.Results.Winner
 			}
 			matches[idx].DemoState = demoState(matches[idx].FinishedAt, len(det.DemoURL) > 0,
 				cache.Imported[matchID] != "", now)

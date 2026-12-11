@@ -5,6 +5,25 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.15.0] - 2026-12-11
+
+### Adicionado
+
+- **Downloads visuais**: partidas da FACEIT como cards com foto do
+  mapa (radar lido em runtime da instalação do CS2 do usuário,
+  nada redistribuído; sem imagem, gradiente com o nome do mapa),
+  placar grande do ponto de vista do jogador, selo
+  vitória/derrota, K/D, data relativa ("há 2h", "ontem") e estado
+  da demo como selo. Navegação lateral com ícones, foco visível e
+  transições suaves nas telas.
+
+### Corrigido
+
+- **Nomes dos times na FACEIT** apareciam como "?" — no histórico
+  da Data API o nome vem em `nickname` (com `players`), não em
+  `name`. O parse aceita os dois formatos, identifica a faction do
+  jogador e omite o que a API não trouxer, sem interrogação.
+
 ## [0.14.0] - 2026-12-11
 
 ### Adicionado

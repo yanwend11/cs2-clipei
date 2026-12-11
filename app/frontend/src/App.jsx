@@ -136,7 +136,7 @@ function WeaponIcon({ icons, weapon, size = 34 }) {
 // do CS2 em runtime (mesma fonte do mapa de kills); sem imagem,
 // bloco com o nome do mapa.
 const mapThumbCache = {}
-function MapThumb({ map }) {
+function MapThumb({ map, large = false }) {
   const [img, setImg] = useState(mapThumbCache[map] || '')
   useEffect(() => {
     if (!map || mapThumbCache[map] !== undefined) return
@@ -145,9 +145,36 @@ function MapThumb({ map }) {
       setImg(mapThumbCache[map])
     }).catch(() => { mapThumbCache[map] = '' })
   }, [map])
+  if (large) {
+    return (
+      <span className="match-thumb">
+        {img && <img src={img} alt="" draggable={false} />}
+        <span className="match-thumb-name">{prettyMap(map)}</span>
+      </span>
+    )
+  }
   return img
     ? <img className="demo-thumb" src={img} alt="" draggable={false} />
     : <span className="demo-thumb demo-thumb-empty">🗺️</span>
+}
+
+// de_dust2 -> Dust II, de_ancient -> Ancient (nome de exibição)
+const MAP_NAMES = { dust2: 'Dust II' }
+function prettyMap(map) {
+  if (!map) return 'Mapa'
+  const base = map.replace(/^(de|cs|ar)_/, '')
+  return MAP_NAMES[base] || base.charAt(0).toUpperCase() + base.slice(1)
+}
+function relativeDate(unix) {
+  if (!unix) return ''
+  const diff = Date.now() / 1000 - unix
+  const h = Math.floor(diff / 3600)
+  if (h < 1) return 'agora há pouco'
+  if (h < 24) return `há ${h}h`
+  const d = Math.floor(h / 24)
+  if (d === 1) return 'ontem'
+  if (d < 30) return `há ${d} dias`
+  return new Date(unix * 1000).toLocaleDateString('pt-BR')
 }
 
 // Mapa de kills estilo HLTV: radar do mapa (lido da instalação do
@@ -418,8 +445,8 @@ function FaceitPanel({ settings, onSettings, onImported }) {
   }
 
   const stateLabel = {
-    available: 'Demo disponível', expired: 'Demo expirada (>30 dias)',
-    processing: 'Demo processando', imported: '✓ Importada',
+    available: 'Demo pronta', expired: 'Expirada',
+    processing: 'Processando', imported: '✓ Importada',
   }
 
   return (
@@ -467,23 +494,42 @@ function FaceitPanel({ settings, onSettings, onImported }) {
       {matches.length > 0 && (
         <section className="card">
           <h2>Partidas recentes</h2>
-          {matches.map((m) => (
-            <div key={m.matchId} className="tool">
-              <div>
-                <strong>{m.map || 'mapa ?'}</strong>
-                <span className="muted"> · {m.team1 || '?'} {m.score} {m.team2 || '?'}</span>
-                <p className="muted">
-                  {m.finishedAt ? new Date(m.finishedAt * 1000).toLocaleString('pt-BR') : ''}
-                  {(m.kills || m.deaths) ? ` · K/D ${m.kills}/${m.deaths}` : ''}
-                  {` · ${stateLabel[m.demoState] || m.demoState}`}
-                </p>
+          <div className="match-grid">
+          {matches.map((m) => {
+            const won = m.winner && m.playerFaction && m.winner === m.playerFaction
+            const lost = m.winner && m.playerFaction && m.winner !== m.playerFaction
+            const mineFirst = m.playerFaction !== 'faction2'
+            const myScore = mineFirst ? m.score1 : m.score2
+            const theirScore = mineFirst ? m.score2 : m.score1
+            return (
+            <article key={m.matchId} className={`match-card${won ? ' won' : lost ? ' lost' : ''}`}>
+              <MapThumb map={m.map} large />
+              <div className="match-body">
+                <div className="match-top">
+                  {(won || lost) && <span className={`result-badge ${won ? 'win' : 'loss'}`}>{won ? 'Vitória' : 'Derrota'}</span>}
+                  <span className="muted">{relativeDate(m.finishedAt)}</span>
+                  <span className={`demo-badge ${m.demoState}`}>{stateLabel[m.demoState] || m.demoState}</span>
+                </div>
+                <div className="match-score">
+                  <span className={won ? 'score-win' : ''}>{myScore}</span>
+                  <span className="score-sep">:</span>
+                  <span className={lost ? 'score-loss' : ''}>{theirScore}</span>
+                </div>
+                {(m.team1 || m.team2) && (
+                  <p className="match-teams">{[m.team1, m.team2].filter(Boolean).join(' × ')}</p>
+                )}
+                <div className="match-foot">
+                  {(m.kills || m.deaths) ? <span className="kd-chip">K/D <strong>{m.kills}/{m.deaths}</strong></span> : <span />}
+                  <button className="primary match-download" disabled={m.demoState === 'expired' || m.demoState === 'imported' || watching === m.matchId}
+                    onClick={() => download(m)}>
+                    {m.demoState === 'imported' ? '✓ Na Biblioteca' : watching === m.matchId ? 'Aguardando…' : '⬇ Baixar demo'}
+                  </button>
+                </div>
               </div>
-              <button className="small" disabled={m.demoState === 'expired' || m.demoState === 'imported' || watching === m.matchId}
-                onClick={() => download(m)}>
-                {m.demoState === 'imported' ? '✓ Na Biblioteca' : watching === m.matchId ? 'Aguardando download…' : 'Baixar demo'}
-              </button>
-            </div>
-          ))}
+            </article>
+            )
+          })}
+          </div>
           <Details>
             <p className="muted">Alternativa: copie a URL assinada do download no navegador e cole aqui —
               o app baixa direto (a URL expira rápido).</p>
@@ -653,7 +699,7 @@ export default function App() {
       <aside className="sidebar">
         <div className="brand"><span className="brand-mark">▶</span> cs2-clipei</div>
         <nav>
-          {[['biblioteca', 'Biblioteca'], ['downloads', 'Downloads'], ['fila', 'Fila'], ['config', 'Configurações']].map(([id, label]) => (
+          {[['biblioteca', '📚 Biblioteca'], ['downloads', '⬇️ Downloads'], ['fila', '🎞️ Fila'], ['config', '⚙️ Configurações']].map(([id, label]) => (
             <button key={id} className={view === id ? 'nav active' : 'nav'} onClick={() => setView(id)}>
               {label}
               {id === 'fila' && state.jobs.some((j) => ['recording', 'encoding', 'preparing'].includes(j.status)) && <span className="dot" />}

@@ -51,11 +51,11 @@ func TestFaceitListParsing(t *testing.T) {
 		fmt.Fprintf(w, `{"items":[
 			{"match_id":"m1","status":"FINISHED","started_at":%d,"finished_at":%d,
 			 "faceit_url":"https://www.faceit.com/en/cs2/room/m1",
-			 "teams":{"faction1":{"name":"Time A"},"faction2":{"name":"Time B"}},
+			 "teams":{"faction1":{"nickname":"Time A","players":[{"player_id":"p1"}]},"faction2":{"nickname":"Time B","players":[{"player_id":"p2"}]}},
 			 "results":{"winner":"faction1","score":{"faction1":13,"faction2":9}}},
 			{"match_id":"m2","status":"FINISHED","started_at":%d,"finished_at":%d,
 			 "faceit_url":"https://www.faceit.com/en/cs2/room/m2",
-			 "teams":{"faction1":{"name":"Time A"},"faction2":{"name":"Time C"}},
+			 "teams":{"faction1":{"nickname":"Time C","players":[{"player_id":"p9"}]},"faction2":{"nickname":"Time A","players":[{"player_id":"p1"}]}},
 			 "results":{"winner":"faction2","score":{"faction1":7,"faction2":13}}}
 		]}`, now-7200, now-3600, now-40*86400, now-40*86400+3600)
 	})
@@ -92,8 +92,14 @@ func TestFaceitListParsing(t *testing.T) {
 	}
 	m1 := res.Matches[0]
 	if m1.MatchID != "m1" || m1.Map != "de_mirage" || m1.Score != "13 : 9" ||
-		m1.DemoState != "available" || m1.Kills != 21 || m1.Deaths != 14 {
+		m1.DemoState != "available" || m1.Kills != 21 || m1.Deaths != 14 ||
+		m1.Team1 != "Time A" || m1.Team2 != "Time B" ||
+		m1.Score1 != 13 || m1.Score2 != 9 || m1.PlayerFaction != "faction1" ||
+		m1.Winner != "faction1" {
 		t.Errorf("m1 inesperada: %+v", m1)
+	}
+	if res.Matches[1].PlayerFaction != "faction2" || res.Matches[1].Team2 != "Time A" {
+		t.Errorf("m2 faction/times inesperados: %+v", res.Matches[1])
 	}
 	if res.Matches[1].DemoState != "expired" {
 		t.Errorf("m2 estado = %q, want expired", res.Matches[1].DemoState)

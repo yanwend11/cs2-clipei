@@ -243,3 +243,50 @@ h3 { margin: 20px 0 10px; font-size: 14px; text-transform: uppercase; letter-spa
 .edit-thumb-crop .edit-thumb-inner{height:100%;width:56%}
 .edit-thumb-blur .edit-thumb-frame{background:linear-gradient(180deg,#2a3350,#12151f 40%,#12151f 60%,#2a3350)}
 .edit-thumb-off .edit-thumb-frame{opacity:.45}
+
+/* Downloads visuais (v0.15.0) — ver skill cs2_clipei_design */
+button { transition: border-color .15s, background .15s, filter .15s; }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px; }
+.primary:hover:not(:disabled) { filter: brightness(1.08); }
+.card { box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+.match-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px; margin: 6px 0 14px; }
+.match-card { background: var(--panel2); border: 1px solid var(--line); border-radius: 16px;
+  overflow: hidden; display: flex; flex-direction: column;
+  border-top: 3px solid var(--line); transition: border-color .15s, transform .15s; }
+.match-card:hover { border-color: rgba(255,122,26,.6); transform: translateY(-2px); }
+.match-card.won { border-top-color: var(--ok); }
+.match-card.lost { border-top-color: var(--err); }
+.match-thumb { position: relative; display: block; height: 132px; flex: none;
+  background: linear-gradient(150deg, #2a3350, #12151f 70%); }
+.match-thumb img { position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; object-position: center 38%; }
+.match-thumb::after { content: ''; position: absolute; inset: 0;
+  background: linear-gradient(180deg, transparent 45%, rgba(10,12,17,.88)); }
+.match-thumb-name { position: absolute; left: 14px; bottom: 10px; z-index: 1;
+  font-size: 21px; font-weight: 800; letter-spacing: .2px; text-shadow: 0 2px 8px rgba(0,0,0,.8); }
+.match-body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+.match-top { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.match-top .muted { flex: 1; }
+.result-badge { font-size: 11.5px; font-weight: 800; padding: 3px 9px; border-radius: 99px;
+  text-transform: uppercase; letter-spacing: .05em; }
+.result-badge.win { background: rgba(62,207,142,.16); color: var(--ok); }
+.result-badge.loss { background: rgba(255,92,92,.14); color: #ff8a8a; }
+.demo-badge { font-size: 11.5px; font-weight: 700; padding: 3px 9px; border-radius: 99px;
+  background: var(--panel); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.demo-badge.available { color: var(--accent2); border-color: rgba(255,122,26,.55); }
+.demo-badge.imported { color: var(--ok); border-color: rgba(62,207,142,.5); }
+.demo-badge.expired { color: #66708a; }
+.match-score { display: flex; align-items: baseline; gap: 8px; font-size: 34px; font-weight: 800;
+  font-variant-numeric: tabular-nums; line-height: 1; }
+.score-sep { color: var(--muted); font-size: 22px; }
+.score-win { color: var(--ok); } .score-loss { color: #ff8a8a; }
+.match-teams { margin: 0; color: var(--muted); font-size: 13px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.match-foot { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.kd-chip { background: var(--panel); border: 1px solid var(--line); border-radius: 99px;
+  padding: 5px 11px; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.kd-chip strong { color: var(--text); }
+.match-download { padding: 10px 16px; }
+.match-download:disabled { background: var(--panel); color: var(--muted); }
