@@ -5,6 +5,22 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.8.0] - 2026-12-11
+
+### Adicionado
+
+- **Troca de modelo de faca**: o slot Faca agora troca modelo +
+  finish (ex.: Classic → Butterfly Doppler), reescrevendo a cópia
+  temporária da demo — defindex, modelo 3D, subclass e esqueleto
+  na AnimAssetData. Spike validado na demo real (Classic 503/1478
+  → Butterfly 515 Doppler Ruby 415; parse íntegro nos dois parsers,
+  original intacta; inserção de esqueleto exercitada com Kukri).
+  Sidecar Rust com source2-demo 0.6.2 vendorizado + patch de hooks
+  (`skins/vendor/`, MIT/Apache; patch originário do FragLight, MIT,
+  com atribuição em `skins/vendor/PATCH.md`). Arma/luva seguem só
+  finish do mesmo modelo; sem agentes. Falta o teste visual no
+  CS2/HLAE.
+
 ## [0.7.0] - 2026-12-11
 
 ### Adicionado

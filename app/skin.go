@@ -16,21 +16,21 @@ import (
 	"time"
 )
 
-// Skins (v0.6.0): troca o finish (paint kit/seed/wear) de uma arma
-// ou faca que JÁ tem skin na demo, reescrevendo uma CÓPIA temporária
-// da demo com o sidecar Rust próprio (skins/, source2-demo
-// MIT/Apache; abordagem FragLight MIT com atribuição no fonte).
-// A demo original nunca é tocada; falha em qualquer passo =
-// renderiza a original com aviso no job.log. Subconjunto honesto:
-// sem skin em item default, sem trocar modelo de faca, sem agentes;
-// luva só finish do mesmo modelo (m_EconGloves no pawn, validado).
+// Skins: troca finish de arma/luva e modelo+finish de faca
+// (v0.8.0, ex.: Classic -> Butterfly Doppler) reescrevendo uma
+// CÓPIA temporária da demo com o sidecar Rust próprio (skins/,
+// source2-demo vendorizado com patch, MIT/Apache; abordagem
+// FragLight MIT com atribuição — ver skins/vendor/PATCH.md).
+// A demo original nunca é tocada; falha numa troca = as outras
+// seguem, aviso no job.log. Subconjunto honesto: arma/luva só
+// finish de item que já tem skin, mesmo modelo; sem agentes.
 // Catálogo de nomes/paints: ByMykel/CSGO-API (MIT), baixado em
 // runtime com cache local — nenhum asset da Valve no app/repo.
 
 //go:embed skin/cs2clipei-skins.exe
 var skinSidecarExe []byte
 
-const skinSidecarSHA256 = "2852ad67efdc4c0a580cc72d7622471cf34d3906943a3bd6db9813c4a9b59330"
+const skinSidecarSHA256 = "02d63e0781e5a75dbe2ec0038bdb6335d5f67dabd14cee73a4b3809f6fadba4c"
 
 const skinCatalogURL = "https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en/skins.json"
 
@@ -224,10 +224,19 @@ func rewriteDemoSkin(ctx context.Context, demoPath, playerSteamID, outPath strin
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return "", err
 	}
-	args := []string{"rewrite", demoPath, outPath,
-		strconv.Itoa(sl.DefIndex), account,
-		strconv.Itoa(sl.Paint), strconv.Itoa(sl.Seed),
-		strconv.FormatFloat(sl.Wear, 'f', -1, 64)}
+	var args []string
+	if sl.Slot == "faca" {
+		// Troca de modelo+finish (v0.8.0): o sidecar identifica as
+		// instâncias da faca do jogador e troca def/modelo/subclass.
+		args = []string{"rewrite-knife", demoPath, outPath, playerSteamID,
+			strconv.Itoa(sl.DefIndex), strconv.Itoa(sl.Paint),
+			strconv.Itoa(sl.Seed), strconv.FormatFloat(sl.Wear, 'f', -1, 64)}
+	} else {
+		args = []string{"rewrite", demoPath, outPath,
+			strconv.Itoa(sl.DefIndex), account,
+			strconv.Itoa(sl.Paint), strconv.Itoa(sl.Seed),
+			strconv.FormatFloat(sl.Wear, 'f', -1, 64)}
+	}
 	cmd := exec.CommandContext(ctx, exe, args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {

@@ -685,8 +685,6 @@ checksum = "199905e6153d6405f9728fe44daace35f8f837bbf830bb6e85fbd5828709a886"
 [[package]]
 name = "source2-demo"
 version = "0.6.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e98470d03f24c829c0d96675802c05fbd3c90269c73d3cfa79cf2d8fc746aa5e"
 dependencies = [
  "anyhow",
  "bitflags",

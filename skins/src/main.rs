@@ -14,6 +14,7 @@
 // Uso:
 //   spike scan    <demo.dem> <steamid64>
 //   spike rewrite <in.dem> <out.dem> <defindex> <account_id> <paint> <seed> <wear>
+//   spike rewrite-knife <in.dem> <out.dem> <steamid64> <novo_def> <paint> <seed> <wear>
 //   spike verify  <demo.dem> <steamid64> <defindex>   (imprime finishes segurados)
 
 use source2_demo::prelude::*;
@@ -313,6 +314,21 @@ fn main() {
             println!("changed_fields={changed} baseline_fields={baseline} old_paints={old:?} -> paint={paint} seed={seed} wear={wear}");
             if changed == 0 { die("nenhum campo trocado"); }
         }
+        Some("rewrite-knife") => {
+            let (input, output) = (args[2].clone(), args[3].clone());
+            if input == output { die("in == out: recusando sobrescrever a original"); }
+            if let (Ok(a), Ok(b)) = (std::fs::canonicalize(&input), std::fs::canonicalize(&output)) {
+                if a == b { die("in == out (mesmo arquivo): recusando sobrescrever a original"); }
+            }
+            let steamid: u64 = args[4].parse().unwrap_or_else(|_| die("steamid inválido"));
+            let new_def: u16 = args[5].parse().unwrap_or_else(|_| die("def inválido"));
+            let paint: u32 = args[6].parse().unwrap_or_else(|_| die("paint inválido"));
+            let seed: u32 = args[7].parse().unwrap_or_else(|_| die("seed inválido"));
+            let wear: f32 = args[8].parse().unwrap_or_else(|_| die("wear inválido"));
+            let msg = knife::rewrite_knife(input, output, steamid, new_def,
+                knife::Finish { paint, seed, wear }).unwrap_or_else(|e| die(&e));
+            println!("{msg} -> def={new_def} paint={paint} seed={seed} wear={wear}");
+        }
         Some("verify") => {
             let (path, steamid) = (args[2].clone(), args[3].parse::<u64>().unwrap_or_else(|_| die("steamid inválido")));
             let def: u16 = args[4].parse().unwrap_or_else(|_| die("def inválido"));
@@ -343,4 +359,684 @@ fn main() {
         }
         _ => die("uso: spike scan|rewrite|verify|dump ..."),
     }
+}
+
+// Troca de MODELO+finish de faca (v0.8.0): reescreve uma cópia da
+// demo trocando defindex + modelo 3D (m_hModel) + subclass
+// (m_nSubclassID) + finish da faca do jogador, inserindo o
+// esqueleto da nova faca na string table AnimAssetData.
+// Abordagem FragLight (github.com/BeanDx/FragLight, MIT,
+// Copyright (c) 2026 BeanDx), lido como referência e reimplementado
+// aqui; hooks do vendor patchado em vendor/source2-demo
+// (ver vendor/PATCH.md). Spike validado na demo real:
+// Classic 503/1478 -> Butterfly 515 Doppler 415, parse íntegro nos
+// dois parsers, original intacta.
+
+mod knife {
+use source2_demo::prelude::*;
+use source2_demo::proto::{c_demo_string_tables::ItemsT, CDemoStringTables};
+use source2_demo::writer::*;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs::File;
+use std::io::{BufReader, BufWriter};
+use std::thread;
+
+const ATTRS: &str = "m_AttributeManager.m_Item.m_NetworkedDynamicAttributes.m_Attributes.";
+const ITEM: &str = "m_AttributeManager.m_Item.";
+const ITEM_DEF: &str = "m_AttributeManager.m_Item.m_iItemDefinitionIndex";
+const ACCOUNT: &str = "m_AttributeManager.m_Item.m_iAccountID";
+const MODEL_FIELD: &str = "CBodyComponent.m_skeletonInstance.m_modelState.m_hModel";
+const SUBCLASS_FIELD: &str = "m_nSubclassID";
+const ANIM_TABLE: &str = "AnimAssetData";
+const HANDLE_INDEX: u32 = 0x3FFF;
+const STEAM64_BASE: u64 = 76561197960265728;
+const FAKE_ITEM_ID: u32 = 16384;
+const ATTR_FIELDS: [&str; 5] = [
+    "m_iAttributeDefinitionIndex",
+    "m_iRawValue32",
+    "m_flInitialValue",
+    "m_nRefundableCurrency",
+    "m_bSetBonus",
+];
+// Valor da linha de esqueleto de faca na AnimAssetData (ossos weapon,
+// weapon_offset, econ) — mesmo p/ todas as facas; usado só se a tabela
+// original não tiver nenhuma linha de faca p/ copiar o valor.
+const KNIFE_SKELETON_VALUE: &[u8] =
+    b"\x01\x00\x00\x00\x03\x00\x00\x00weapon\0weapon_offset\0econ\0\0\0\0\0\0";
+
+// defindex -> (pasta do modelo, nome vdata). Modelo:
+// weapons/models/knife/<pasta>/weapon_<pasta>.vmdl; esqueleto:
+// animation/skeletons/weapons/<pasta>.vnmskel; m_nSubclassID é o
+// CUtlStringToken do nome vdata. Conferido contra a demo real: hash do
+// modelo bate p/ os 9 defs presentes e o subclass bate com o nome vdata
+// (NÃO com o defindex como texto). Nomes vdata fora da demo são os
+// codenames conhecidos do items_game (não verificados aqui).
+const KNIFE_MODELS: &[(u16, &str, &str)] = &[
+    (42, "knife_default_ct", "weapon_knife"),
+    (59, "knife_default_t", "weapon_knife_t"),
+    (500, "knife_bayonet", "weapon_bayonet"),
+    (503, "knife_css", "weapon_knife_css"),
+    (505, "knife_flip", "weapon_knife_flip"),
+    (506, "knife_gut", "weapon_knife_gut"),
+    (507, "knife_karambit", "weapon_knife_karambit"),
+    (508, "knife_m9", "weapon_knife_m9_bayonet"),
+    (509, "knife_tactical", "weapon_knife_tactical"),
+    (512, "knife_falchion", "weapon_knife_falchion"),
+    (514, "knife_bowie", "weapon_knife_survival_bowie"),
+    (515, "knife_butterfly", "weapon_knife_butterfly"),
+    (516, "knife_push", "weapon_knife_push"),
+    (517, "knife_cord", "weapon_knife_cord"),
+    (518, "knife_canis", "weapon_knife_canis"),
+    (519, "knife_ursus", "weapon_knife_ursus"),
+    (520, "knife_navaja", "weapon_knife_gypsy_jackknife"),
+    (521, "knife_outdoor", "weapon_knife_outdoor"),
+    (522, "knife_stiletto", "weapon_knife_stiletto"),
+    (523, "knife_talon", "weapon_knife_widowmaker"),
+    (525, "knife_skeleton", "weapon_knife_skeleton"),
+    (526, "knife_kukri", "weapon_knife_kukri"),
+];
+
+fn knife_dir(def: u16) -> Option<&'static str> {
+    KNIFE_MODELS.iter().find(|(d, _, _)| *d == def).map(|(_, dir, _)| *dir)
+}
+fn knife_model_hash(def: u16) -> Option<u64> {
+    let dir = knife_dir(def)?;
+    Some(murmur64b(
+        format!("weapons/models/knife/{dir}/weapon_{dir}.vmdl").as_bytes(),
+        0xEDABCDEF,
+    ))
+}
+fn knife_skeleton_key(def: u16) -> Option<String> {
+    Some(format!("animation/skeletons/weapons/{}.vnmskel", knife_dir(def)?))
+}
+/// m_nSubclassID: CUtlStringToken do nome vdata da faca (MurmurHash2).
+fn subclass_token(def: u16) -> u32 {
+    let vdata = KNIFE_MODELS
+        .iter()
+        .find(|(d, _, _)| *d == def)
+        .map(|(_, _, v)| *v)
+        .unwrap_or("");
+    murmur2(vdata.as_bytes(), 0x31415926)
+}
+
+fn murmur2(data: &[u8], seed: u32) -> u32 {
+    const M: u32 = 0x5bd1e995;
+    let mut h = seed ^ data.len() as u32;
+    let (chunks, tail) = data.as_chunks::<4>();
+    for c in chunks {
+        let mut k = u32::from_le_bytes(*c);
+        k = k.wrapping_mul(M);
+        k ^= k >> 24;
+        h = h.wrapping_mul(M) ^ k.wrapping_mul(M);
+    }
+    if tail.len() >= 3 { h ^= (tail[2] as u32) << 16; }
+    if tail.len() >= 2 { h ^= (tail[1] as u32) << 8; }
+    if !tail.is_empty() { h ^= tail[0] as u32; h = h.wrapping_mul(M); }
+    h ^= h >> 13;
+    h = h.wrapping_mul(M);
+    h ^ (h >> 15)
+}
+
+/// MurmurHash64B (variante 32-bit), como o Source 2 hasheia paths de recurso.
+fn murmur64b(data: &[u8], seed: u64) -> u64 {
+    const M: u32 = 0x5bd1e995;
+    let mix = |k: u32| {
+        let k = k.wrapping_mul(M);
+        (k ^ (k >> 24)).wrapping_mul(M)
+    };
+    let rd = |i: usize| u32::from_le_bytes(data[i..i + 4].try_into().unwrap());
+    let (mut h1, mut h2) = ((seed as u32) ^ (data.len() as u32), (seed >> 32) as u32);
+    let (mut i, mut len) = (0, data.len());
+    while len >= 8 {
+        h1 = h1.wrapping_mul(M) ^ mix(rd(i));
+        h2 = h2.wrapping_mul(M) ^ mix(rd(i + 4));
+        i += 8;
+        len -= 8;
+    }
+    if len >= 4 {
+        h1 = h1.wrapping_mul(M) ^ mix(rd(i));
+        i += 4;
+        len -= 4;
+    }
+    if len >= 3 { h2 ^= (data[i + 2] as u32) << 16; }
+    if len >= 2 { h2 ^= (data[i + 1] as u32) << 8; }
+    if len >= 1 { h2 ^= data[i] as u32; h2 = h2.wrapping_mul(M); }
+    h1 ^= h2 >> 18; h1 = h1.wrapping_mul(M);
+    h2 ^= h1 >> 22; h2 = h2.wrapping_mul(M);
+    h1 ^= h2 >> 17; h1 = h1.wrapping_mul(M);
+    h2 ^= h1 >> 19; h2 = h2.wrapping_mul(M);
+    ((h1 as u64) << 32) | h2 as u64
+}
+
+fn as_u32(v: &FieldValue) -> Option<u32> {
+    match v {
+        FieldValue::Unsigned8(x) => Some(*x as u32),
+        FieldValue::Unsigned16(x) => Some(*x as u32),
+        FieldValue::Unsigned32(x) => Some(*x),
+        FieldValue::Unsigned64(x) => Some(*x as u32),
+        FieldValue::Signed32(x) => Some(*x as u32),
+        _ => None,
+    }
+}
+fn prop_u32(e: &Entity, name: &str) -> Option<u32> {
+    e.get_property(name).ok().and_then(as_u32)
+}
+fn prop_f32(e: &Entity, name: &str) -> Option<f32> {
+    match e.get_property(name) {
+        Ok(FieldValue::Float(x)) => Some(*x),
+        _ => None,
+    }
+}
+fn is_knife(class: &str) -> bool {
+    class.starts_with("CKnife")
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Finish {
+    pub paint: u32,
+    pub seed: u32,
+    pub wear: f32,
+}
+
+fn read_finish(e: &Entity) -> Option<Finish> {
+    let (mut paint, mut seed, mut wear) = (None, 0.0f32, 0.0f32);
+    for i in 0..32 {
+        let Some(def) = prop_u32(e, &format!("{ATTRS}{i:04}.m_iAttributeDefinitionIndex"))
+        else { break };
+        let raw = prop_f32(e, &format!("{ATTRS}{i:04}.m_iRawValue32")).unwrap_or(0.0);
+        match def {
+            6 => paint = Some(raw),
+            7 => seed = raw,
+            8 => wear = raw,
+            _ => {}
+        }
+    }
+    paint.map(|p| Finish { paint: p as u32, seed: seed as u32, wear })
+}
+
+/// Campos de atributo p/ o item passar a ter este finish: troca os slots
+/// 6/7/8 existentes que diferem e acrescenta slots novos (com o tamanho do
+/// vetor) p/ os que faltam. Vazio se já está certo.
+fn finish_fields(e: &Entity, f: &Finish) -> Vec<(String, FieldValue)> {
+    let vector = ATTRS.trim_end_matches('.');
+    let count = prop_u32(e, vector).unwrap_or(0);
+    let want = [(6u16, f.paint as f32), (7, f.seed as f32), (8, f.wear)];
+    let (mut out, mut have) = (Vec::new(), HashSet::new());
+    for i in 0..count {
+        let Some(def) = prop_u32(e, &format!("{ATTRS}{i:04}.m_iAttributeDefinitionIndex"))
+        else { continue };
+        let Some(&(_, v)) = want.iter().find(|(d, _)| *d as u32 == def) else { continue };
+        have.insert(def as u16);
+        if prop_f32(e, &format!("{ATTRS}{i:04}.m_iRawValue32")) != Some(v) {
+            out.push((format!("{ATTRS}{i:04}.m_iRawValue32"), FieldValue::Float(v)));
+            out.push((format!("{ATTRS}{i:04}.m_flInitialValue"), FieldValue::Float(v)));
+        }
+    }
+    let mut n = count;
+    for (def, v) in want {
+        if have.contains(&def) { continue; }
+        let values = [
+            FieldValue::Unsigned16(def),
+            FieldValue::Float(v),
+            FieldValue::Float(v),
+            FieldValue::Signed32(0),
+            FieldValue::Boolean(false),
+        ];
+        for (field, value) in ATTR_FIELDS.iter().zip(values) {
+            out.push((format!("{ATTRS}{n:04}.{field}"), value));
+        }
+        n += 1;
+    }
+    if n != count {
+        out.push((vector.to_string(), FieldValue::Unsigned32(n)));
+    }
+    out
+}
+
+fn big_stack<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    thread::Builder::new()
+        .stack_size(512 << 20)
+        .spawn(f)
+        .map_err(|e| e.to_string())?
+        .join()
+        .map_err(|_| "demo parsing crashed".to_string())?
+}
+
+// --- scan: instâncias de faca do jogador na demo inteira ---
+
+#[derive(Hash, PartialEq, Eq, Clone, Copy, Debug)]
+enum ItemId {
+    Handle(u32),
+    Econ(u32, u32),
+}
+fn item_ids(e: &Entity) -> Vec<ItemId> {
+    let mut ids = vec![ItemId::Handle(e.handle())];
+    let econ = (
+        prop_u32(e, &format!("{ITEM}m_iItemIDHigh")),
+        prop_u32(e, &format!("{ITEM}m_iItemIDLow")),
+    );
+    if let (Some(h), Some(l)) = econ {
+        if (h, l) != (0, 0) {
+            ids.push(ItemId::Econ(h, l));
+        }
+    }
+    ids
+}
+
+#[derive(Default)]
+struct Scanner {
+    steamid: u64,
+    knife_ids: HashSet<ItemId>,
+    held_paints: HashSet<(u16, u32)>,
+    // (def, paint, seed, wear_bits, account, model, subclass) -> amostras
+    held: BTreeMap<(u16, Option<u32>, u32, u32, u32, u64, u32), u64>,
+    // facas de todo mundo (contexto/isolation): (def, paint, account) -> amostras
+    all_knives: BTreeMap<(u16, Option<u32>, u32, u64, u32), u64>,
+    anim_knife_keys: Vec<String>,
+    samples: u64,
+}
+
+impl Observer for Scanner {
+    fn interests(&self) -> Interests {
+        Interests::TICK_END | Interests::ENTITY_STATE
+    }
+    fn on_tick_end(&mut self, ctx: &Context) -> ObserverResult {
+        if ctx.tick() % 64 != 0 {
+            return Ok(());
+        }
+        self.samples += 1;
+        for e in ctx.entities().iter() {
+            if !is_knife(e.class().name()) {
+                continue;
+            }
+            if let Some(def) = prop_u32(e, ITEM_DEF) {
+                let paint = read_finish(e).map(|f| f.paint);
+                let account = prop_u32(e, ACCOUNT).unwrap_or(0);
+                let model = match e.get_property(MODEL_FIELD) {
+                    Ok(FieldValue::Unsigned64(m)) => *m,
+                    _ => 0,
+                };
+                let subclass = prop_u32(e, SUBCLASS_FIELD).unwrap_or(0);
+                *self.all_knives.entry((def as u16, paint, account, model, subclass)).or_default() += 1;
+            }
+        }
+        let pawn = ctx
+            .entities()
+            .iter()
+            .filter(|e| e.class().name() == "CCSPlayerController")
+            .find(|e| {
+                matches!(e.get_property("m_steamID"), Ok(FieldValue::Unsigned64(id)) if *id == self.steamid)
+            })
+            .and_then(|c| prop_u32(c, "m_hPlayerPawn"))
+            .and_then(|h| ctx.entities().get_by_index((h & HANDLE_INDEX) as usize).ok());
+        if let Some(pawn) = pawn {
+            for i in 0..16 {
+                let Some(h) = prop_u32(pawn, &format!("m_pWeaponServices.m_hMyWeapons.{i:04}"))
+                else { break };
+                let Ok(w) = ctx.entities().get_by_index((h & HANDLE_INDEX) as usize) else {
+                    continue;
+                };
+                if !is_knife(w.class().name()) {
+                    continue;
+                }
+                let Some(def) = prop_u32(w, ITEM_DEF) else { continue };
+                for id in item_ids(w) {
+                    self.knife_ids.insert(id);
+                }
+                let finish = read_finish(w);
+                if let Some(f) = finish {
+                    self.held_paints.insert((def as u16, f.paint));
+                }
+                let model = match w.get_property(MODEL_FIELD) {
+                    Ok(FieldValue::Unsigned64(m)) => *m,
+                    _ => 0,
+                };
+                let key = (
+                    def as u16,
+                    finish.map(|f| f.paint),
+                    finish.map_or(0, |f| f.seed),
+                    finish.map_or(0, |f| f.wear.to_bits()),
+                    prop_u32(w, ACCOUNT).unwrap_or(0),
+                    model,
+                    prop_u32(w, SUBCLASS_FIELD).unwrap_or(0),
+                );
+                *self.held.entry(key).or_default() += 1;
+            }
+        }
+        // chaves de faca da AnimAssetData (estado atual da tabela)
+        if let Ok(table) = ctx.string_tables().get_by_name(ANIM_TABLE) {
+            let keys: Vec<String> = table
+                .iter()
+                .map(|r| r.key().to_string())
+                .filter(|k| k.contains("/weapons/knife_"))
+                .collect();
+            if keys.len() >= self.anim_knife_keys.len() {
+                self.anim_knife_keys = keys;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn run_scan(path: &str, steamid: u64) -> Result<Scanner, String> {
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    let mut parser = Parser::from_reader(BufReader::new(file)).map_err(|e| e.to_string())?;
+    let s = parser.register_observer::<Scanner>();
+    s.borrow_mut().steamid = steamid;
+    parser.run_to_end().map_err(|e| e.to_string())?;
+    let out = std::mem::take(&mut *s.borrow_mut());
+    Ok(out)
+}
+
+// --- rewrite ---
+
+#[derive(Default)]
+struct Painter {
+    steamid: u64,
+    new_def: u16,
+    finish: Option<Finish>,
+    knife_ids: HashSet<ItemId>,
+    held_paints: HashSet<(u16, u32)>,
+    /// defindex original por handle (depois da troca o estado já tem o novo)
+    orig_def: HashMap<u32, u16>,
+    anim_keys: HashSet<String>,
+    anim_knife_value: Option<Vec<u8>>,
+    anim_base: Option<i32>,
+    anim_inserted: Vec<(String, Vec<u8>)>,
+    changed: u64,
+    added_updates: u64,
+    baseline_changed: u64,
+}
+
+impl Painter {
+    fn is_mine(&self, e: &Entity) -> bool {
+        item_ids(e).iter().any(|id| self.knife_ids.contains(id))
+            || prop_u32(e, ACCOUNT)
+                .is_some_and(|a| a as u64 + STEAM64_BASE == self.steamid)
+    }
+    fn orig(&self, e: &Entity) -> Option<u16> {
+        let cur = prop_u32(e, ITEM_DEF)? as u16;
+        Some(self.orig_def.get(&e.handle()).copied().unwrap_or(cur))
+    }
+    fn finish_field(e: &Entity, rest: &str, f: &Finish) -> Option<FieldValue> {
+        let (slot, field) = rest.split_once('.')?;
+        if field != "m_iRawValue32" && field != "m_flInitialValue" {
+            return None;
+        }
+        let def = prop_u32(e, &format!("{ATTRS}{slot}.m_iAttributeDefinitionIndex"))?;
+        let v = match def {
+            6 => f.paint as f32,
+            7 => f.seed as f32,
+            8 => f.wear,
+            _ => return None,
+        };
+        Some(FieldValue::Float(v))
+    }
+}
+
+impl DemoRewriter for Painter {
+    fn interests(&self) -> RewriteInterests {
+        RewriteInterests::ENTITY_FIELDS
+            | RewriteInterests::STRING_TABLE_ENTRIES
+            | RewriteInterests::DEMO_STRING_TABLES
+    }
+
+    fn should_rewrite_entity(&mut self, _: &Context, _: EntityEvents, e: &Entity) -> bool {
+        is_knife(e.class().name())
+    }
+
+    fn rewrite_string_table_entry(
+        &mut self,
+        _: &Context,
+        _: u32,
+        table: &str,
+        entry: &mut StringTableEntryUpdate,
+    ) -> Result<(), ParserError> {
+        if table != ANIM_TABLE {
+            return Ok(());
+        }
+        match self.anim_base {
+            None => {
+                if let Some(k) = entry.key() {
+                    if k.contains("/weapons/knife_") && self.anim_knife_value.is_none() {
+                        self.anim_knife_value = entry.value().map(<[u8]>::to_vec);
+                    }
+                    self.anim_keys.insert(k.to_string());
+                }
+            }
+            Some(base) => {
+                let shift = self.anim_inserted.len() as i32;
+                if shift > 0 && entry.index() >= base {
+                    entry.set_index(entry.index() + shift);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn insert_string_table_entries(
+        &mut self,
+        _: &Context,
+        table: &str,
+        next: i32,
+    ) -> Vec<StringTableEntryUpdate> {
+        if table != ANIM_TABLE || self.anim_base.is_some() {
+            return Vec::new();
+        }
+        self.anim_base = Some(next);
+        let value = self
+            .anim_knife_value
+            .clone()
+            .unwrap_or_else(|| KNIFE_SKELETON_VALUE.to_vec());
+        if let Some(key) = knife_skeleton_key(self.new_def) {
+            if self.anim_keys.insert(key.clone()) {
+                self.anim_inserted.push((key, value));
+            }
+        }
+        self.anim_inserted
+            .iter()
+            .enumerate()
+            .map(|(i, (k, v))| {
+                StringTableEntryUpdate::new_inserted(next + i as i32, k.clone(), v.clone())
+            })
+            .collect()
+    }
+
+    fn rewrite_demo_string_tables(
+        &mut self,
+        _: &Context,
+        _: u32,
+        msg: &mut CDemoStringTables,
+    ) -> Result<MessageRewrite, ParserError> {
+        let Some(base) = self.anim_base else {
+            return Ok(MessageRewrite::Keep);
+        };
+        if self.anim_inserted.is_empty() {
+            return Ok(MessageRewrite::Keep);
+        }
+        let mut changed = false;
+        for t in msg.tables.iter_mut().filter(|t| t.table_name() == ANIM_TABLE) {
+            let have: HashSet<String> =
+                t.items.iter().filter_map(|i| i.str.clone()).collect();
+            let at = (base as usize).min(t.items.len());
+            let rows: Vec<_> = self
+                .anim_inserted
+                .iter()
+                .filter(|(k, _)| !have.contains(k))
+                .map(|(k, v)| ItemsT { str: Some(k.clone()), data: Some(v.clone()) })
+                .collect();
+            if rows.is_empty() {
+                continue;
+            }
+            t.items.splice(at..at, rows);
+            changed = true;
+        }
+        Ok(if changed { MessageRewrite::Rewrite } else { MessageRewrite::Keep })
+    }
+
+    fn replace_entity_field(
+        &mut self,
+        _: &Context,
+        _: EntityEvents,
+        e: &Entity,
+        name: &str,
+        _v: &FieldValue,
+    ) -> Option<FieldValue> {
+        let orig = self.orig(e)?;
+        let swap = (self.new_def != orig).then_some(self.new_def);
+        let f = self.finish;
+        if swap.is_none() && f.is_none() {
+            return None;
+        }
+        let baseline = e.index() == 0 && e.handle() == 0;
+        let mine = if baseline {
+            read_finish(e).is_some_and(|c| {
+                self.held_paints.contains(&(orig, c.paint))
+                    || f.is_some_and(|f| f.paint == c.paint)
+            })
+        } else {
+            self.is_mine(e)
+        };
+        if !mine {
+            return None;
+        }
+        let out = if name == ITEM_DEF {
+            if swap.is_some() && !baseline {
+                self.orig_def.insert(e.handle(), orig);
+            }
+            swap.map(FieldValue::Unsigned16)
+        } else if name == MODEL_FIELD {
+            swap.and_then(knife_model_hash).map(FieldValue::Unsigned64)
+        } else if name == SUBCLASS_FIELD {
+            swap.map(|d| FieldValue::Unsigned32(subclass_token(d)))
+        } else {
+            Self::finish_field(e, name.strip_prefix(ATTRS)?, f.as_ref()?)
+        };
+        if out.is_some() {
+            self.changed += 1;
+            if baseline {
+                self.baseline_changed += 1;
+            }
+        }
+        out
+    }
+
+    fn add_entity_fields(
+        &mut self,
+        _: &Context,
+        _: EntityEvents,
+        e: &Entity,
+    ) -> Vec<(String, FieldValue)> {
+        if e.index() == 0 && e.handle() == 0 {
+            return Vec::new(); // baseline: só replace
+        }
+        let Some(orig) = self.orig(e) else { return Vec::new() };
+        if !self.is_mine(e) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        if self.new_def != orig {
+            let mut want = vec![
+                (ITEM_DEF, FieldValue::Unsigned16(self.new_def)),
+                (SUBCLASS_FIELD, FieldValue::Unsigned32(subclass_token(self.new_def))),
+            ];
+            if let Some(h) = knife_model_hash(self.new_def) {
+                want.push((MODEL_FIELD, FieldValue::Unsigned64(h)));
+            }
+            for (name, v) in want {
+                if e.get_property(name).ok() != Some(&v) {
+                    out.push((name.to_string(), v));
+                }
+            }
+            if !out.is_empty() {
+                self.orig_def.insert(e.handle(), orig);
+            }
+        }
+        if let Some(f) = self.finish {
+            let attrs = finish_fields(e, &f);
+            if !attrs.is_empty() {
+                // item com ID 0 é "base" p/ o cliente: ignora o paint.
+                // Dá ID fake, dono e qualidade ★ (3), como plugins de skin.
+                let id = (
+                    prop_u32(e, &format!("{ITEM}m_iItemIDHigh")),
+                    prop_u32(e, &format!("{ITEM}m_iItemIDLow")),
+                );
+                if matches!(id, (Some(0) | None, Some(0) | None)) {
+                    out.push((format!("{ITEM}m_iItemIDHigh"), FieldValue::Unsigned32(0)));
+                    out.push((
+                        format!("{ITEM}m_iItemIDLow"),
+                        FieldValue::Unsigned32(FAKE_ITEM_ID),
+                    ));
+                    out.push((
+                        format!("{ITEM}m_iAccountID"),
+                        FieldValue::Unsigned32((self.steamid - STEAM64_BASE) as u32),
+                    ));
+                }
+                if prop_u32(e, &format!("{ITEM}m_iEntityQuality")) != Some(3) {
+                    out.push((
+                        format!("{ITEM}m_iEntityQuality"),
+                        FieldValue::Signed32(3),
+                    ));
+                }
+            }
+            out.extend(attrs);
+            for (name, v) in [
+                ("m_nFallbackPaintKit", FieldValue::Signed32(f.paint as i32)),
+                ("m_nFallbackSeed", FieldValue::Signed32(f.seed as i32)),
+                ("m_flFallbackWear", FieldValue::Float(f.wear)),
+            ] {
+                if e.get_property(name).is_ok_and(|cur| *cur != v) {
+                    out.push((name.to_string(), v));
+                }
+            }
+        }
+        if !out.is_empty() {
+            self.added_updates += 1;
+            self.changed += out.len() as u64;
+        }
+        out
+    }
+}
+
+pub fn rewrite_knife(
+    input: String,
+    output: String,
+    steamid: u64,
+    new_def: u16,
+    finish: Finish,
+) -> Result<String, String> {
+    big_stack(move || {
+        // passo 1: instâncias de faca do jogador na demo inteira (a primeira,
+        // criada no load, é quem faz o jogo carregar o modelo novo)
+        let scan = run_scan(&input, steamid)?;
+        if scan.knife_ids.is_empty() {
+            return Err("nenhuma faca do jogador encontrada no scan".into());
+        }
+        let inp = BufReader::new(File::open(&input).map_err(|e| e.to_string())?);
+        let out = BufWriter::new(File::create(&output).map_err(|e| e.to_string())?);
+        let mut writer = DemoWriter::from_reader(inp, out).map_err(|e| e.to_string())?;
+        let p = writer.register_rewriter::<Painter>();
+        {
+            let mut p = p.borrow_mut();
+            p.steamid = steamid;
+            p.new_def = new_def;
+            p.finish = Some(finish);
+            p.knife_ids = scan.knife_ids;
+            p.held_paints = scan.held_paints;
+        }
+        writer.run().map_err(|e| e.to_string())?;
+        let p = p.borrow();
+        Ok(format!(
+            "changed_fields={} baseline_fields={} added_updates={} anim_inserted={:?} anim_base={:?}",
+            p.changed,
+            p.baseline_changed,
+            p.added_updates,
+            p.anim_inserted.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>(),
+            p.anim_base
+        ))
+    })
+}
+
 }

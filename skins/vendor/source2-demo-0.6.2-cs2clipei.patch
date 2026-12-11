@@ -1,0 +1,662 @@
+diff -ruN .tmp/pristine/src/parser/demo/writer/entity.rs vendor/source2-demo/src/parser/demo/writer/entity.rs
+--- .tmp/pristine/src/parser/demo/writer/entity.rs	2026-12-11 15:53:30.577574954 +0000
++++ vendor/source2-demo/src/parser/demo/writer/entity.rs	2026-12-11 15:45:32.202819877 +0000
+@@ -1,11 +1,13 @@
+-use crate::entity::field::{Decode, Encode, FieldPath, FieldState, Serializer, Skip};
++use crate::entity::field::{Decode, Encode, FieldPath, FieldState, FieldValue, Serializer, Skip};
+ use crate::entity::{Entity, EntityEvents};
+ use crate::error::ParserError;
+-use crate::parser::demo::writer::{DecodedEntityField, DemoWriter, FieldReplacement};
++use crate::parser::demo::writer::{
++    BlockValue, DecodedEntityField, DemoWriter, FieldBlock, FieldReplacement, ReplacementKind,
++};
+ use crate::proto::{CSvcMsgPacketEntities, Message};
+ use crate::reader::{BitsReader, FieldPathCodec, MessageReader, SliceReader};
+ use crate::stream::copy::{bit_position, copy_original_bits};
+-use crate::stream::field_path::FieldOp;
++use crate::stream::field_path::{write_field_path, FieldOp};
+ use crate::writer::{BitsWriter, BitstreamWriter};
+ use std::io::{Seek, Write};
+ 
+@@ -82,10 +84,33 @@
+                 replacement.value_start - copy_start,
+                 &mut writer,
+             )?;
+-            replacement
+-                .serializer
+-                .get_decoder(&replacement.fp)
+-                .encode(&mut writer, &replacement.value)?;
++            match &replacement.kind {
++                ReplacementKind::Value {
++                    serializer,
++                    fp,
++                    value,
++                } => serializer.get_decoder(fp).encode(&mut writer, value)?,
++                ReplacementKind::Fields(block) => {
++                    let codec = &self.entity_rewrite.field_path_codec;
++                    let mut prev = FieldPath::default();
++                    for fp in &block.paths {
++                        write_field_path(codec, &mut writer, &prev, fp)?;
++                        prev = *fp;
++                    }
++                    codec.write_op(&mut writer, FieldOp::FieldPathEncodeFinish)?;
++                    for (fp, value) in block.paths.iter().zip(&block.values) {
++                        match value {
++                            BlockValue::Original(start, end) => {
++                                copy_original_bits(entity_data, *start, end - start, &mut writer)?
++                            }
++                            BlockValue::New(value) => block
++                                .serializer
++                                .get_decoder(fp)
++                                .encode(&mut writer, value)?,
++                        }
++                    }
++                }
++            }
+             copy_start = replacement.value_end;
+         }
+         self.entity_rewrite.replacements = replacements;
+@@ -219,6 +244,7 @@
+         rewrite: bool,
+     ) -> Result<(), ParserError> {
+         self.entity_rewrite.rewrite_paths.clear();
++        let paths_start = bit_position(reader);
+         let mut fp = FieldPath::default();
+ 
+         loop {
+@@ -252,11 +278,13 @@
+                 if let Some(next_value) = self.replace_entity_field(event, entity, &name, &value) {
+                     entity.state.set(&fp, next_value.clone());
+                     self.entity_rewrite.replacements.push(FieldReplacement {
+-                        serializer: entity.class.serializer.clone(),
+-                        fp,
+-                        value: next_value,
+                         value_start,
+                         value_end,
++                        kind: ReplacementKind::Value {
++                            serializer: entity.class.serializer.clone(),
++                            fp,
++                            value: next_value,
++                        },
+                     });
+                 }
+             }
+@@ -266,6 +294,7 @@
+         }
+ 
+         self.entity_rewrite.decoded_fields.clear();
++        let mut values_end = bit_position(reader);
+         let mut paths = std::mem::take(&mut self.entity_rewrite.rewrite_paths);
+         for fp in paths.iter().copied() {
+             let name = entity.class.serializer.get_name(&fp);
+@@ -273,6 +302,7 @@
+             let value_start = bit_position(reader);
+             let value = decoder.decode(reader);
+             let value_end = bit_position(reader);
++            values_end = value_end;
+             entity.state.set(&fp, value);
+             self.entity_rewrite.decoded_fields.push(DecodedEntityField {
+                 fp,
+@@ -285,23 +315,74 @@
+         self.entity_rewrite.rewrite_paths = paths;
+ 
+         let mut decoded_fields = std::mem::take(&mut self.entity_rewrite.decoded_fields);
+-        for field in decoded_fields.drain(..) {
+-            let Some(value) = entity.state.get_value(&field.fp) else {
+-                continue;
++        let mut replaced: Vec<Option<FieldValue>> = Vec::with_capacity(decoded_fields.len());
++        for field in decoded_fields.iter() {
++            let replacement = match entity.state.get_value(&field.fp) {
++                Some(value) => self.replace_entity_field(event, entity, &field.name, value),
++                None => None,
+             };
+-            let replacement = self.replace_entity_field(event, entity, &field.name, value);
+-
+-            if let Some(next_value) = replacement {
++            if let Some(next_value) = &replacement {
+                 entity.state.set(&field.fp, next_value.clone());
+-                self.entity_rewrite.replacements.push(FieldReplacement {
+-                    serializer: entity.class.serializer.clone(),
+-                    fp: field.fp,
+-                    value: next_value,
+-                    value_start: field.value_start,
+-                    value_end: field.value_end,
+-                });
+             }
++            replaced.push(replacement);
++        }
++
++        let added = self.add_entity_fields(event, entity);
++        let serializer = entity.class.serializer.clone();
++        let mut added_fields: Vec<(FieldPath, FieldValue)> = Vec::with_capacity(added.len());
++        for (name, value) in added {
++            let fp = serializer.get_path(&name).map_err(|_| {
++                ParserError::IoError(format!("cannot add unknown field {name}"))
++            })?;
++            added_fields.retain(|(other, _)| *other != fp);
++            added_fields.push((fp, value));
++        }
++
++        if added_fields.is_empty() {
++            for (field, replacement) in decoded_fields.iter().zip(replaced) {
++                if let Some(value) = replacement {
++                    self.entity_rewrite.replacements.push(FieldReplacement {
++                        value_start: field.value_start,
++                        value_end: field.value_end,
++                        kind: ReplacementKind::Value {
++                            serializer: serializer.clone(),
++                            fp: field.fp,
++                            value,
++                        },
++                    });
++                }
++            }
++        } else {
++            // the whole field list of this entity gets re-encoded, sorted
++            // like the engine sends it
++            let mut fields: Vec<(FieldPath, BlockValue)> = Vec::new();
++            for (field, replacement) in decoded_fields.iter().zip(replaced) {
++                if added_fields.iter().any(|(fp, _)| *fp == field.fp) {
++                    continue;
++                }
++                let value = match replacement {
++                    Some(value) => BlockValue::New(value),
++                    None => BlockValue::Original(field.value_start, field.value_end),
++                };
++                fields.push((field.fp, value));
++            }
++            for (fp, value) in added_fields {
++                entity.state.set(&fp, value.clone());
++                fields.push((fp, BlockValue::New(value)));
++            }
++            fields.sort_by(|(a, _), (b, _)| a.path[..=a.last].cmp(&b.path[..=b.last]));
++            let (paths, values) = fields.into_iter().unzip();
++            self.entity_rewrite.replacements.push(FieldReplacement {
++                value_start: paths_start,
++                value_end: values_end,
++                kind: ReplacementKind::Fields(FieldBlock {
++                    serializer,
++                    paths,
++                    values,
++                }),
++            });
+         }
++        decoded_fields.clear();
+         self.entity_rewrite.decoded_fields = decoded_fields;
+ 
+         Ok(())
+diff -ruN .tmp/pristine/src/parser/demo/writer/mod.rs vendor/source2-demo/src/parser/demo/writer/mod.rs
+--- .tmp/pristine/src/parser/demo/writer/mod.rs	2026-12-11 15:53:30.579267276 +0000
++++ vendor/source2-demo/src/parser/demo/writer/mod.rs	2026-12-11 15:45:23.148424935 +0000
+@@ -27,12 +27,34 @@
+ const INSTANCE_BASELINE_TABLE: &str = "instancebaseline";
+ const ENTITY_REWRITE_BUFFER_CAPACITY: usize = 8192;
+ 
++/// A bit range of the original entity data and what goes in its place.
+ struct FieldReplacement {
+-    serializer: Rc<Serializer>,
+-    fp: FieldPath,
+-    value: FieldValue,
+     value_start: usize,
+     value_end: usize,
++    kind: ReplacementKind,
++}
++
++enum ReplacementKind {
++    /// one value, re-encoded in place
++    Value {
++        serializer: Rc<Serializer>,
++        fp: FieldPath,
++        value: FieldValue,
++    },
++    /// the entity's whole field list (paths and values), when fields are added
++    Fields(FieldBlock),
++}
++
++struct FieldBlock {
++    serializer: Rc<Serializer>,
++    paths: Vec<FieldPath>,
++    values: Vec<BlockValue>,
++}
++
++enum BlockValue {
++    /// bits of the original value
++    Original(usize, usize),
++    New(FieldValue),
+ }
+ 
+ struct DecodedEntityField {
+@@ -235,6 +257,23 @@
+             })
+     }
+ 
++    fn add_entity_fields(
++        &mut self,
++        event: EntityEvents,
++        entity: &Entity,
++    ) -> Vec<(String, FieldValue)> {
++        let ctx = &self.parser.context;
++        self.rewriters
++            .iter_mut()
++            .filter(|rewriter| {
++                rewriter
++                    .interests()
++                    .contains(RewriteInterests::ENTITY_FIELDS)
++            })
++            .flat_map(|rewriter| rewriter.add_entity_fields(ctx, event, entity))
++            .collect()
++    }
++
+     fn has_rewriters(&self, interests: RewriteInterests) -> bool {
+         self.rewriter_interests.intersects(interests)
+     }
+diff -ruN .tmp/pristine/src/parser/demo/writer/rewriter.rs vendor/source2-demo/src/parser/demo/writer/rewriter.rs
+--- .tmp/pristine/src/parser/demo/writer/rewriter.rs	2026-12-11 15:53:30.583890059 +0000
++++ vendor/source2-demo/src/parser/demo/writer/rewriter.rs	2026-12-11 15:45:23.148035300 +0000
+@@ -191,6 +191,36 @@
+     fn should_track_entity(&mut self, ctx: &Context, event: EntityEvents, entity: &Entity) -> bool {
+         true
+     }
++
++    /// Fields to add to an entity update that the original update does not
++    /// carry (for example new elements of a networked vector), by full field
++    /// name. Called after replace_entity_field for every field of the update,
++    /// with the entity state already holding the update's values. A name that
++    /// is already in the update replaces its value. The writer re-encodes the
++    /// whole field path list of that entity. Requires
++    /// RewriteInterests::ENTITY_FIELDS and only works for tracked entities.
++    fn add_entity_fields(
++        &mut self,
++        ctx: &Context,
++        event: EntityEvents,
++        entity: &Entity,
++    ) -> Vec<(String, FieldValue)> {
++        Vec::new()
++    }
++
++    /// Rows to append to a string table when it is created
++    /// (svc_CreateStringTable). `next_index` is the index of the first new
++    /// row. Requires RewriteInterests::STRING_TABLE_ENTRIES. Indices of rows
++    /// the table receives later are shifted by the rewriter itself in
++    /// rewrite_string_table_entry.
++    fn insert_string_table_entries(
++        &mut self,
++        ctx: &Context,
++        table_name: &str,
++        next_index: i32,
++    ) -> Vec<StringTableEntryUpdate> {
++        Vec::new()
++    }
+ }
+ 
+ impl<T> DemoRewriter for Rc<RefCell<T>>
+@@ -298,6 +328,25 @@
+     fn should_track_entity(&mut self, ctx: &Context, event: EntityEvents, entity: &Entity) -> bool {
+         self.borrow_mut().should_track_entity(ctx, event, entity)
+     }
++
++    fn add_entity_fields(
++        &mut self,
++        ctx: &Context,
++        event: EntityEvents,
++        entity: &Entity,
++    ) -> Vec<(String, FieldValue)> {
++        self.borrow_mut().add_entity_fields(ctx, event, entity)
++    }
++
++    fn insert_string_table_entries(
++        &mut self,
++        ctx: &Context,
++        table_name: &str,
++        next_index: i32,
++    ) -> Vec<StringTableEntryUpdate> {
++        self.borrow_mut()
++            .insert_string_table_entries(ctx, table_name, next_index)
++    }
+ }
+ 
+ /// Rewrites a prost message by decoding, mutating, and re-encoding it.
+diff -ruN .tmp/pristine/src/parser/demo/writer/string_table.rs vendor/source2-demo/src/parser/demo/writer/string_table.rs
+--- .tmp/pristine/src/parser/demo/writer/string_table.rs	2026-12-11 15:53:30.585659587 +0000
++++ vendor/source2-demo/src/parser/demo/writer/string_table.rs	2026-12-11 15:45:23.148699998 +0000
+@@ -67,15 +67,51 @@
+         let mut state =
+             PackedStringTableState::new(PackedStringTableFormat::from_create_message(msg));
+ 
+-        let changed = rewrite_create_string_table(msg, &mut state, |entry| {
+-            if rewrite_baselines {
+-                self.rewrite_instance_baseline_entry_update(entry, None)?;
+-            }
+-            self.rewrite_string_table_entry_with_rewriters(tick, &table_name, entry)?;
+-            Ok(())
+-        });
++        // Rows from rewriters are appended to the created table. Inserting
++        // needs the rewriters, but the closure below already borrows self, so
++        // when rows are wanted the message is re-encoded in a second pass.
++        let mut inserts = Vec::new();
++        let insert_rewriters = self.rewrites_string_table_entries();
++        let changed = rewrite_create_string_table(
++            msg,
++            &mut state,
++            |entry| {
++                if rewrite_baselines {
++                    self.rewrite_instance_baseline_entry_update(entry, None)?;
++                }
++                self.rewrite_string_table_entry_with_rewriters(tick, &table_name, entry)?;
++                Ok(())
++            },
++            |next| {
++                if insert_rewriters {
++                    inserts = vec![next];
++                }
++                Vec::new()
++            },
++        );
+ 
+         let changed = changed?;
++        if let Some(&next) = inserts.first() {
++            let mut extra = Vec::new();
++            for rewriter in self.rewriters.iter_mut().filter(|r| {
++                r.interests()
++                    .contains(RewriteInterests::STRING_TABLE_ENTRIES)
++            }) {
++                extra.extend(rewriter.insert_string_table_entries(
++                    &self.parser.context,
++                    &table_name,
++                    next,
++                ));
++            }
++            if !extra.is_empty() {
++                let mut second =
++                    PackedStringTableState::new(PackedStringTableFormat::from_create_message(msg));
++                rewrite_create_string_table(msg, &mut second, |_| Ok(()), move |_| extra)?;
++                self.ensure_string_table_rewrite_state(table_id);
++                self.string_table_rewrite.set(table_id, state);
++                return Ok(true);
++            }
++        }
+ 
+         self.ensure_string_table_rewrite_state(table_id);
+         self.string_table_rewrite.set(table_id, state);
+diff -ruN .tmp/pristine/src/stream/field_path/codec.rs vendor/source2-demo/src/stream/field_path/codec.rs
+--- .tmp/pristine/src/stream/field_path/codec.rs	2026-12-11 15:53:30.587223817 +0000
++++ vendor/source2-demo/src/stream/field_path/codec.rs	2026-12-11 15:45:23.146701146 +0000
+@@ -1,4 +1,5 @@
+ use crate::reader::{BitsReader, SliceReader};
++use crate::stream::bits::BitsWriter;
+ use crate::stream::field_path::{FieldOp, FIELD_OPS};
+ use bitter::BitReader;
+ use std::cmp::Ordering;
+@@ -12,13 +13,18 @@
+ pub(crate) struct FieldPathCodec {
+     tree: Rc<FieldPathTree>,
+     decode_table: Rc<[Option<FieldPathDecodeEntry>; DECODE_TABLE_LEN]>,
++    // Huffman code (bits in read order, LSB first) and length per op, for writing
++    encode_table: Rc<[(u32, u8); FIELD_OPS.len()]>,
+ }
+ 
+ impl Default for FieldPathCodec {
+     fn default() -> Self {
+         let tree = Rc::new(FieldPathTree::default());
++        let mut encode_table = [(0, 0); FIELD_OPS.len()];
++        tree.fill_encode_table(&mut encode_table, 0, 0);
+         Self {
+             decode_table: Rc::new(tree.decode_table()),
++            encode_table: Rc::new(encode_table),
+             tree,
+         }
+     }
+@@ -48,6 +54,16 @@
+             }
+         }
+     }
++
++    pub(crate) fn write_op(
++        &self,
++        writer: &mut impl BitsWriter,
++        op: FieldOp,
++    ) -> std::io::Result<()> {
++        let index = FIELD_OPS.iter().position(|(o, _)| *o == op).unwrap();
++        let (code, len) = self.encode_table[index];
++        writer.write_bits(len as u32, code as u64)
++    }
+ }
+ 
+ #[derive(Clone, Copy, Debug)]
+@@ -151,12 +167,27 @@
+                     }
+                 }
+             }
++            // (encode table filled by fill_encode_table below)
+             FieldPathTree::Node { left, right, .. } => {
+                 left.fill_decode_table(table, code, bit_len + 1);
+                 right.fill_decode_table(table, code | (1usize << bit_len), bit_len + 1);
+             }
+         }
+     }
++    fn fill_encode_table(
++        &self,
++        table: &mut [(u32, u8); FIELD_OPS.len()],
++        code: u32,
++        bit_len: u8,
++    ) {
++        match self {
++            FieldPathTree::Leaf { value, .. } => table[*value as usize] = (code, bit_len),
++            FieldPathTree::Node { left, right, .. } => {
++                left.fill_encode_table(table, code, bit_len + 1);
++                right.fill_encode_table(table, code | (1 << bit_len), bit_len + 1);
++            }
++        }
++    }
+ }
+ 
+ impl PartialEq for FieldPathTree {
+diff -ruN .tmp/pristine/src/stream/field_path/encode.rs vendor/source2-demo/src/stream/field_path/encode.rs
+--- .tmp/pristine/src/stream/field_path/encode.rs	1970-01-01 00:00:00.000000000 +0000
++++ vendor/source2-demo/src/stream/field_path/encode.rs	2026-12-11 15:50:51.030423702 +0000
+@@ -0,0 +1,91 @@
++// Field-path encoder (cs2-clipei spike): writes one op that turns `prev`
++// into `next`. Common transitions use the compact ops; anything else uses
++// the non-topological ops, which can adjust every component (wrapping u16
++// arithmetic, exactly as FieldOp::execute applies them) and push/pop.
++use crate::entity::field::FieldPath;
++use crate::stream::bits::BitsWriter;
++use crate::stream::field_path::{FieldOp, FieldPathCodec};
++use std::io;
++
++pub(crate) fn write_field_path(
++    codec: &FieldPathCodec,
++    writer: &mut impl BitsWriter,
++    prev: &FieldPath,
++    next: &FieldPath,
++) -> io::Result<()> {
++    // Work in i32: the initial path is [-1] in the engine's signed view
++    // (u16::MAX here). Encoding diffs against 65535 would produce huge
++    // negative increments that signed decoders (demoinfocs, the game)
++    // apply literally instead of wrapping.
++    let p: Vec<i32> = prev.path[..=prev.last]
++        .iter()
++        .map(|v| if *v == u16::MAX { -1 } else { *v as i32 })
++        .collect();
++    let n: Vec<i32> = next.path[..=next.last].iter().map(|v| *v as i32).collect();
++    let (p, n) = (p.as_slice(), n.as_slice());
++    let common = p.iter().zip(n).take_while(|(a, b)| a == b).count();
++
++    // same depth, only the last component grows
++    if p.len() == n.len() && common == p.len() - 1 && n[p.len() - 1] > p[p.len() - 1] {
++        let d = n[p.len() - 1] - p[p.len() - 1];
++        return match d {
++            1 => codec.write_op(writer, FieldOp::PlusOne),
++            2 => codec.write_op(writer, FieldOp::PlusTwo),
++            3 => codec.write_op(writer, FieldOp::PlusThree),
++            4 => codec.write_op(writer, FieldOp::PlusFour),
++            _ => {
++                codec.write_op(writer, FieldOp::PlusN)?;
++                writer.write_ubit_var_fp_unchecked(d - 5)
++            }
++        };
++    }
++    // deeper: last component of prev grows by d (0 if prev is a prefix), then pushes
++    if n.len() > p.len() && common >= p.len() - 1 && n[p.len() - 1] >= p[p.len() - 1] {
++        codec.write_op(writer, FieldOp::PushN)?;
++        writer.write_ubit_var((n.len() - p.len()) as u32)?;
++        writer.write_ubit_var((n[p.len() - 1] - p[p.len() - 1]) as u32)?;
++        for v in &n[p.len()..] {
++            writer.write_ubit_var_fp(*v as i32)?;
++        }
++        return Ok(());
++    }
++    // shallower: pop, then last remaining component grows
++    if n.len() < p.len() && common == n.len() - 1 && n[n.len() - 1] > p[n.len() - 1] {
++        let d = n[n.len() - 1] - p[n.len() - 1];
++        if d == 1 {
++            codec.write_op(writer, FieldOp::PopNPlusOne)?;
++            return writer.write_ubit_var_fp_unchecked((p.len() - n.len()) as i32);
++        }
++        codec.write_op(writer, FieldOp::PopNPlusN)?;
++        writer.write_ubit_var_fp_unchecked((p.len() - n.len()) as i32)?;
++        return writer.write_var_i32(d);
++    }
++    // general case
++    if n.len() >= p.len() {
++        codec.write_op(writer, FieldOp::PushNAndNonTopological)?;
++        for i in 0..p.len() {
++            let diff = n[i] - p[i];
++            writer.write_bit(diff != 0)?;
++            if diff != 0 {
++                // execute() adds (value as u16) + 1 with wrapping
++                writer.write_var_i32(diff - 1)?;
++            }
++        }
++        writer.write_ubit_var((n.len() - p.len()) as u32)?;
++        for v in &n[p.len()..] {
++            writer.write_ubit_var_fp(*v as i32)?;
++        }
++        Ok(())
++    } else {
++        codec.write_op(writer, FieldOp::PopNAndNonTopographical)?;
++        writer.write_ubit_var_fp_unchecked((p.len() - n.len()) as i32)?;
++        for i in 0..n.len() {
++            let diff = n[i] - p[i];
++            writer.write_bit(diff != 0)?;
++            if diff != 0 {
++                writer.write_var_i32(diff)?;
++            }
++        }
++        Ok(())
++    }
++}
+diff -ruN .tmp/pristine/src/stream/field_path/mod.rs vendor/source2-demo/src/stream/field_path/mod.rs
+--- .tmp/pristine/src/stream/field_path/mod.rs	2026-12-11 15:53:30.587396806 +0000
++++ vendor/source2-demo/src/stream/field_path/mod.rs	2026-12-11 15:45:23.147184662 +0000
+@@ -1,5 +1,7 @@
+ mod codec;
++mod encode;
+ mod ops;
+ 
+ pub(crate) use codec::FieldPathCodec;
++pub(crate) use encode::write_field_path;
+ pub(crate) use ops::{FieldOp, FIELD_OPS};
+diff -ruN .tmp/pristine/src/string_table/rewrite.rs vendor/source2-demo/src/string_table/rewrite.rs
+--- .tmp/pristine/src/string_table/rewrite.rs	2026-12-11 15:53:30.559808628 +0000
++++ vendor/source2-demo/src/string_table/rewrite.rs	2026-12-11 15:45:23.147355458 +0000
+@@ -89,6 +89,24 @@
+         self.value = None;
+         self.changed = true;
+     }
++
++    /// A brand-new row to insert into the table (see
++    /// DemoRewriter::insert_string_table_entries).
++    pub fn new_inserted(index: i32, key: impl Into<String>, value: Vec<u8>) -> Self {
++        Self {
++            index,
++            key: Some(key.into()),
++            value: Some(value),
++            value_compressed: false,
++            changed: true,
++        }
++    }
++
++    /// Shifts the row index (after rows were inserted before it).
++    pub fn set_index(&mut self, index: i32) {
++        self.index = index;
++        self.changed = true;
++    }
+ }
+ 
+ #[derive(Clone, Copy)]
+@@ -144,10 +162,26 @@
+         &mut self,
+         data: &[u8],
+         num_entries: i32,
++        rewrite: F,
++    ) -> Result<Option<Vec<u8>>, ParserError>
++    where
++        F: FnMut(&mut StringTableEntryUpdate) -> Result<(), ParserError>,
++    {
++        self.rewrite_with_inserts(data, num_entries, rewrite, |_| Vec::new())
++    }
++
++    // Same as rewrite(), plus rows returned by `inserts(next_index)` are
++    // appended after the original rows.
++    pub(crate) fn rewrite_with_inserts<F, I>(
++        &mut self,
++        data: &[u8],
++        num_entries: i32,
+         mut rewrite: F,
++        inserts: I,
+     ) -> Result<Option<Vec<u8>>, ParserError>
+     where
+         F: FnMut(&mut StringTableEntryUpdate) -> Result<(), ParserError>,
++        I: FnOnce(i32) -> Vec<StringTableEntryUpdate>,
+     {
+         let entries = self.decode_entries(data, num_entries)?;
+         let mut changed = false;
+@@ -159,6 +193,11 @@
+             rewritten.push(entry);
+         }
+ 
++        let next = rewritten.iter().map(|e| e.index).max().unwrap_or(-1) + 1;
++        let extra = inserts(next);
++        changed |= !extra.is_empty();
++        rewritten.extend(extra);
++
+         if changed {
+             Ok(Some(encode_entries(&rewritten, self.format)?))
+         } else {
+@@ -240,13 +279,15 @@
+     }
+ }
+ 
+-pub(crate) fn rewrite_create_string_table<F>(
++pub(crate) fn rewrite_create_string_table<F, I>(
+     msg: &mut CSvcMsgCreateStringTable,
+     state: &mut PackedStringTableState,
+     rewrite: F,
++    inserts: I,
+ ) -> Result<bool, ParserError>
+ where
+     F: FnMut(&mut StringTableEntryUpdate) -> Result<(), ParserError>,
++    I: FnOnce(i32) -> Vec<StringTableEntryUpdate>,
+ {
+     let data = if msg.data_compressed() {
+         snap::raw::Decoder::new().decompress_vec(msg.string_data())?
+@@ -254,9 +295,17 @@
+         msg.string_data().to_vec()
+     };
+ 
+-    let Some(rewritten) = state.rewrite(&data, msg.num_entries(), rewrite)? else {
++    let mut inserted = 0;
++    let Some(rewritten) =
++        state.rewrite_with_inserts(&data, msg.num_entries(), rewrite, |next| {
++            let extra = inserts(next);
++            inserted = extra.len() as i32;
++            extra
++        })?
++    else {
+         return Ok(false);
+     };
++    msg.num_entries = Some(msg.num_entries() + inserted);
+ 
+     if msg.data_compressed() {
+         msg.string_data = Some(snap::raw::Encoder::new().compress_vec(&rewritten)?);

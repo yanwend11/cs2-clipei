@@ -711,7 +711,7 @@ export default function App() {
                   value={skinSlot('luva')} onChange={(v) => setSkinSlot('luva', v)} />
               </div>
               <Details>
-                <p className="muted">Reescreve uma cópia temporária da demo com os finishes novos (a original nunca é tocada; a cópia é apagada depois). Várias trocas de uma vez; se uma falhar, as outras seguem e o log avisa. Só funciona se o item já tinha skin na demo — não coloca skin em item default, não troca o modelo da faca/luva e sem agentes nesta versão. Catálogo e imagens: ByMykel/CSGO-API (MIT), baixados em runtime com cache local.</p>
+                <p className="muted">Reescreve uma cópia temporária da demo com os finishes novos (a original nunca é tocada; a cópia é apagada depois). Várias trocas de uma vez; se uma falhar, as outras seguem e o log avisa. A faca troca até de modelo (ex.: Classic → Butterfly Doppler). Arma e luva: só finish de item que já tinha skin na demo, mesmo modelo; sem agentes nesta versão. Catálogo e imagens: ByMykel/CSGO-API (MIT), baixados em runtime com cache local.</p>
               </Details>
               <button className="primary" onClick={saveSettings}>Salvar skins</button>
             </section>

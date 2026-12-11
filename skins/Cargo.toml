@@ -6,7 +6,11 @@ license = "MIT"
 description = "Sidecar: scan/rewrite CS2 demo weapon paint kit/seed/wear via source2-demo"
 
 [dependencies]
-source2-demo = { version = "=0.6.2", default-features = false, features = ["cs2"] }
+# source2-demo 0.6.2 vendorizado com patch de hooks
+# (add_entity_fields/insert_string_table_entries) p/ troca de modelo
+# de faca — ver vendor/PATCH.md (MIT/Apache; patch originário do
+# FragLight, MIT, Copyright (c) 2026 BeanDx).
+source2-demo = { path = "vendor/source2-demo", default-features = false, features = ["cs2"] }
 
 [profile.release]
 opt-level = 3
