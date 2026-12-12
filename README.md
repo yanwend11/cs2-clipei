@@ -103,6 +103,12 @@ fontes oficiais, com hash conferido), listar suas partidas na FACEIT
 com a sua própria chave de API, ou enviar um vídeo para o YouTube com a
 sua conta. Suas chaves ficam só no seu computador.
 
+Ao abrir, o app pede uma **senha de abertura** definida pelo autor
+para quem está testando o beta — peça a quem te passou o programa.
+É uma trava local simples contra acesso casual, não segurança
+forte: quem tem o executável consegue contornar. A senha em si não
+está neste repositório, só o hash dela.
+
 ## Requisitos
 
 - Windows 10 ou 11, 64-bit

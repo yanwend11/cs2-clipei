@@ -1404,6 +1404,92 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
   )
 }
 
+// --- Senha de abertura (v0.36.0): trava local simples pedida pelo
+// Yan, senha fixa definida por ele para os amigos do beta (só o
+// hash está no backend; sem dica na tela). A tela diz com todas
+// as letras que não é segurança forte.
+function LockScreen({ onDone }) {
+  const [pw, setPw] = useState('')
+  const [show, setShow] = useState(false)
+  // ?erro=1 só no QA de layout no navegador (dev), p/ fotografar o erro.
+  const [error, setError] = useState(() =>
+    new URLSearchParams(window.location.search).get('erro') ? 'Senha incorreta. Tente de novo.' : '')
+  const [busy, setBusy] = useState(false)
+  const [shake, setShake] = useState(0)
+
+  const submit = async (e) => {
+    e.preventDefault()
+    if (busy || !pw) return
+    setBusy(true); setError('')
+    try {
+      onDone(await api.unlockApp(pw))
+    } catch (err) {
+      const msg = String(err?.message || err)
+      setError(msg.includes('incorreta') ? 'Senha incorreta. Tente de novo.' : msg)
+      setShake((n) => n + 1)
+      setPw('')
+    } finally { setBusy(false) }
+  }
+
+  return (
+    <div className="lock-shell">
+      <form key={shake} className={shake ? 'lock-card shake' : 'lock-card'} onSubmit={submit}>
+        <div className="lock-brand" aria-hidden="true">
+          <svg viewBox="0 0 48 48" className="lock-mark">
+            <circle cx="24" cy="24" r="15" fill="none" stroke="currentColor" strokeWidth="2.5" />
+            <g stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+              <line x1="24" y1="2" x2="24" y2="12" /><line x1="24" y1="36" x2="24" y2="46" />
+              <line x1="2" y1="24" x2="12" y2="24" /><line x1="36" y1="24" x2="46" y2="24" />
+            </g>
+            <circle cx="24" cy="24" r="2.6" fill="currentColor" />
+          </svg>
+          <span className="lock-name">cs2<span className="brand-mark">-</span>clipei</span>
+        </div>
+        <h1 className="lock-title">Senha de abertura</h1>
+        <p className="lock-sub">Digite a senha para entrar.</p>
+        <label className="field lock-field">
+          Senha
+          <span className="lock-input-row">
+            <input type={show ? 'text' : 'password'} value={pw} autoFocus
+              autoComplete="current-password" placeholder="••••••••"
+              onChange={(e) => { setPw(e.target.value); setError('') }} />
+            <button type="button" className="small lock-show" aria-pressed={show}
+              onClick={() => setShow(!show)}>{show ? 'Ocultar' : 'Mostrar'}</button>
+          </span>
+        </label>
+        {error && <p className="error-inline lock-error" role="alert">{error}</p>}
+        <button className="primary lock-submit" type="submit" disabled={busy || !pw}>
+          {busy ? 'Conferindo…' : 'Entrar'}
+        </button>
+        <p className="lock-note">
+          Trava local simples: protege o acesso casual neste PC,
+          não é segurança forte. Não sabe a senha? Peça a quem te
+          passou o programa.
+        </p>
+      </form>
+    </div>
+  )
+}
+
+// Configurações → Senha: estado da trava e bloquear na hora. A
+// senha é fixa (definida pelo Yan); trocar é lançar versão nova.
+function PasswordSettings({ onLockNow }) {
+  return (
+    <section className="card">
+      <h2>Senha de abertura</h2>
+      <p className="muted">
+        O programa pede a senha toda vez que abre. É uma trava
+        local simples contra acesso casual — não é segurança
+        forte, e a senha não fica guardada no seu computador
+        (só o hash dela vai no programa).
+      </p>
+      <div className="row">
+        <button className="ghost" onClick={onLockNow}>Bloquear agora</button>
+      </div>
+    </section>
+  )
+}
+
 export default function App() {
   const [view, setView] = useState('biblioteca')
   const [state, setState] = useState(null)
@@ -1426,6 +1512,7 @@ export default function App() {
   const [roundFocus, setRoundFocus] = useState(0)
   const [captureBusy, setCaptureBusy] = useState('')
   const [captureResult, setCaptureResult] = useState(null)
+  const [lock, setLock] = useState(null) // null = conferindo a trava
 
   const refresh = async () => {
     const s = await api.getState()
@@ -1435,7 +1522,11 @@ export default function App() {
   }
 
   useEffect(() => {
-    refresh().catch((e) => setError(String(e)))
+    // Senha de abertura primeiro: só carrega biblioteca/settings
+    // depois de criar/desbloquear (o backend também segura).
+    api.lockStatus()
+      .then((st) => { setLock(st); if (st.unlocked) return refresh() })
+      .catch((e) => setError(String(e)))
     const offJob = api.onEvent('job:changed', (job) => {
       setState((prev) => {
         if (!prev) return prev
@@ -1615,6 +1706,13 @@ export default function App() {
     }
   }
 
+  if (!lock) return <div className="loading">Carregando cs2-clipei…</div>
+  if (!lock.unlocked) {
+    return <LockScreen onDone={(st) => {
+      setLock(st)
+      refresh().catch((e) => setError(String(e)))
+    }} />
+  }
   if (!state) return <div className="loading">Carregando cs2-clipei…</div>
 
   const enabled = seqs.filter((s) => s.enabled)
@@ -1928,7 +2026,8 @@ export default function App() {
             <div className="config-tabs" role="tablist">
               {[['setup', 'Setup'], ['video', 'Vídeo e HUD'], ['efeitos', 'Efeitos visuais'],
                 ['skins', 'Skins'], ['saida', 'Clips e saída'],
-                ['sobre', 'Sobre'], ['dev', 'Opções do desenvolvedor']].map(([id, label]) => (
+                ['senha', 'Senha'], ['sobre', 'Sobre'],
+                ['dev', 'Opções do desenvolvedor']].map(([id, label]) => (
                 <button key={id} role="tab" aria-selected={configTab === id}
                   className={configTab === id ? 'config-tab active' : 'config-tab'}
                   onClick={() => setConfigTab(id)}>{label}</button>
@@ -2449,6 +2548,10 @@ export default function App() {
               })}>Salvar</button>
               <p className="muted">Dados do app: {state.setup.dataDir || '—'}<br />Ferramentas: {state.setup.toolsDir || '—'}</p>
             </section>)}
+            {configTab === 'senha' && (
+              <PasswordSettings
+                onLockNow={async () => setLock(await api.lockAppNow())} />
+            )}
             {configTab === 'sobre' && (
             <section className="card">
               <h2>Sobre</h2>

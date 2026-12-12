@@ -216,3 +216,37 @@ export function onEvent(name, cb) {
 export async function openExternal(which) {
   if (isDesktop()) return backend().OpenExternal(which)
 }
+
+// Senha de abertura (v0.36.0): trava local simples, senha fixa
+// definida pelo Yan (só o hash vai no backend). No navegador
+// (dev/QA de layout) ?lock=unlock mostra a tela; qualquer senha
+// abre, exceto "errada", que simula o erro.
+let devLock = null
+function devLockStatus() {
+  if (!devLock) {
+    const q = new URLSearchParams(window.location.search).get('lock')
+    devLock = q === 'unlock'
+      ? { hasPassword: true, unlocked: false }
+      : { hasPassword: true, unlocked: true }
+  }
+  return { ...devLock }
+}
+
+export async function lockStatus() {
+  if (!isDesktop()) return devLockStatus()
+  return backend().LockStatus()
+}
+
+export async function unlockApp(password) {
+  if (!isDesktop()) {
+    if (password === 'errada') throw new Error('senha incorreta')
+    devLock = { hasPassword: true, unlocked: true }
+    return devLockStatus()
+  }
+  return backend().UnlockApp(password)
+}
+
+export async function lockAppNow() {
+  if (!isDesktop()) { devLock = { hasPassword: true, unlocked: false }; return devLockStatus() }
+  return backend().LockAppNow()
+}

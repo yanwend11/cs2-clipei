@@ -5,6 +5,22 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.36.0] - 2026-12-12
+
+### Adicionado
+
+- **Senha de abertura**, a pedido do Yan: ao abrir, o programa
+  pede uma senha antes de mostrar biblioteca e configurações —
+  senha fixa definida por ele para passar aos amigos que vão
+  testar o beta. A senha em si **não está no código nem neste
+  repositório**: só o hash PBKDF2-HMAC-SHA256 com salt,
+  comparado em tempo constante, e sem dica na tela. Em
+  Configurações → **Senha** dá para bloquear na hora; trocar a
+  senha é lançar uma versão nova. É uma **trava local simples**
+  contra acesso casual, não segurança forte: quem tem o
+  executável consegue contornar (e o hash pode ser atacado
+  offline). Settings existentes não mudam.
+
 ## [0.35.0] - 2026-12-12
 
 ### Publicação

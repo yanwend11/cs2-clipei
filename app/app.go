@@ -28,6 +28,10 @@ type App struct {
 	// captureDir é a pasta da sessão de captura para vídeo em
 	// andamento (modo captura, v0.21.0).
 	captureDir string
+	// unlocked é a trava de senha de abertura (lock.go): começa
+	// fechada quando há senha; lockMu protege o estado da trava.
+	unlocked bool
+	lockMu   sync.Mutex
 }
 
 func NewApp() *App {
@@ -45,6 +49,11 @@ func (a *App) emit(event string, data any) {
 }
 
 func (a *App) GetState() AppState {
+	if !a.isUnlocked() {
+		// Trava de senha fechada: nada de biblioteca/settings
+		// para a tela de senha.
+		return AppState{Version: appVersion, Library: []LibraryEntry{}, Jobs: []Job{}}
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	jobs := make([]Job, 0, len(a.jobs))
