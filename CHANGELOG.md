@@ -5,6 +5,26 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.32.0] - 2026-12-12
+
+### Alterado
+
+- **Visual novo — calmo e espaçoso, com destaques táteis**
+  (direção aprovada pelo Yan a partir de previews inspirados nas
+  bibliotecas Arc/uiarc + Transitions.dev, com pitadas de
+  Kobra/Bencho): navegação principal e sub-abas de
+  Configurações em pílula com o item ativo em laranja, superfícies
+  macias com cantos maiores, mais respiro, títulos maiores e
+  transições contidas (respeitando `prefers-reduced-motion`).
+  Os destaques ganham energia: placar da partida bem maior,
+  botão principal chunky com sombra dura e resposta ao clique, e
+  seleção de rounds tátil. CSS próprio — sem Tailwind, sem
+  componente de terceiros e sem migrar a stack; identidade
+  preto/laranja mantida. **Só a camada visual**: nenhuma
+  funcionalidade removida, nenhum padrão alterado e nenhuma
+  migração de configurações — voltar ao executável da versão
+  anterior lê as mesmas configurações.
+
 ## [0.31.0] - 2026-12-12
 
 ### Adicionado
