@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import * as api from './api.js'
 
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`
@@ -175,6 +175,60 @@ const charmOf = (value) => value?.charm?.id > 0 ? value.charm : EMPTY_CHARM
 const decoCount = (value) => stickersOf(value).filter((s) => s.id > 0).length
   + (charmOf(value).id > 0 ? 1 : 0)
 
+// Wear com estado local durante o arraste: cada tick do slider
+// atualiza só número/condição aqui dentro; o valor sobe para as
+// settings ao soltar (pointerup/keyup/blur) ou após 300 ms parado.
+// Sem isso, cada tick re-renderizava o app inteiro — e como o slot
+// editado mudava de posição na lista, a tela pulava de skin.
+function WearControl({ value, resetKey, onCommit }) {
+  const [local, setLocal] = useState(() => clamp(value ?? 0.01, 0, 1))
+  const timer = useRef(null)
+  const dragging = useRef(false)
+  useEffect(() => { if (!dragging.current) setLocal(clamp(value ?? 0.01, 0, 1)) },
+    [value, resetKey])
+  useEffect(() => () => clearTimeout(timer.current), [])
+  const commit = (v) => { clearTimeout(timer.current); onCommit(clamp(v, 0, 1)) }
+  const change = (v) => {
+    const next = clamp(v, 0, 1)
+    setLocal(next)
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => onCommit(next), 300)
+  }
+  return (
+    <>
+      <div className="skin-wear-head">
+        <span className="skin-ctl-label">Wear</span>
+        <span className="skin-wear-value">{local.toFixed(3)}</span>
+        <span className="muted">{wearLabel(local)}</span>
+        <input className="skin-wear-num" type="number" min="0" max="1" step="0.001"
+          aria-label="Wear exato" value={local}
+          onChange={(e) => change(Number(e.target.value))}
+          onBlur={() => commit(local)} />
+      </div>
+      <div className="skin-wear-track">
+        <div className="skin-wear-bands" aria-hidden="true">
+          {WEAR_BANDS.map(([lo, hi, label, id]) => (
+            <span key={id} className={`skin-band ${id}`} title={label}
+              style={{ width: `${(hi - lo) * 100}%` }} />
+          ))}
+        </div>
+        <input className="skin-wear-slider" type="range" min="0" max="1" step="0.001"
+          aria-label={`Wear: ${local.toFixed(3)}, ${wearLabel(local)}`} value={local}
+          onPointerDown={() => { dragging.current = true }}
+          onChange={(e) => change(Number(e.target.value))}
+          onPointerUp={(e) => { dragging.current = false; commit(Number(e.target.value)) }}
+          onKeyUp={(e) => commit(Number(e.target.value))}
+          onBlur={(e) => { dragging.current = false; commit(Number(e.target.value)) }} />
+      </div>
+      <div className="skin-wear-ticks" aria-hidden="true">
+        {[0, 0.07, 0.15, 0.38, 0.45, 1].map((t) => (
+          <span key={t} style={{ left: `${t * 100}%` }}>{t.toFixed(2)}</span>
+        ))}
+      </div>
+    </>
+  )
+}
+
 function SkinsFocus({ slots, catalog, stickerCatalog, charmCatalog, catalogBusy,
   onLoadCatalog, addableWeapons, onAddWeapon, skinSwap, onSkinSwap, onSave }) {
   const [selectedKey, setSelectedKey] = useState(null)
@@ -299,30 +353,9 @@ function SkinsFocus({ slots, catalog, stickerCatalog, charmCatalog, catalogBusy,
           </div>
           {filled && (
             <>
-              <div className="skin-wear-head">
-                <span className="skin-ctl-label">Wear</span>
-                <span className="skin-wear-value">{wear.toFixed(3)}</span>
-                <span className="muted">{wearLabel(wear)}</span>
-                <input className="skin-wear-num" type="number" min="0" max="1" step="0.001"
-                  aria-label="Wear exato" value={value.wear ?? 0.01}
-                  onChange={(e) => onChange({ ...value, wear: clamp(Number(e.target.value), 0, 1) })} />
-              </div>
-              <div className="skin-wear-track">
-                <div className="skin-wear-bands" aria-hidden="true">
-                  {WEAR_BANDS.map(([lo, hi, label, id]) => (
-                    <span key={id} className={`skin-band ${id}`} title={label}
-                      style={{ width: `${(hi - lo) * 100}%` }} />
-                  ))}
-                </div>
-                <input className="skin-wear-slider" type="range" min="0" max="1" step="0.001"
-                  aria-label={`Wear: ${wear.toFixed(3)}, ${wearLabel(wear)}`} value={wear}
-                  onChange={(e) => onChange({ ...value, wear: clamp(Number(e.target.value), 0, 1) })} />
-              </div>
-              <div className="skin-wear-ticks" aria-hidden="true">
-                {[0, 0.07, 0.15, 0.38, 0.45, 1].map((t) => (
-                  <span key={t} style={{ left: `${t * 100}%` }}>{t.toFixed(2)}</span>
-                ))}
-              </div>
+              <WearControl value={value.wear ?? 0.01}
+                resetKey={`${current.key}:${value.paint}`}
+                onCommit={(w) => onChange({ ...value, wear: w })} />
               <div className="skin-seed-row">
                 <label className="skin-ctl-label" htmlFor="skin-seed">Seed</label>
                 <input id="skin-seed" className="skin-seed-num" type="number"
@@ -2042,16 +2075,23 @@ export default function App() {
   const setupReady = state.setup.cs2.installed && state.setup.hlae.installed && state.setup.ffmpeg.installed
   const setSettings = (patch) => setState((prev) => ({ ...prev, settings: { ...prev.settings, ...patch } }))
   const skinSlot = (slot) => (state.settings.skinSlots || []).find((x) => x.slot === slot) || null
-  const setSkinSlot = (slot, val) => {
-    const rest = (state.settings.skinSlots || []).filter((x) => x.slot !== slot)
-    setSettings({ skinSlots: val ? [...rest, val] : rest })
+  // Editar um slot preserva a posição dele na lista: mover para o
+  // fim a cada mudança fazia a tela pular de skin ao arrastar o wear.
+  const replaceSlot = (match, val) => {
+    const list = state.settings.skinSlots || []
+    if (!val) return list.filter((x) => !match(x))
+    const i = list.findIndex(match)
+    return i < 0 ? [...list, val] : list.map((x, j) => (j === i ? val : x))
   }
+  const setSkinSlot = (slot, val) =>
+    setSettings({ skinSlots: replaceSlot((x) => x.slot === slot, val) })
   // Várias armas ao mesmo tempo: um slot por arma (defindex).
   const weaponSlots = (state.settings.skinSlots || []).filter((x) => x.slot === 'arma')
   const setWeaponSlot = (weaponName, val) => {
-    const rest = (state.settings.skinSlots || []).filter(
-      (x) => !(x.slot === 'arma' && x.weaponName === weaponName))
-    setSettings({ skinSlots: val ? [...rest, val] : rest })
+    setSettings({
+      skinSlots: replaceSlot(
+        (x) => x.slot === 'arma' && x.weaponName === weaponName, val),
+    })
     if (!val) setExtraWeapons((w) => w.filter((n) => n !== weaponName))
   }
   const catalogWeapons = [...new Set(skinCatalog.filter((o) => o.slot === 'arma').map((o) => o.weaponName))]

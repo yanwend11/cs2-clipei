@@ -5,6 +5,22 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.41.1] - 2026-12-12
+
+### Corrigido
+
+- **Barra de wear trocando de skin ao arrastar** (Configurações →
+  Skins): cada tick do slider movia o slot editado para o fim da
+  lista de skins e, sem seleção fixada, a tela pulava para outra
+  skin — parecia que a skin mudava insanamente durante o arraste.
+  Editar um slot agora preserva a posição dele, e o wear tem
+  estado local durante o arraste: número e condição atualizam na
+  hora, a imagem fica estável e o valor só sobe para as
+  configurações ao soltar a barra (ou após 300 ms parado). Sem
+  requisição por tick. Provado em QA headless simulando o arraste
+  com duas skins: 20 ticks, título e imagem estáveis, valor final
+  correto.
+
 ## [0.41.0] - 2026-12-12
 
 ### Adicionado
