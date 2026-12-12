@@ -630,6 +630,7 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
   const [loading, setLoading] = useState(false)
   const [dragIdx, setDragIdx] = useState(-1)
   const [yt, setYt] = useState(null)
+  const [beatInfo, setBeatInfo] = useState(null)
   const [upload, setUpload] = useState({ path: '', title: '', description: '', tags: 'cs2, fragmovie', privacy: 'private' })
 
   const byPath = useMemo(() => {
@@ -691,6 +692,9 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
       textPosition: settings.compTextPosition || 'inicio',
       intro: !!settings.compIntro,
       outro: !!settings.compOutro,
+      preset: settings.compPreset || '',
+      beatBpm: settings.compBeatBpm || 0,
+      beatOffsetMs: settings.compBeatOffsetMs || 0,
     })
   })
 
@@ -726,7 +730,7 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
                   : <span className="clip-thumb clip-thumb-fallback">{prettyMap(c.map) || 'CS2'}</span>}
                 <span className="clip-meta">
                   <strong>{prettyMap(c.map) || c.name}</strong>
-                  <span>{[c.player, c.duration ? fmtTime(c.duration) : ''].filter(Boolean).join(' · ')}</span>
+                  <span>{[c.player, c.duration ? fmtTime(c.duration) : '', c.hasMeta ? `${c.kills} kills · sincronizável` : ''].filter(Boolean).join(' · ')}</span>
                 </span>
                 {selected.includes(c.path) && (
                   <span className="clip-order">{selected.indexOf(c.path) + 1}</span>
@@ -820,6 +824,48 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
             </select>
           </label>
         </div>
+        <div className="nums">
+          <label className="field">Edição automática
+            <select value={settings.compPreset || ''}
+              onChange={(e) => onSettings({ compPreset: e.target.value })}>
+              <option value="">Desligada — só juntar os clips</option>
+              <option value="limpo">Limpo — intro animada sobre o gameplay + cortes</option>
+              <option value="fragmovie">Fragmovie — intro + kill e corte na batida da música</option>
+            </select>
+          </label>
+          {(settings.compPreset === 'fragmovie') && (
+            <label className="field">Batida da música
+              <div className="row">
+                <button className="ghost" disabled={!settings.editMusicPath}
+                  onClick={() => run('beat', async () => {
+                    setBeatInfo(await api.analyzeMusic(settings.editMusicPath))
+                  })}>Analisar batida</button>
+                <span className="muted">{beatInfo
+                  ? (beatInfo.bpm > 0
+                    ? `${Math.round(beatInfo.bpm)} BPM · ${beatInfo.beats} batidas${beatInfo.dropAt >= 0 ? ` · drop em ${fmtTime(beatInfo.dropAt)}` : ''}`
+                    : 'nenhuma batida confiável')
+                  : 'detecta BPM e drop da música escolhida'}</span>
+              </div>
+            </label>
+          )}
+        </div>
+        {settings.compPreset === 'fragmovie' && (
+          <div className="nums">
+            <label className="field">BPM manual (0 = detectar)
+              <input type="number" min="0" max="300" step="1"
+                value={settings.compBeatBpm || 0}
+                onChange={(e) => onSettings({ compBeatBpm: Number(e.target.value) })} />
+            </label>
+            <label className="field">Ajuste da grade (ms)
+              <input type="number" min="-2000" max="2000" step="10"
+                value={settings.compBeatOffsetMs || 0}
+                onChange={(e) => onSettings({ compBeatOffsetMs: Number(e.target.value) })} />
+            </label>
+          </div>
+        )}
+        {settings.compPreset && (
+          <p className="muted">Com a edição ligada, a intro animada (logo + título) entra sobre os primeiros segundos do primeiro clip, substituindo texto e cartões. No Fragmovie, a kill principal de cada clip é alinhada a uma batida forte da música, os cortes caem na batida e o drop da música é posicionado na melhor jogada — usando os tempos exatos das kills da demo. Clips renderizados a partir desta versão trazem o selo “sincronizável”; clips antigos usam o pico de áudio como aproximação.</p>
+        )}
         <Details>
           <p className="muted">Saída 16:9 (1920×1080 ou sua resolução de saída 16:9 configurada), fps normalizado, loudness em -14 LUFS (alvo do YouTube), arquivo novo na pasta de saída — os clips originais não são tocados. A música repete se for mais curta que o vídeo e tem fade in/out; use só arquivos seus e confira os direitos antes de postar. Acompanhe o progresso na Fila.</p>
         </Details>

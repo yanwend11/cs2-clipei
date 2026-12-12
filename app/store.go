@@ -346,6 +346,20 @@ func normalizeSettings(s Settings) Settings {
 	if len(s.CompTitle) > 80 {
 		s.CompTitle = s.CompTitle[:80]
 	}
+	switch s.CompPreset {
+	case "", "desligado", "limpo", "fragmovie":
+	default:
+		s.CompPreset = ""
+	}
+	if s.CompBeatBPM < 0 || s.CompBeatBPM > 300 {
+		s.CompBeatBPM = 0
+	}
+	if s.CompBeatOffsetMs < -2000 {
+		s.CompBeatOffsetMs = -2000
+	}
+	if s.CompBeatOffsetMs > 2000 {
+		s.CompBeatOffsetMs = 2000
+	}
 	if len(s.YoutubeClientID) > 200 {
 		s.YoutubeClientID = ""
 	}

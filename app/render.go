@@ -1725,6 +1725,13 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 			a.jobLog(job, "Erro: "+job.Error)
 			a.setJobStatus(job, "error", job.Progress)
 		} else {
+			// Metadado de kills (v0.26.0): sidecar ao lado do MP4
+			// para a compilação fragmovie sincronizar a kill com
+			// a batida. Falha só avisa, nunca derruba o render.
+			if err := writeClipMeta(plan.OutputPaths[i],
+				buildClipMeta(entry, seq, req.PlayerSteamID, req.PlayerName)); err != nil {
+				a.jobLog(job, "Metadado de kills não gravado ("+err.Error()+"); a compilação fragmovie usará âncora aproximada neste clip.")
+			}
 			// Edição automática (v0.14.0): pós-produção sobre o clip
 			// pronto, arquivo adicional; falha só avisa no log.
 			a.applyEdit(ctx, job, plan.OutputPaths[i], seq, entry, req.PlayerSteamID, req.PlayerName, s)

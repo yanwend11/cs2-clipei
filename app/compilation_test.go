@@ -69,7 +69,7 @@ func TestCompilationFilterFadeMusicText(t *testing.T) {
 		"xfade=transition=fade:duration=0.400:offset=9.600",
 		"acrossfade=d=0.400",
 		"anullsrc",            // clip sem áudio ganha silêncio
-		"[2:a]atrim=0:21.600", // música é a entrada depois dos clips
+		"[2:a]atrim=start=0.000:end=21.600", // música é a entrada depois dos clips
 		"sidechaincompress", "loudnorm=I=-14",
 		"drawtext=", "between(t,0.500,3.500)",
 	} {

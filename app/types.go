@@ -179,6 +179,12 @@ type Settings struct {
 	CompTextPosition  string  `json:"compTextPosition"`  // inicio|meio|nenhum
 	CompIntro         bool    `json:"compIntro"`
 	CompOutro         bool    `json:"compOutro"`
+	// Preset de edição da compilação (v0.26.0): ""|desligado =
+	// atual; "limpo" = intro sobreposta + cortes; "fragmovie" =
+	// intro + kill/corte na batida + flash. BeatBPM 0 = detectar.
+	CompPreset       string  `json:"compPreset"`
+	CompBeatBPM      float64 `json:"compBeatBpm"`
+	CompBeatOffsetMs int     `json:"compBeatOffsetMs"`
 	// YouTube (v0.20.0): credenciais OAuth do PRÓPRIO usuário
 	// (projeto dele no Google Cloud), só nas settings locais; o
 	// refresh token fica em arquivo próprio 0600. Sem credencial

@@ -138,6 +138,11 @@ export async function chooseClipFiles() {
   return backend().ChooseClipFiles()
 }
 
+export async function analyzeMusic(path) {
+  if (!isDesktop()) throw new Error('Análise disponível no app desktop.')
+  return backend().AnalyzeMusic(path)
+}
+
 export async function startCompilation(req) {
   if (!isDesktop()) throw new Error('Compilação disponível no app desktop.')
   return backend().StartCompilation(req)

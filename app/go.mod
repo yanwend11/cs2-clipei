@@ -7,6 +7,7 @@ require (
 	github.com/markus-wa/demoinfocs-golang/v6 v6.0.0-rc.2
 	github.com/wailsapp/wails/v2 v2.17.2
 	github.com/yanwend11/cs2-clipei/core v0.0.0
+	golang.org/x/image v0.41.0
 	golang.org/x/sys v0.48.0
 )
 

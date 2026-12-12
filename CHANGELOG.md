@@ -5,6 +5,40 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.26.0] - 2026-12-11
+
+### Adicionado
+
+- **Edição fragmovie na compilação (etapa 1)** — preset novo na aba
+  Compilação, desligado por padrão (desligado = comportamento de
+  antes, travado por teste):
+  - **Limpo:** intro animada sobreposta aos primeiros segundos do
+    primeiro clip (logo, kicker, título grande com blur de entrada
+    que resolve, barra laranja, scrim em gradiente — sequência de
+    PNGs desenhada em Go com a fonte bold/black do sistema, nada de
+    texto básico do FFmpeg) + cortes.
+  - **Fragmovie:** tudo do Limpo mais sincronização com a música.
+    A batida é detectada em Go puro (FFmpeg decodifica a música;
+    fluxo espectral com peso nos graves, autocorrelação para o BPM,
+    programação dinâmica para a grade, detecção do drop), sem
+    download nem dependência nova. A kill principal de cada clip é
+    alinhada a uma batida forte ajustando o trim da margem pré-kill
+    em até ±0,5 s, os cortes entre clips caem na batida, o drop da
+    música é posicionado na melhor jogada deslocando o início da
+    faixa, e um flash curto marca a kill sincronizada. Botão
+    "Analisar batida" mostra BPM/drop detectados; BPM e offset
+    manuais corrigem a grade se a detecção errar. Sem batida
+    confiável, degrada para intro + cortes com aviso no log.
+  - **Metadado de kills por clip:** ao renderizar, o app grava
+    `<clip>.cs2clipei.json` ao lado do MP4 (mapa, jogador, round,
+    kills com offset exato em segundos vindo dos ticks da demo) —
+    é o que permite sincronizar a kill ao frame. Clips antigos sem
+    metadado entram com âncora aproximada pelo pico de áudio
+    (avisado no log) ou só com corte na batida; a listagem mostra o
+    selo "sincronizável" nos clips com metadado.
+  - Ducking, loudnorm, transições e upload ao YouTube continuam os
+    mesmos. Speed ramp pré-kill ficou para uma etapa seguinte.
+
 ## [0.25.0] - 2026-12-11
 
 ### Corrigido
