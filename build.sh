@@ -23,6 +23,13 @@ if [ ! -f "$APP/plugin/cs2clipei_pov.dll" ]; then
   exit 1
 fi
 
+echo "==> Ícone (recurso Windows)"
+if [ ! -f "$APP/build/windows/icon.ico" ]; then
+  echo "ERRO: app/build/windows/icon.ico ausente — o executável sairia sem ícone." >&2
+  exit 1
+fi
+(cd "$APP/tools/genicon" && "$GO" run . "$VERSION" "$APP/build/windows/icon.ico" "$APP/rsrc_windows_amd64.syso")
+
 echo "==> Frontend"
 (cd "$APP/frontend" && npm run build)
 
@@ -48,7 +55,11 @@ if ! grep -a -q "frontend/dist/assets" "$OUT"; then
   echo "ERRO: frontend não embutido no binário." >&2
   exit 1
 fi
-echo "OK: $OUT ($size bytes, tags corretas, frontend embutido)"
+if ! grep -a -q "\.rsrc" "$OUT"; then
+  echo "ERRO: executável sem seção de recursos (.rsrc) — ícone não embutido." >&2
+  exit 1
+fi
+echo "OK: $OUT ($size bytes, tags corretas, frontend e ícone embutidos)"
 # Zip versionado da entrega: exe + LEIA-ME (pedido do Yan: versão no nome).
 python3 - "$ZIP" "$OUT" "$DIST/LEIA-ME.md" <<'PYEOF'
 import sys, zipfile, os

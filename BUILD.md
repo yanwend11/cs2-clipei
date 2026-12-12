@@ -45,6 +45,16 @@ O `build.sh` falha se qualquer uma destas condições ocorrer:
 
 Pré-requisitos: Go e Node/npm no PATH (ou `GO=/caminho/do/go ./build.sh`).
 
+## Ícone do executável
+
+O script gera `app/rsrc_windows_amd64.syso` com
+`app/tools/genicon` (ícone de `app/build/windows/icon.ico`,
+manifesto e informações de versão) antes de compilar; o linker do
+Go embute o recurso no `.exe`. Sem isso o executável sai sem
+ícone, porque não usamos o `wails build`. A arte-fonte é
+`app/build/appicon.png` (1024×1024). O `.syso` é gerado e não é
+versionado.
+
 ## Sidecar de skins (Rust)
 
 A troca de skin usa um sidecar Rust próprio em `skins/` (source2-demo

@@ -5,6 +5,21 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.24.0] - 2026-12-11
+
+### Adicionado
+
+- **Logo oficial do app** (play laranja fundido com a mira, em fundo
+  quase preto — opção escolhida pelo Yan): o executável agora sai
+  com o ícone embutido (16–256px), aparecendo na barra de tarefas,
+  no Explorer, no atalho e na janela. Antes o `.exe` não tinha
+  recurso de ícone nenhum, porque o build oficial usa `go build`
+  direto em vez do `wails build`. O `build.sh` gera o recurso
+  Windows (ícone + manifesto + informações de versão) com
+  `app/tools/genicon` a partir de `app/build/windows/icon.ico` e
+  falha se a seção de recursos não entrar no binário.
+  `app/build/appicon.png` (1024×1024) guarda a arte-fonte.
+
 ## [0.23.0] - 2026-12-11
 
 ### Adicionado
