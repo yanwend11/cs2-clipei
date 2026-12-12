@@ -20,6 +20,116 @@ const Details = ({ children }) => (
   <details className="details"><summary>Detalhes</summary>{children}</details>
 )
 
+// --- Componentes visuais das Configurações (v0.28.0, preview
+// aprovado pelo Yan): presets, segmentados, toggles, miniaturas
+// clicáveis e swatches no lugar de selects e parágrafos. A cena é
+// desenho vetorial próprio (sem imagem do jogo redistribuída).
+const Help = ({ text }) => (
+  <span className="cfg-help" title={text} aria-label={text} tabIndex={0}>?</span>
+)
+
+const Seg = ({ value, options, onChange, wide = false, label }) => (
+  <div className={wide ? 'cfg-seg wide' : 'cfg-seg'} role="group" aria-label={label}>
+    {options.map(([v, l]) => (
+      <button key={String(v)} type="button"
+        className={value === v ? 'sel' : ''} aria-pressed={value === v}
+        onClick={() => onChange(v)}>{l}</button>
+    ))}
+  </div>
+)
+
+const Toggle = ({ on, onChange, label }) => (
+  <button type="button" role="switch" aria-checked={!!on} aria-label={label}
+    className={on ? 'cfg-toggle on' : 'cfg-toggle'}
+    onClick={() => onChange(!on)} />
+)
+
+const ToggleRow = ({ on, onChange, children }) => (
+  <span className="cfg-trow">
+    <Toggle on={on} onChange={onChange} label={typeof children === 'string' ? children : undefined} />
+    {children}
+  </span>
+)
+
+const Presets = ({ options, selected, onPick }) => (
+  <div className="cfg-presets">
+    <span className="cfg-plabel">Preset</span>
+    {options.map(([id, label]) => (
+      <button key={id} type="button"
+        className={selected === id ? 'cfg-pchip sel' : 'cfg-pchip'}
+        aria-pressed={selected === id} onClick={() => onPick(id)}>
+        {selected === id && <span className="cfg-ck">✓</span>}{label}
+      </button>
+    ))}
+    <span className="cfg-pnote">Tudo continua editável abaixo</span>
+  </div>
+)
+
+// Cena vetorial de miniatura (céu, prédios, rua, mira). `gun`
+// desenha a arma no canto (viewmodel); `children` sobrepõe HUD.
+function Scene({ gun = 0, filter, overlay, viewBox = '0 0 160 90', children }) {
+  return (
+    <span className="cfg-scene" style={filter ? { filter } : undefined}>
+      <svg viewBox={viewBox} preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <defs>
+          <linearGradient id="cfg-sky" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="#8fa5b5" />
+            <stop offset=".62" stopColor="#c9c3ab" />
+            <stop offset="1" stopColor="#a89f83" />
+          </linearGradient>
+        </defs>
+        <rect width="160" height="90" fill="url(#cfg-sky)" />
+        <rect y="58" width="160" height="32" fill="#5c5a4e" />
+        <rect y="58" width="160" height="3" fill="#6e6a58" />
+        <rect x="6" y="26" width="34" height="34" fill="#7a7263" />
+        <rect x="12" y="32" width="8" height="10" fill="#4c463c" />
+        <rect x="26" y="32" width="8" height="10" fill="#4c463c" />
+        <rect x="118" y="20" width="38" height="40" fill="#6b6455" />
+        <rect x="126" y="28" width="9" height="12" fill="#45403a" />
+        <rect x="141" y="28" width="9" height="12" fill="#45403a" />
+        <rect x="58" y="44" width="20" height="16" fill="#8a7a5c" />
+        <rect x="88" y="50" width="14" height="10" fill="#77684e" />
+        <polygon points="62,90 76,60 88,60 104,90" fill="#4e4c42" />
+        <g stroke="#ffffff" strokeWidth="1.4" opacity=".92">
+          <line x1="80" y1="40" x2="80" y2="43" /><line x1="80" y1="47" x2="80" y2="50" />
+          <line x1="75" y1="45" x2="78" y2="45" /><line x1="82" y1="45" x2="85" y2="45" />
+        </g>
+        {gun > 0 && (
+          <g transform={`translate(${160 - gun} ${90 - gun * 0.44}) scale(${gun / 90})`}>
+            <polygon points="88,6 60,10 44,12 30,20 8,26 4,34 26,32 40,26 46,38 56,38 54,24 72,18 88,16" fill="#232326" />
+            <polygon points="88,6 60,10 58,14 88,12" fill="#333338" />
+            <rect x="30" y="14" width="16" height="4" rx="2" fill="#2c2c30" />
+          </g>
+        )}
+      </svg>
+      {overlay && <span className="cfg-scene-overlay" style={{ background: overlay }} />}
+      {children}
+    </span>
+  )
+}
+
+const Tile = ({ sel, label, onClick, children, height }) => (
+  <button type="button" className={sel ? 'cfg-tile sel' : 'cfg-tile'}
+    aria-pressed={!!sel} onClick={onClick}>
+    <span className="cfg-tile-frame" style={height ? { height } : undefined}>{children}</span>
+    <span className="cfg-tile-lab">{label}</span>
+  </button>
+)
+
+const CfgCard = ({ title, help, right, children }) => (
+  <section className="cfg-card">
+    <h2>{title}{help && <Help text={help} />}{right}</h2>
+    {children}
+  </section>
+)
+
+const CfgRow = ({ label, children }) => (
+  <div className="cfg-row">
+    {label && <span className="cfg-lab">{label}</span>}
+    {children}
+  </div>
+)
+
 // Slot visual de skin (arma/faca/luva): busca no catálogo, grade com
 // imagem, seed/wear e limpar. Imagens vêm da URL do catálogo em
 // runtime — nada redistribuído no app.
@@ -946,6 +1056,7 @@ export default function App() {
   const [minClipKills, setMinClipKills] = useState(0)
   const [skinCatalog, setSkinCatalog] = useState([])
   const [configTab, setConfigTab] = useState('setup')
+  const [showCustomRes, setShowCustomRes] = useState(false)
   const [extraWeapons, setExtraWeapons] = useState([]) // slots de arma vazios adicionados
   const [killMapOpen, setKillMapOpen] = useState(false)
   const [roundFocus, setRoundFocus] = useState(0)
@@ -1499,259 +1610,406 @@ export default function App() {
               {setupError && <p className="error-inline">Não consegui concluir o setup: {setupError} Confira sua conexão e clique em “Tentar de novo” — o que já foi instalado é mantido.</p>}
               {setupLogs.length > 0 && <pre className="logs">{setupLogs.join('\n')}</pre>}
             </section>)}
-            {configTab === 'video' && (
-            <section className="card">
-              <h2>Vídeo e HUD</h2>
-              <p className="muted">São duas resoluções diferentes: a de <strong>gravação</strong> é como o CS2 abre para gravar (pode ser a que você joga, ex. 1280×960); a de <strong>saída</strong> é o tamanho do vídeo final. O YouTube classifica o vídeo pela altura: gravando em 960 e saindo igual, ele entrega no máximo 720p — com saída 1920×1080, libera 1080p mesmo jogando em 1280×960.</p>
-              <div className="nums">
-                <label className="field">Resolução de gravação (CS2)
-                  <select value={['1280x960','1280x720','1920x1080','2560x1440','3840x2160'].includes(`${state.settings.width}x${state.settings.height}`) ? `${state.settings.width}x${state.settings.height}` : 'custom'}
-                    onChange={(e) => { if (e.target.value === 'custom') return
-                      const [w, h] = e.target.value.split('x').map(Number)
-                      setState((prev) => ({ ...prev, settings: { ...prev.settings, width: w, height: h } })) }}>
-                    <option value="1280x960">1280×960 (4:3, comum no CS2)</option>
-                    <option value="1280x720">720p (1280×720)</option>
-                    <option value="1920x1080">1080p (1920×1080)</option>
-                    <option value="2560x1440">1440p (2560×1440)</option>
-                    <option value="3840x2160">4K (3840×2160)</option>
-                    <option value="custom">Personalizada…</option>
-                  </select>
-                </label>
-                <label className="field">Largura de gravação personalizada
-                  <input type="number" min="320" max="7680" step="2" value={state.settings.width}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, width: Number(e.target.value) } }))} />
-                </label>
-                <label className="field">Altura de gravação personalizada
-                  <input type="number" min="240" max="4320" step="2" value={state.settings.height}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, height: Number(e.target.value) } }))} />
-                </label>
-                <label className="field">Resolução de saída (vídeo final)
-                  <select value={state.settings.outputResolution || 'mesma'}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, outputResolution: e.target.value } }))}>
-                    <option value="mesma">Mesma da gravação</option>
-                    <option value="1920x1080">1080p (1920×1080) — libera 1080p no YouTube</option>
-                    <option value="2560x1440">1440p (2560×1440)</option>
-                    <option value="3840x2160">4K (3840×2160)</option>
-                  </select>
-                </label>
-                <label className="field">Enquadramento (gravação 4:3 → saída 16:9)
-                  <select value={state.settings.outputFit || 'barras'}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, outputFit: e.target.value } }))}>
-                    <option value="barras">Barras laterais (sem distorcer nem cortar)</option>
-                    <option value="esticar">Esticar para 16:9 (estilo stretched)</option>
-                    <option value="crop">Preencher cortando topo e base</option>
-                  </select>
-                </label>
-                <label className="field">Modo de exibição do CS2
-                  <select value={state.settings.displayMode || 'fullscreen'}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, displayMode: e.target.value } }))}>
-                    <option value="fullscreen">Tela cheia</option>
-                    <option value="windowed">Janela</option>
-                    <option value="borderless">Janela sem bordas</option>
-                  </select>
-                </label>
-                <label className="field">FPS de gravação
-                  <select value={state.settings.fps}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, fps: Number(e.target.value) } }))}>
-                    {[30, 60, 120, 240].map((n) => <option key={n} value={n}>{n} fps</option>)}
-                  </select>
-                </label>
-                <label className="field">Qualidade
-                  <select value={state.settings.quality}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, quality: e.target.value } }))}>
-                    <option value="leve">Leve (arquivo menor)</option>
-                    <option value="equilibrada">Equilibrada</option>
-                    <option value="alta">Alta</option>
-                    <option value="maxima">Máxima</option>
-                  </select>
-                </label>
-                <label className="field">Encoder
-                  <select value={state.settings.encoder}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, encoder: e.target.value } }))}>
-                    <option value="x264">x264 (CPU, sempre funciona)</option>
-                    <option value="nvenc">NVENC (NVIDIA)</option>
-                    <option value="amf">AMF (AMD)</option>
-                    <option value="qsv">Quick Sync (Intel)</option>
-                  </select>
-                </label>
-                <label className="field">Qualidade gráfica da gravação
-                  <select value={state.settings.graphicsQuality || 'alta'}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, graphicsQuality: e.target.value } }))}>
-                    <option value="alta">Alta — só ao gravar (não altera seu jogo)</option>
-                    <option value="como-esta">Como está — usar as configs atuais</option>
-                  </select>
-                </label>
-                <label className="field">HUD do clipe
-                  <select value={state.settings.hudPreset}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, hudPreset: e.target.value } }))}>
-                    <option value="pov">POV — igual ao jogo</option>
-                    <option value="clean">Limpa — só killfeed e mira</option>
-                    <option value="none">Sem HUD</option>
-                  </select>
-                </label>
-                <label className="field">X-ray dos jogadores
-                  <select value={state.settings.xray ? '1' : '0'}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, xray: e.target.value === '1' } }))}>
-                    <option value="0">Desligado (igual ao POV)</option>
-                    <option value="1">Ligado</option>
-                  </select>
-                </label>
-                <label className="field">Killfeed
-                  <select value={state.settings.killfeed ? '1' : '0'}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, killfeed: e.target.value === '1' } }))}>
-                    <option value="1">Mostrar (igual ao POV)</option>
-                    <option value="0">Ocultar</option>
-                  </select>
-                </label>
-                <label className="field">HUD POV (mirv_pov experimental)
-                  <select value={state.settings.mirvPov ? '1' : '0'}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, mirvPov: e.target.value === '1' } }))}>
-                    <option value="0">Desligado (padrão — preset POV do app)</option>
-                    <option value="1">Ligado — HUD/radar/voz de POV de verdade</option>
-                  </select>
-                </label>
-                <label className="field">Voz no mirv_pov
-                  <select value={state.settings.mirvPovVoiceOff ? 'off' : 'team'}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, mirvPovVoiceOff: e.target.value === 'off' } }))}>
-                    <option value="team">Só o time do jogador (padrão do mirv_pov)</option>
-                    <option value="off">Original da demo (sem roteamento)</option>
-                  </select>
-                </label>
-                <label className="field">Plugin POV (experimental)
-                  <select value={state.settings.povPlugin ? '1' : '0'}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, povPlugin: e.target.value === '1' } }))}>
-                    <option value="0">Desligado (padrão)</option>
-                    <option value="1">Ligado — etapa 2: comando cs2clipei_pov no console</option>
-                  </select>
-                </label>
-              </div>
-              <Details>
-              <p className="muted">HUD POV (mirv_pov experimental): usa o mirv_pov do fork aberto WangChuDi/advancedfx (baseado em MulNX_CS2), que troca a HUD de demo pela HUD/radar/voz de POV de verdade. É código de terceiros sob licença AGPL-3.0-only: ao ligar e salvar, rode o setup para o app baixar a DLL direto do GitHub do fork (hash SHA-256 conferido, pasta separada, sem tocar no HLAE oficial) — a fonte correspondente fica em github.com/WangChuDi/advancedfx/releases. Só reprodução de demo com -insecure, nunca em partida; pode quebrar com atualizações do CS2. Se algo falhar, desligue e renderize de novo pelo caminho padrão.</p>
-              <p className="muted">Plugin POV experimental: injeta a DLL própria do cs2-clipei no CS2 (junto do HLAE) para, nas próximas etapas, trocar a HUD de demo pela do POV. Nesta etapa ela registra o comando cs2clipei_pov {'<0|1|status>'} no console do CS2 e guarda o estado — ainda não muda a HUD. Só funciona em reprodução de demo com -insecure, nunca em partida; pode quebrar com atualizações do CS2 e antivírus pode implicar com a DLL. Se algo falhar, desligue e renderize de novo.</p>
-              <p className="muted">Gravação x saída: a resolução de gravação abre o CS2 daquele tamanho para gravar; a de saída é o tamanho do MP4 final, obtido com upscale de qualidade (lanczos) no encode — gravar em 1280×960 e sair em 1920×1080 não inventa detalhe, mas libera o 1080p (e o bitrate maior) no YouTube, que classifica pela altura do vídeo. Enquadramento só importa quando os formatos diferem (ex. gravação 4:3 para saída 16:9): barras laterais preservam a imagem inteira, esticar preenche a tela distorcendo (como o stretched no monitor) e crop preenche cortando topo/base (pode cortar HUD). Qualidade gráfica da gravação: em Alta, o app semeia um cs2_video.txt de qualidade máxima (sombras, textura, shader, partículas, AO, MSAA 8x, anisotrópico 16x, HDR qualidade, FSR desligado) só na pasta isolada da sessão de gravação — suas configurações pessoais do CS2 para jogar não são tocadas nem salvas por cima. Resolução de gravação personalizada: largura/altura livres (ajustadas para números pares ao salvar). Modo janela grava na resolução escolhida sem tomar a tela toda. FPS/resoluções maiores = arquivo e tempo de render maiores. Encoder de GPU só funciona se sua placa suportar; na dúvida, x264. Salve para aplicar.</p>
-              </Details>
-              <button className="primary" onClick={() => run('save', async () => {
-                const s = await api.saveSettings(state.settings)
-                setState((prev) => ({ ...prev, settings: s }))
-              })}>Salvar vídeo/HUD</button>
-            </section>)}
-            {configTab === 'efeitos' && (
-            <section className="card">
-              <h2>Efeitos visuais</h2>
-              <div className="nums">
-                <label className="field">FOV da câmera
-                  <select value={state.settings.fov || 0}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, fov: Number(e.target.value) } }))}>
-                    <option value={0}>Padrão do jogo (90)</option>
-                    {[80, 90, 100, 103, 110, 120].map((n) => <option key={n} value={n}>{n}</option>)}
-                  </select>
-                </label>
-                <label className="field">Viewmodel (arma na tela)
-                  <select value={state.settings.viewmodel || ''}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, viewmodel: e.target.value } }))}>
-                    <option value="">Padrão (o do jogador)</option>
-                    <option value="compacto">Compacto — menor, no canto</option>
-                    <option value="classico">Clássico — maior, central</option>
-                    <option value="oculto">Oculto — sem arma na tela</option>
-                  </select>
-                </label>
-                <label className="field">Cor do killfeed — Terrorista
-                  <select value={state.settings.killfeedColorT || ''}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, killfeedColorT: e.target.value } }))}>
-                    <option value="">Padrão do jogo</option>
-                    {[['red','Vermelho'],['yellow','Amarelo'],['magenta','Magenta'],['white','Branco'],['green','Verde'],['cyan','Ciano'],['blue','Azul'],['black','Preto']].map(([v,l]) => <option key={v} value={v}>{l}</option>)}
-                  </select>
-                </label>
-                <label className="field">Cor do killfeed — CT
-                  <select value={state.settings.killfeedColorCT || ''}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, killfeedColorCT: e.target.value } }))}>
-                    <option value="">Padrão do jogo</option>
-                    {[['blue','Azul'],['cyan','Ciano'],['white','Branco'],['green','Verde'],['red','Vermelho'],['yellow','Amarelo'],['magenta','Magenta'],['black','Preto']].map(([v,l]) => <option key={v} value={v}>{l}</option>)}
-                  </select>
-                </label>
-                <label className="field">Cores de smoke / trails / x-ray
-                  <select value={state.settings.elementColors || ''}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, elementColors: e.target.value } }))}>
-                    <option value="">Padrão do jogo</option>
-                    <option value="vermelho-azul">T vermelho × CT azul</option>
-                    <option value="laranja-ciano">T amarelo × CT ciano</option>
-                    <option value="magenta-verde">T magenta × CT verde</option>
-                    <option value="branco-branco">Tudo branco</option>
-                  </select>
-                </label>
-                <label className="field">Profundidade de campo (DOF)
-                  <select value={state.settings.dof || ''}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, dof: e.target.value } }))}>
-                    <option value="">Desligado</option>
-                    <option value="suave">Suave — fundo longe desfocado</option>
-                    <option value="forte">Forte — desfoque mais perto</option>
-                  </select>
-                </label>
-                <label className="field">Fog / clima do mapa
-                  <select value={state.settings.fog || ''}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, fog: e.target.value } }))}>
-                    <option value="">Padrão do mapa</option>
-                    <option value="claro">Névoa clara</option>
-                    <option value="escuro">Névoa escura</option>
-                    <option value="azul">Tint azul</option>
-                    <option value="quente">Tint quente</option>
-                  </select>
-                </label>
-                <label className="field">Limpeza de câmera
-                  <select value={state.settings.cameraCleanup ? '1' : '0'}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, cameraCleanup: e.target.value === '1' } }))}>
-                    <option value="0">Desligado (igual ao jogo)</option>
-                    <option value="1">Ligado — sem soco da câmera/balanço da arma</option>
-                  </select>
-                </label>
-                <label className="field">Input overlay (WASD + mouse)
-                  <select value={state.settings.inputOverlay ? '1' : '0'}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, inputOverlay: e.target.value === '1' } }))}>
-                    <option value="0">Desligado</option>
-                    <option value="1">Ligado — teclas do jogador no vídeo</option>
-                  </select>
-                </label>
-                <div className="field">Input overlay — posição na tela
-                  <OverlayPicker settings={state.settings} onChange={setSettings} />
+            {configTab === 'video' && (() => {
+              const s = state.settings
+              const recKey = `${s.width}x${s.height}`
+              const recPresets = [['1280x960', '1280 × 960', '4:3'], ['1280x720', '1280 × 720', '720p'],
+                ['1920x1080', '1920 × 1080', '1080p'], ['2560x1440', '2560 × 1440', '1440p'],
+                ['3840x2160', '3840 × 2160', '4K']]
+              const isCustomRes = showCustomRes || !recPresets.some(([v]) => v === recKey)
+              const ratio = (w, h) => {
+                const gcd = (a, b) => (b ? gcd(b, a % b) : a)
+                const g = gcd(w, h) || 1
+                return `${w / g}:${h / g}`
+              }
+              const outDims = (s.outputResolution && s.outputResolution !== 'mesma')
+                ? s.outputResolution.split('x').map(Number) : [s.width, s.height]
+              const videoPreset =
+                (s.fps === 120 && s.quality === 'maxima' && (s.graphicsQuality || 'alta') === 'alta') ? 'maxima'
+                : (s.fps === 30 && s.quality === 'leve') ? 'leve'
+                : (s.fps === 60 && s.quality === 'alta') ? 'padrao' : ''
+              const pickVideoPreset = (id) => {
+                if (id === 'maxima') setSettings({ fps: 120, quality: 'maxima', graphicsQuality: 'alta' })
+                else if (id === 'leve') setSettings({ fps: 30, quality: 'leve' })
+                else setSettings({ fps: 60, quality: 'alta', graphicsQuality: 'alta' })
+              }
+              const hudTile = (value, label, hud) => (
+                <Tile key={value} sel={s.hudPreset === value} label={label} height={66}
+                  onClick={() => setSettings({ hudPreset: value })}>
+                  <Scene>{hud}</Scene>
+                </Tile>
+              )
+              return (
+              <>
+              <Presets selected={videoPreset} onPick={pickVideoPreset}
+                options={[['padrao', 'Meu padrão'], ['maxima', 'Qualidade máxima'], ['leve', 'Leve']]} />
+              <div className="cfg-grid">
+                <div className="cfg-col">
+                  <CfgCard title="Resolução"
+                    help="Gravação é como o CS2 abre para gravar (pode ser a resolução que você joga). Saída é o tamanho do vídeo final, com upscale de qualidade. O YouTube classifica pela altura: saída 1920×1080 libera 1080p mesmo gravando em 1280×960.">
+                    <CfgRow label="Gravação">
+                      <div className="cfg-chips">
+                        {recPresets.map(([v, l, r]) => (
+                          <button key={v} type="button" aria-pressed={!isCustomRes && recKey === v}
+                            className={!isCustomRes && recKey === v ? 'cfg-chip sel' : 'cfg-chip'}
+                            onClick={() => {
+                              setShowCustomRes(false)
+                              const [w, h] = v.split('x').map(Number)
+                              setSettings({ width: w, height: h })
+                            }}>{l} <span className="cfg-ratio">{r}</span></button>
+                        ))}
+                        <button type="button" aria-pressed={isCustomRes}
+                          className={isCustomRes ? 'cfg-chip sel' : 'cfg-chip'}
+                          onClick={() => setShowCustomRes(true)}>Personalizada…</button>
+                      </div>
+                    </CfgRow>
+                    {isCustomRes && (
+                      <CfgRow label="">
+                        <label className="cfg-num">Largura
+                          <input type="number" min="320" max="7680" step="2" value={s.width}
+                            onChange={(e) => setSettings({ width: Number(e.target.value) })} />
+                        </label>
+                        <span className="cfg-times">×</span>
+                        <label className="cfg-num">Altura
+                          <input type="number" min="240" max="4320" step="2" value={s.height}
+                            onChange={(e) => setSettings({ height: Number(e.target.value) })} />
+                        </label>
+                      </CfgRow>
+                    )}
+                    <CfgRow label="Saída">
+                      <div className="cfg-chips">
+                        {[['1920x1080', '1920 × 1080', '16:9'], ['2560x1440', '2560 × 1440', '1440p'],
+                          ['3840x2160', '3840 × 2160', '4K'], ['mesma', 'Igual à gravação', '']].map(([v, l, r]) => (
+                          <button key={v} type="button" aria-pressed={(s.outputResolution || 'mesma') === v}
+                            className={(s.outputResolution || 'mesma') === v ? 'cfg-chip sel' : 'cfg-chip'}
+                            onClick={() => setSettings({ outputResolution: v })}>
+                            {l}{r && <> <span className="cfg-ratio">{r}</span></>}</button>
+                        ))}
+                      </div>
+                    </CfgRow>
+                    <CfgRow label="Exibição">
+                      <Seg label="Modo de exibição do CS2" value={s.displayMode || 'fullscreen'}
+                        onChange={(v) => setSettings({ displayMode: v })}
+                        options={[['fullscreen', 'Tela cheia'], ['borderless', 'Sem bordas'], ['windowed', 'Janela']]} />
+                    </CfgRow>
+                  </CfgCard>
+                  <CfgCard title="Qualidade e desempenho"
+                    help="FPS e resoluções maiores geram arquivo maior e render mais lento. Encoder de GPU só funciona se sua placa suportar; na dúvida, CPU (x264). Gráficos em Alta vale só na sessão de gravação isolada — suas configurações do CS2 para jogar não são tocadas.">
+                    <CfgRow label="FPS">
+                      <Seg wide label="FPS de gravação" value={s.fps}
+                        onChange={(v) => setSettings({ fps: v })}
+                        options={[[30, '30'], [60, '60'], [120, '120'], [240, '240']]} />
+                    </CfgRow>
+                    <CfgRow label="Qualidade">
+                      <Seg wide label="Qualidade do encode" value={s.quality}
+                        onChange={(v) => setSettings({ quality: v })}
+                        options={[['leve', 'Baixa'], ['equilibrada', 'Média'], ['alta', 'Alta'], ['maxima', 'Máxima']]} />
+                    </CfgRow>
+                    <CfgRow label="Encoder">
+                      <Seg label="Encoder" value={s.encoder}
+                        onChange={(v) => setSettings({ encoder: v })}
+                        options={[['nvenc', 'NVENC'], ['amf', 'AMF'], ['qsv', 'QuickSync'], ['x264', 'CPU']]} />
+                    </CfgRow>
+                    <CfgRow label="Gráficos">
+                      <Seg label="Qualidade gráfica da gravação" value={s.graphicsQuality || 'alta'}
+                        onChange={(v) => setSettings({ graphicsQuality: v })}
+                        options={[['alta', 'Alta ao gravar'], ['como-esta', 'Como está']]} />
+                    </CfgRow>
+                  </CfgCard>
                 </div>
-                <label className="field">Input overlay — tamanho
-                  <select value={state.settings.inputOverlaySize || ''}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, inputOverlaySize: e.target.value } }))}>
-                    <option value="p">P</option>
-                    <option value="">M</option>
-                    <option value="g">G</option>
-                  </select>
-                </label>
-                <label className="field">Input overlay — offset de sincronia (ms)
-                  <input type="number" step="10" min="-500" max="500" value={state.settings.inputOverlayOffsetMs || 0}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, inputOverlayOffsetMs: Number(e.target.value) } }))} />
-                </label>
-                <label className="field">Motion blur (sampler HLAE)
-                  <select value={state.settings.motionBlur || 0}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, motionBlur: Number(e.target.value) } }))}>
-                    <option value={0}>Desligado</option>
-                    <option value={300}>300 FPS — leve (~5× o render a 60)</option>
-                    <option value={600}>600 FPS — recomendado (~10×)</option>
-                    <option value={900}>900 FPS — máximo (~15×)</option>
-                  </select>
-                </label>
-                <label className="field">Correção de cor do vídeo
-                  <select value={state.settings.colorGrade || ''}
-                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, colorGrade: e.target.value } }))}>
-                    <option value="">Sem correção</option>
-                    <option value="vivido">Vívido</option>
-                    <option value="cinema">Cinema</option>
-                    <option value="frio">Frio</option>
-                    <option value="quente">Quente</option>
-                    <option value="pb">Preto e branco</option>
-                  </select>
-                </label>
+                <div className="cfg-col">
+                  <CfgCard title="Enquadramento"
+                    help="Só importa quando gravação e saída têm formatos diferentes (ex. 4:3 → 16:9). Barras preservam a imagem inteira, esticar preenche distorcendo (stretched) e cortar preenche cortando topo/base, podendo cortar a HUD.">
+                    <div className="cfg-tiles">
+                      <Tile sel={(s.outputFit || 'barras') === 'barras'} label="Barras laterais" height={66}
+                        onClick={() => setSettings({ outputFit: 'barras' })}>
+                        <span className="cfg-fit cfg-fit-barras"><Scene /></span>
+                      </Tile>
+                      <Tile sel={s.outputFit === 'esticar'} label="Esticar" height={66}
+                        onClick={() => setSettings({ outputFit: 'esticar' })}>
+                        <span className="cfg-fit cfg-fit-esticar"><Scene /></span>
+                      </Tile>
+                      <Tile sel={s.outputFit === 'crop'} label="Cortar" height={66}
+                        onClick={() => setSettings({ outputFit: 'crop' })}>
+                        <span className="cfg-fit cfg-fit-crop"><Scene /></span>
+                      </Tile>
+                    </div>
+                    <p className="cfg-caption">{ratio(s.width, s.height)} → {ratio(outDims[0], outDims[1])}</p>
+                  </CfgCard>
+                  <CfgCard title="HUD do clipe"
+                    help="POV é igual ao jogo, Limpa mantém só killfeed e mira, Sem HUD esconde tudo. POV real (mirv_pov) é experimental: HUD/radar/voz de POV de verdade via fork aberto, baixado no setup com hash conferido. Só demo com -insecure, nunca em partida.">
+                    <div className="cfg-tiles">
+                      {hudTile('pov', 'POV', <>
+                        <span className="cfg-hud-radar"><i className="ct" /><i className="t" /></span>
+                        <span className="cfg-hud-killfeed">jogador <b>▸</b> adversário</span>
+                        <span className="cfg-hud-hp">100<i><b /></i></span>
+                        <span className="cfg-hud-ammo">25 <small>/ 90</small></span>
+                      </>)}
+                      {hudTile('clean', 'Limpa',
+                        <span className="cfg-hud-killfeed">jogador <b>▸</b> adversário</span>)}
+                      {hudTile('none', 'Sem HUD', null)}
+                    </div>
+                    <div className="cfg-row cfg-toggles">
+                      <ToggleRow on={s.xray} onChange={(v) => setSettings({ xray: v })}>X-ray</ToggleRow>
+                      <ToggleRow on={s.killfeed} onChange={(v) => setSettings({ killfeed: v })}>Killfeed</ToggleRow>
+                    </div>
+                    <CfgRow>
+                      <ToggleRow on={s.mirvPov} onChange={(v) => setSettings({ mirvPov: v })}>
+                        POV real (mirv_pov)</ToggleRow>
+                      <span className="cfg-expchip">experimental</span>
+                    </CfgRow>
+                  </CfgCard>
+                </div>
               </div>
-              <Details>
-                <p className="muted">Tudo desligado por padrão — com tudo no padrão, a gravação é idêntica à de antes. Os efeitos valem com ou sem o mirv_pov. Cores de smoke/trails só pegam em granadas lançadas depois que o clip começa. A correção de cor é aplicada no vídeo inteiro, incluindo a HUD. O input overlay lê as teclas dos usercmds da demo (WASD, mouse, Shift, Ctrl, Space — pulo no scroll acende com um flash) e é queimado no vídeo na pós-produção: cada clip é re-encodado (um pouco mais lento, barato no NVENC) e o vídeo único continua rápido. Se as teclas parecerem adiantadas/atrasadas, ajuste o offset em ms. Motion blur usa o sampler do HLAE: o CS2 renderiza a 300/600/900 FPS e mistura os frames gerando o clip no seu FPS — visual cinematográfico, mas o render fica ~5×/10×/15× mais lento (a 60 FPS) e a HUD também borra em movimentos rápidos. Comece com 300 num clip curto.</p>
-              </Details>
-              <button className="primary" onClick={saveSettings}>Salvar efeitos</button>
-            </section>)}
+              <details className="cfg-collapsed">
+                <summary>
+                  <span className="cfg-ct">Avançado e experimental</span>
+                  <span className="cfg-citems">Voz no POV · Plugin POV próprio · Detalhes técnicos</span>
+                  <span className="cfg-chev">▾</span>
+                </summary>
+                <div className="cfg-collapsed-body">
+                  <CfgRow label="Voz no POV">
+                    <Seg label="Voz no mirv_pov" value={s.mirvPovVoiceOff ? 'off' : 'team'}
+                      onChange={(v) => setSettings({ mirvPovVoiceOff: v === 'off' })}
+                      options={[['team', 'Só o time'], ['off', 'Original da demo']]} />
+                  </CfgRow>
+                  <CfgRow>
+                    <ToggleRow on={s.povPlugin} onChange={(v) => setSettings({ povPlugin: v })}>
+                      Plugin POV próprio</ToggleRow>
+                    <span className="cfg-expchip">experimental</span>
+                  </CfgRow>
+                  <p className="muted">HUD POV (mirv_pov experimental): usa o mirv_pov do fork aberto WangChuDi/advancedfx (baseado em MulNX_CS2), que troca a HUD de demo pela HUD/radar/voz de POV de verdade. É código de terceiros sob licença AGPL-3.0-only: ao ligar e salvar, rode o setup para o app baixar a DLL direto do GitHub do fork (hash SHA-256 conferido, pasta separada, sem tocar no HLAE oficial) — a fonte correspondente fica em github.com/WangChuDi/advancedfx/releases. Só reprodução de demo com -insecure, nunca em partida; pode quebrar com atualizações do CS2. Se algo falhar, desligue e renderize de novo pelo caminho padrão.</p>
+                  <p className="muted">Plugin POV experimental: injeta a DLL própria do cs2-clipei no CS2 (junto do HLAE) para, nas próximas etapas, trocar a HUD de demo pela do POV. Nesta etapa ela registra o comando cs2clipei_pov {'<0|1|status>'} no console do CS2 e guarda o estado — ainda não muda a HUD. Só funciona em reprodução de demo com -insecure, nunca em partida; pode quebrar com atualizações do CS2 e antivírus pode implicar com a DLL. Se algo falhar, desligue e renderize de novo.</p>
+                  <p className="muted">Gravação x saída: a resolução de gravação abre o CS2 daquele tamanho para gravar; a de saída é o tamanho do MP4 final, obtido com upscale de qualidade (lanczos) no encode — gravar em 1280×960 e sair em 1920×1080 não inventa detalhe, mas libera o 1080p (e o bitrate maior) no YouTube, que classifica pela altura do vídeo. Enquadramento só importa quando os formatos diferem (ex. gravação 4:3 para saída 16:9): barras laterais preservam a imagem inteira, esticar preenche a tela distorcendo (como o stretched no monitor) e crop preenche cortando topo/base (pode cortar HUD). Qualidade gráfica da gravação: em Alta, o app semeia um cs2_video.txt de qualidade máxima (sombras, textura, shader, partículas, AO, MSAA 8x, anisotrópico 16x, HDR qualidade, FSR desligado) só na pasta isolada da sessão de gravação — suas configurações pessoais do CS2 para jogar não são tocadas nem salvas por cima. Resolução de gravação personalizada: largura/altura livres (ajustadas para números pares ao salvar). Modo janela grava na resolução escolhida sem tomar a tela toda. FPS/resoluções maiores = arquivo e tempo de render maiores. Encoder de GPU só funciona se sua placa suportar; na dúvida, x264. Salve para aplicar.</p>
+                </div>
+              </details>
+              <div className="row">
+                <button className="primary" onClick={saveSettings}>Salvar vídeo/HUD</button>
+              </div>
+              </>
+              )
+            })()}
+            {configTab === 'efeitos' && (() => {
+              const s = state.settings
+              const fovShown = s.fov || 90
+              const named = [['', 'Padrão', null], ['blue', 'Azul', '#4d7dd1'], ['cyan', 'Ciano', '#35b6c9'],
+                ['white', 'Branco', '#ececea'], ['green', 'Verde', '#4cc38a'], ['red', 'Vermelho', '#e5484d'],
+                ['yellow', 'Amarelo', '#e8b34b'], ['magenta', 'Magenta', '#d94fd0'], ['black', 'Preto', '#26262a']]
+              const colorOf = (v, fallback) => named.find(([n]) => n === v)?.[2] || fallback
+              const elementPairs = [['', 'Padrão', null, null],
+                ['vermelho-azul', 'T vermelho × CT azul', '#e5484d', '#4d7dd1'],
+                ['laranja-ciano', 'T amarelo × CT ciano', '#e8b34b', '#35b6c9'],
+                ['magenta-verde', 'T magenta × CT verde', '#d94fd0', '#4cc38a'],
+                ['branco-branco', 'Tudo branco', '#ececea', '#ececea']]
+              const pair = elementPairs.find(([v]) => v === (s.elementColors || '')) || elementPairs[0]
+              const swatches = (value, onChange, label) => (
+                <div className="cfg-swatches" role="group" aria-label={label}>
+                  {named.map(([v, l, c]) => (
+                    <button key={v || 'padrao'} type="button" title={l} aria-label={`${label}: ${l}`}
+                      aria-pressed={(value || '') === v}
+                      className={(value || '') === v ? 'cfg-sw sel' : 'cfg-sw'}
+                      style={c ? { background: c } : undefined}
+                      onClick={() => onChange(v)}>{!c && <span className="cfg-sw-default" />}</button>
+                  ))}
+                </div>
+              )
+              const allOff = !s.fov && !s.viewmodel && !s.killfeedColorT && !s.killfeedColorCT &&
+                !s.elementColors && !s.dof && !s.fog && !s.cameraCleanup && !s.inputOverlay &&
+                !s.motionBlur && !s.colorGrade
+              const fxPreset = allOff ? 'off'
+                : (s.colorGrade === 'cinema' && s.dof) ? 'cinema'
+                : (s.cameraCleanup && !s.fog && !s.colorGrade && !s.motionBlur) ? 'limpo'
+                : (!s.fov && !s.viewmodel && !s.dof && !s.fog && !s.colorGrade && !s.cameraCleanup) ? 'padrao' : ''
+              const pickFxPreset = (id) => {
+                if (id === 'off') setSettings({ fov: 0, viewmodel: '', killfeedColorT: '', killfeedColorCT: '',
+                  elementColors: '', dof: '', fog: '', cameraCleanup: false, inputOverlay: false,
+                  motionBlur: 0, colorGrade: '' })
+                else if (id === 'cinema') setSettings({ fov: 100, viewmodel: 'compacto', dof: 'suave',
+                  fog: 'escuro', colorGrade: 'cinema', cameraCleanup: true })
+                else if (id === 'padrao') setSettings({ fov: 0, viewmodel: '', dof: '', fog: '',
+                  colorGrade: '', cameraCleanup: false })
+                else if (id === 'limpo') setSettings({ fov: 0, viewmodel: 'compacto', dof: '', fog: '',
+                  colorGrade: '', motionBlur: 0, cameraCleanup: true })
+              }
+              const climaTile = (value, label, overlay) => (
+                <Tile key={value || 'sem'} sel={(s.fog || '') === value} label={label} height={52}
+                  onClick={() => setSettings({ fog: value })}>
+                  <Scene overlay={overlay} />
+                </Tile>
+              )
+              const corTile = (value, label, filter, overlay) => (
+                <Tile key={value || 'original'} sel={(s.colorGrade || '') === value} label={label} height={52}
+                  onClick={() => setSettings({ colorGrade: value })}>
+                  <Scene filter={filter} overlay={overlay} />
+                </Tile>
+              )
+              return (
+              <>
+              <Presets selected={fxPreset} onPick={pickFxPreset}
+                options={[['padrao', 'Meu padrão'], ['cinema', 'Cinema'],
+                  ['limpo', 'Competitivo limpo'], ['off', 'Tudo desligado']]} />
+              <div className="cfg-grid">
+                <div className="cfg-col">
+                  <CfgCard title="Câmera"
+                    help="FOV muda o campo de visão da gravação (90 é o padrão do jogo; o zoom da mira telescópica é preservado). Viewmodel é a arma na tela. Desfoque é a profundidade de campo: o fundo longe fica desfocado.">
+                    <div className="cfg-fov-preview">
+                      <Scene viewBox="0 24 160 44" />
+                      <span className="cfg-fov-tag">FOV</span>
+                      <svg className="cfg-fov-arc" viewBox="0 0 520 118" preserveAspectRatio="none" aria-hidden="true">
+                        <path d={`M ${260 - (fovShown - 60) * 1.55} 46 A 82 82 0 0 1 ${260 + (fovShown - 60) * 1.55} 46`}
+                          fill="none" stroke="#ff7a1a" strokeWidth="2" />
+                        <line x1="260" y1="104" x2={260 - (fovShown - 60) * 1.55} y2="46" stroke="#ff7a1a" strokeWidth="1.4" opacity=".65" />
+                        <line x1="260" y1="104" x2={260 + (fovShown - 60) * 1.55} y2="46" stroke="#ff7a1a" strokeWidth="1.4" opacity=".65" />
+                        <circle cx="260" cy="104" r="3" fill="#ff7a1a" />
+                      </svg>
+                    </div>
+                    <div className="cfg-row">
+                      <div className="cfg-slider-wrap">
+                        <input type="range" min="80" max="120" step="1" value={fovShown}
+                          aria-label="FOV da câmera"
+                          onChange={(e) => {
+                            const v = Number(e.target.value)
+                            setSettings({ fov: v === 90 ? 0 : v })
+                          }} />
+                        <div className="cfg-ticks"><span>80</span><span>90</span><span>100</span><span>110</span><span>120</span></div>
+                      </div>
+                      <div className="cfg-bignum">{fovShown}<small>°</small></div>
+                    </div>
+                    <div className="cfg-tiles">
+                      <Tile sel={s.viewmodel === 'compacto'} label="Compacto" height={78}
+                        onClick={() => setSettings({ viewmodel: 'compacto' })}><Scene gun={74} /></Tile>
+                      <Tile sel={!s.viewmodel} label="Padrão" height={78}
+                        onClick={() => setSettings({ viewmodel: '' })}><Scene gun={108} /></Tile>
+                      <Tile sel={s.viewmodel === 'classico'} label="Clássico" height={78}
+                        onClick={() => setSettings({ viewmodel: 'classico' })}><Scene gun={128} /></Tile>
+                      <Tile sel={s.viewmodel === 'oculto'} label="Escondido" height={78}
+                        onClick={() => setSettings({ viewmodel: 'oculto' })}><Scene /></Tile>
+                    </div>
+                    <CfgRow label="Desfoque">
+                      <Seg wide label="Profundidade de campo" value={s.dof || ''}
+                        onChange={(v) => setSettings({ dof: v })}
+                        options={[['', 'Desligado'], ['suave', 'Suave'], ['forte', 'Forte']]} />
+                    </CfgRow>
+                  </CfgCard>
+                  <CfgCard title="Clima e cor"
+                    help="Clima é o fog/tint do mapa na gravação. Correção de cor é aplicada no vídeo inteiro no encode, incluindo a HUD.">
+                    <p className="cfg-sublabel">Clima</p>
+                    <div className="cfg-tiles">
+                      {climaTile('', 'Sem efeito', null)}
+                      {climaTile('claro', 'Névoa clara', 'linear-gradient(rgba(220,225,228,.75),rgba(220,225,228,.35))')}
+                      {climaTile('escuro', 'Névoa escura', 'linear-gradient(rgba(40,44,52,.72),rgba(40,44,52,.38))')}
+                      {climaTile('azul', 'Frio', 'rgba(90,140,200,.34)')}
+                      {climaTile('quente', 'Quente', 'rgba(230,140,60,.32)')}
+                    </div>
+                    <p className="cfg-sublabel">Correção de cor</p>
+                    <div className="cfg-tiles">
+                      {corTile('', 'Original')}
+                      {corTile('vivido', 'Vivo', 'saturate(1.7) contrast(1.08)')}
+                      {corTile('cinema', 'Cinema', 'contrast(1.12) saturate(.82)', 'rgba(30,60,70,.22)')}
+                      {corTile('frio', 'Frio', null, 'rgba(90,140,200,.30)')}
+                      {corTile('quente', 'Quente', null, 'rgba(230,140,60,.30)')}
+                      {corTile('pb', 'P&B', 'grayscale(1) contrast(1.06)')}
+                    </div>
+                  </CfgCard>
+                </div>
+                <div className="cfg-col">
+                  <CfgCard title="Cores"
+                    help="Cores do killfeed por time e preset de cores de smoke, trilhas, glow e x-ray. Cores de smoke/trilha só pegam em granadas lançadas depois que o clip começa. O primeiro círculo é o padrão do jogo.">
+                    <div className="cfg-colors">
+                      <div className="cfg-colors-main">
+                        <CfgRow label="Killfeed CT">
+                          {swatches(s.killfeedColorCT, (v) => setSettings({ killfeedColorCT: v }), 'Cor do killfeed CT')}
+                        </CfgRow>
+                        <CfgRow label="Killfeed T">
+                          {swatches(s.killfeedColorT, (v) => setSettings({ killfeedColorT: v }), 'Cor do killfeed T')}
+                        </CfgRow>
+                        <p className="cfg-sublabel">Smoke · trilha · x-ray</p>
+                        <div className="cfg-pair-chips">
+                          {elementPairs.map(([v, l, ct, cc]) => (
+                            <button key={v || 'padrao'} type="button" title={l} aria-label={l}
+                              aria-pressed={(s.elementColors || '') === v}
+                              className={(s.elementColors || '') === v ? 'cfg-pair sel' : 'cfg-pair'}
+                              onClick={() => setSettings({ elementColors: v })}>
+                              {ct
+                                ? <><span className="cfg-pair-dot" style={{ background: ct }} />
+                                    <span className="cfg-pair-dot" style={{ background: cc }} /></>
+                                : <span className="cfg-pair-default" />}
+                              <span>{l}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="cfg-colors-preview" aria-hidden="true">
+                        <div className="cfg-kf-sample">
+                          <span style={{ color: colorOf(s.killfeedColorCT, '#7db4ff'), fontWeight: 600 }}>jogador</span>
+                          {' '}<span style={{ color: colorOf(s.killfeedColorT, '#e8b34b') }}>▸</span> rival
+                        </div>
+                        <div className="cfg-sample-row">
+                          <span className="cfg-smoke" style={pair[2]
+                            ? { background: `radial-gradient(circle at 40% 40%, ${pair[2]}, transparent 72%)` } : undefined} />
+                          <span>smoke</span>
+                        </div>
+                        <svg width="120" height="16" aria-hidden="true">
+                          <path d="M2 13 Q 40 2 78 8 T 118 4" fill="none"
+                            stroke={pair[3] || '#4cc38a'} strokeWidth="2.4" strokeLinecap="round" />
+                        </svg>
+                        <div className="cfg-sample-row">
+                          <svg width="16" height="30" viewBox="0 0 16 30" aria-hidden="true">
+                            <circle cx="8" cy="4" r="3.4" fill="none" stroke={pair[3] || '#7db4ff'} strokeWidth="1.8" />
+                            <path d="M8 8v9M3 11l5-2 5 2M8 17l-4 11M8 17l4 11" fill="none"
+                              stroke={pair[3] || '#7db4ff'} strokeWidth="1.8" strokeLinecap="round" />
+                          </svg>
+                          <span>x-ray</span>
+                        </div>
+                      </div>
+                    </div>
+                  </CfgCard>
+                  <CfgCard title="Overlay de teclas"
+                    help="Mostra WASD, mouse, Shift, Ctrl e Space do jogador queimados no vídeo, lidos da demo (pulo no scroll acende com um flash). Cada clip é re-encodado na pós-produção. Clique na tela para posicionar; ajuste o atraso se as teclas parecerem adiantadas ou atrasadas."
+                    right={<span className="cfg-card-right">
+                      <Toggle on={s.inputOverlay} label="Input overlay"
+                        onChange={(v) => setSettings({ inputOverlay: v })} />
+                    </span>}>
+                    <OverlayPicker settings={s} onChange={setSettings} />
+                    <CfgRow label="Tamanho">
+                      <Seg label="Tamanho do overlay" value={s.inputOverlaySize || ''}
+                        onChange={(v) => setSettings({ inputOverlaySize: v })}
+                        options={[['p', 'P'], ['', 'M'], ['g', 'G']]} />
+                      <span className="cfg-lab cfg-lab-inline">Atraso</span>
+                      <input type="range" min="-500" max="500" step="10"
+                        className="cfg-range-inline" aria-label="Offset de sincronia em ms"
+                        value={s.inputOverlayOffsetMs || 0}
+                        onChange={(e) => setSettings({ inputOverlayOffsetMs: Number(e.target.value) })} />
+                      <span className="cfg-ms">{s.inputOverlayOffsetMs || 0} ms</span>
+                    </CfgRow>
+                  </CfgCard>
+                </div>
+              </div>
+              <div className="cfg-collapsed cfg-mais">
+                <span className="cfg-ct">Mais efeitos</span>
+                <span className="cfg-mais-lab">Motion blur</span>
+                <Seg label="Motion blur" value={s.motionBlur || 0}
+                  onChange={(v) => setSettings({ motionBlur: v })}
+                  options={[[0, 'Desligado'], [300, '300'], [600, '600'], [900, '900']]} />
+                <ToggleRow on={s.cameraCleanup}
+                  onChange={(v) => setSettings({ cameraCleanup: v })}>Limpeza de câmera</ToggleRow>
+              </div>
+              <details className="cfg-collapsed">
+                <summary>
+                  <span className="cfg-ct">Detalhes</span>
+                  <span className="cfg-citems">Como cada efeito funciona · impacto no tempo de render</span>
+                  <span className="cfg-chev">▾</span>
+                </summary>
+                <div className="cfg-collapsed-body">
+                  <p className="muted">Tudo desligado por padrão — com tudo no padrão, a gravação é idêntica à de antes. Os efeitos valem com ou sem o mirv_pov. Cores de smoke/trails só pegam em granadas lançadas depois que o clip começa. A correção de cor é aplicada no vídeo inteiro, incluindo a HUD. O input overlay lê as teclas dos usercmds da demo (WASD, mouse, Shift, Ctrl, Space — pulo no scroll acende com um flash) e é queimado no vídeo na pós-produção: cada clip é re-encodado (um pouco mais lento, barato no NVENC) e o vídeo único continua rápido. Se as teclas parecerem adiantadas/atrasadas, ajuste o offset em ms. Motion blur usa o sampler do HLAE: o CS2 renderiza a 300/600/900 FPS e mistura os frames gerando o clip no seu FPS — visual cinematográfico, mas o render fica ~5×/10×/15× mais lento (a 60 FPS) e a HUD também borra em movimentos rápidos. Comece com 300 num clip curto. Limpeza de câmera remove o soco da câmera e o balanço da arma.</p>
+                </div>
+              </details>
+              <div className="row">
+                <button className="primary" onClick={saveSettings}>Salvar efeitos</button>
+              </div>
+              </>
+              )
+            })()}
             {configTab === 'skins' && (
             <section className="card">
               <h2>Skins na demo</h2>

@@ -5,6 +5,28 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.28.0] - 2026-12-11
+
+### Alterado
+
+- **Configurações → Vídeo e HUD e Efeitos visuais redesenhadas**
+  (preview aprovado pelo Yan): presets no topo (Meu padrão /
+  Qualidade máxima / Leve; Meu padrão / Cinema / Competitivo
+  limpo / Tudo desligado), cards em grade sem parágrafos
+  explicativos (o "?" de cada card guarda os detalhes e os textos
+  longos foram para o bloco recolhido), resoluções em chips com a
+  personalizada atrás do chip, FPS/qualidade/encoder/exibição em
+  controles segmentados, enquadramento/HUD/viewmodel/clima/
+  correção de cor em miniaturas clicáveis desenhadas no app, cores
+  do killfeed em swatches com prévia ao vivo (smoke/trilha/x-ray
+  seguem o preset combinado do backend, em chips de par de cores),
+  FOV com slider, arco de campo de visão e número grande (90 =
+  padrão do jogo), toggles no lugar de sim/não e avançado/
+  experimental recolhido no fim (voz no POV, plugin POV próprio,
+  motion blur, limpeza de câmera). Nenhuma opção removida, nenhum
+  padrão alterado e settings salvos preservados — é só a camada
+  visual sobre os mesmos campos.
+
 ## [0.27.0] - 2026-12-11
 
 ### Corrigido

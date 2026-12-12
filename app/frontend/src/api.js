@@ -7,7 +7,7 @@ const backend = () => window.go?.main?.App
 export const isDesktop = () => Boolean(backend())
 
 const sampleState = {
-  version: '0.27.0',
+  version: '0.28.0',
   library: [],
   settings: { outputDir: '', cs2Path: '', pre: 5, post: 3, multiGap: 8, mergeGap: 2, hudPreset: 'pov', killfeed: true, xray: false, width: 1920, height: 1080, fps: 60, quality: 'equilibrada', encoder: 'x264', displayMode: 'fullscreen', concat: true },
   setup: {
