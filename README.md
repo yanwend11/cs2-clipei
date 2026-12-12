@@ -1,14 +1,25 @@
-# cs2-clipei: da demo do CS2 ao fragmovie, sem editor
+<p align="center">
+  <img src="assets/logo.png" alt="Logo do cs2-clipei: play laranja fundido com uma mira" width="160">
+</p>
+
+<h1 align="center">cs2-clipei</h1>
+
+<p align="center">
+  <strong>Da demo do CS2 ao fragmovie, sem editor.</strong>
+</p>
+
+<p align="center">
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="docs/MVP.md">Documentação</a> ·
+  <a href="docs/YOUTUBE-UPLOAD.md">Upload para o YouTube</a> ·
+  <a href="docs/FACEIT-DOWNLOADS-API.md">Downloads da FACEIT</a>
+</p>
 
 **O cs2-clipei lê a sua demo do Counter-Strike 2, encontra as suas kills
 e grava os clips sozinho.** Você escolhe o jogador e os rounds, clica
 em renderizar, e o app abre o CS2, grava clip a clip com a HUD que você
 via jogando e entrega os MP4 prontos — e, se quiser, monta o fragmovie
 16:9 e envia para o YouTube. Tudo local, sem conta, em português.
-
-[Changelog](CHANGELOG.md) · [Documentação](docs/MVP.md) ·
-[Upload para o YouTube](docs/YOUTUBE-UPLOAD.md) ·
-[Downloads da FACEIT](docs/FACEIT-DOWNLOADS-API.md)
 
 ![A Biblioteca do cs2-clipei: demo importada com placar, times CT e T e a timeline de rounds](assets/biblioteca.png)
 
