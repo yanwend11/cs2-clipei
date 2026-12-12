@@ -249,7 +249,8 @@ func estimateMB(s Settings, seconds float64) float64 {
 	if bpp == 0 {
 		bpp = 0.10
 	}
-	bits := float64(s.Width*s.Height*s.FPS) * bpp * seconds
+	ow, oh := outputSize(s)
+	bits := float64(ow*oh*s.FPS) * bpp * seconds
 	return bits / 8 / 1048576
 }
 
@@ -382,7 +383,8 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 	}
 
 	b.WriteString("// Gerado pelo cs2-clipei - gravacao de demo, nao usar em partida.\n")
-	fmt.Fprintf(&b, "// Sessao unica: %d clip(s), HUD %s, %dx%d@%d, %s.\n", len(sorted), s.HudPreset, s.Width, s.Height, s.FPS, s.DisplayMode)
+	ow, oh := outputSize(s)
+	fmt.Fprintf(&b, "// Sessao unica: %d clip(s), HUD %s, gravacao %dx%d@%d, saida %dx%d, %s.\n", len(sorted), s.HudPreset, s.Width, s.Height, s.FPS, ow, oh, s.DisplayMode)
 	if s.MirvPov {
 		b.WriteString("// HUD POV via mirv_pov (fork WangChuDi/advancedfx, AGPL-3.0-only).\n")
 	}
@@ -424,7 +426,7 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 	// backslash before the file name, as in the official examples).
 	// The preset only works if ffmpeg.exe exists in
 	// <hlae>/ffmpeg/bin — ensured before launch (ensureHlaeFFmpeg).
-	fmt.Fprintf(&b, "mirv_streams settings add ffmpeg cs2clipei \"%s {QUOTE}{AFX_STREAM_PATH}\\video.mp4{QUOTE}\"\n", encoderPreset(s))
+	fmt.Fprintf(&b, "mirv_streams settings add ffmpeg cs2clipei \"%s {QUOTE}{AFX_STREAM_PATH}\\video.mp4{QUOTE}\"\n", recordingEncoderPreset(s))
 	if motionBlurActive(s) {
 		b.WriteString("mirv_streams settings add sampler cs2clipeiBlur\n")
 		b.WriteString("mirv_streams settings edit cs2clipeiBlur settings cs2clipei\n")
@@ -952,7 +954,9 @@ func muxArgs(mp4, wav, output string) []string {
 }
 
 // encodeArgs is the TGA-frames fallback encode (only used if the direct
-// FFmpeg preset produced frames instead of an MP4).
+// FFmpeg preset produced frames instead of an MP4). Os frames estão
+// na resolução de gravação, então usa o preset da gravação, com a
+// escala para a resolução de saída.
 func encodeArgs(listPath, wav, output string, s Settings) []string {
 	args := []string{"-y", "-r", strconv.Itoa(s.FPS), "-f", "concat", "-safe", "0", "-i", listPath}
 	if wav != "" {
@@ -961,7 +965,7 @@ func encodeArgs(listPath, wav, output string, s Settings) []string {
 		args = append(args, "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000")
 	}
 	args = append(args, "-map", "0:v:0", "-map", "1:a:0")
-	args = append(args, strings.Fields(encoderPreset(s))...)
+	args = append(args, strings.Fields(recordingEncoderPreset(s))...)
 	args = append(args, "-r", strconv.Itoa(s.FPS))
 	args = append(args, audioArgs()...)
 	args = append(args, "-movflags", "+faststart", output)
@@ -1380,8 +1384,9 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		job := jobBySeq[seq.ID]
 		secs := float64(seq.EndTick-seq.StartTick) / entry.Summary.TickRate
 		totalSeconds += secs
-		a.jobLog(job, fmt.Sprintf("Clip %d/%d na sessão única: round %d, %.1fs, %dx%d@%d (%s), qualidade %s, encoder %s, HUD %s. Estimado ~%.0f MB.",
-			i+1, len(plan.Sequences), seq.Round, secs, s.Width, s.Height, s.FPS, s.DisplayMode, s.Quality, s.Encoder, s.HudPreset, estimateMB(s, secs)))
+		ow, oh := outputSize(s)
+		a.jobLog(job, fmt.Sprintf("Clip %d/%d na sessão única: round %d, %.1fs, gravação %dx%d@%d (%s), vídeo final %dx%d, qualidade %s, encoder %s, HUD %s. Estimado ~%.0f MB.",
+			i+1, len(plan.Sequences), seq.Round, secs, s.Width, s.Height, s.FPS, s.DisplayMode, ow, oh, s.Quality, s.Encoder, s.HudPreset, estimateMB(s, secs)))
 		a.jobLog(job, "Comandos de HUD aplicados: "+strings.Join(hudCommands(s), "; "))
 		if vs := visualSummary(s); vs != "" {
 			a.jobLog(job, "Efeitos visuais ativos: "+vs)

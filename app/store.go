@@ -116,6 +116,29 @@ func normalizeSettings(s Settings) Settings {
 	// H.264/yuv420p needs even dimensions (custom resolutions too).
 	s.Width -= s.Width % 2
 	s.Height -= s.Height % 2
+	// Resolução de saída (v0.25.0). Settings antigos não têm o
+	// campo: quem gravava abaixo de 1080 de altura (ex. 1280x960,
+	// a resolução de jogo 4:3) migra para saída 1920x1080 — era
+	// exatamente a confusão que fazia o YouTube entregar só 720p
+	// (ele classifica pela altura: 960 -> 720p). Quem já gravava
+	// em 1080+ fica com "mesma", sem mudança nenhuma. A escolha
+	// fica visível e editável em Configurações → Vídeo e HUD.
+	switch s.OutputResolution {
+	case "mesma", "1920x1080", "2560x1440", "3840x2160":
+	case "":
+		if s.Height < 1080 {
+			s.OutputResolution = "1920x1080"
+		} else {
+			s.OutputResolution = "mesma"
+		}
+	default:
+		s.OutputResolution = "mesma"
+	}
+	switch s.OutputFit {
+	case "barras", "esticar", "crop":
+	default:
+		s.OutputFit = "barras"
+	}
 	switch s.DisplayMode {
 	case "fullscreen", "windowed", "borderless":
 	default:

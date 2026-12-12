@@ -80,12 +80,20 @@ type Settings struct {
 	HudPreset string `json:"hudPreset"`
 	Killfeed  bool   `json:"killfeed"`
 	Xray      bool   `json:"xray"`
-	// Vídeo.
-	Width   int    `json:"width"`
-	Height  int    `json:"height"`
-	FPS     int    `json:"fps"`
-	Quality string `json:"quality"` // leve|equilibrada|alta|maxima
-	Encoder string `json:"encoder"` // x264|nvenc|amf|qsv
+	// Vídeo. Width/Height são a resolução de GRAVAÇÃO (como o CS2
+	// abre para gravar — pode ser a que o jogador usa, ex.
+	// 1280x960). A resolução do vídeo FINAL é OutputResolution
+	// (v0.25.0): "mesma" | "1920x1080" | "2560x1440" |
+	// "3840x2160", com upscale lanczos no encode da gravação.
+	// OutputFit enquadra quando os aspectos diferem (4:3 -> 16:9):
+	// "barras" (padrão) | "esticar" | "crop". Ver resolution.go.
+	Width            int    `json:"width"`
+	Height           int    `json:"height"`
+	OutputResolution string `json:"outputResolution"`
+	OutputFit        string `json:"outputFit"`
+	FPS              int    `json:"fps"`
+	Quality          string `json:"quality"` // leve|equilibrada|alta|maxima
+	Encoder          string `json:"encoder"` // x264|nvenc|amf|qsv
 	// DisplayMode: "fullscreen" | "windowed" | "borderless".
 	DisplayMode string `json:"displayMode"`
 	Concat      bool   `json:"concat"` // gerar também vídeo único no batch

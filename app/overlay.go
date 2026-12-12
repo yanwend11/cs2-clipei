@@ -257,7 +257,8 @@ func prepareOverlay(tl *inputTimeline, seq sequences.Sequence, tickRate float64,
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", 0, err
 	}
-	unit := overlayUnit(s.InputOverlaySize, s.Height)
+	_, oh := outputSize(s)
+	unit := overlayUnit(s.InputOverlaySize, oh)
 	files := map[uint16]string{}
 	for _, seg := range segs {
 		if _, ok := files[seg.mask]; ok {
@@ -296,7 +297,8 @@ func prepareOverlay(tl *inputTimeline, seq sequences.Sequence, tickRate float64,
 // personalizada X/Y em % do espaço livre ((W-w)*X/100 — 0 encosta
 // na esquerda, 100 na direita, sem sair do frame em nenhum tamanho).
 func overlayXY(s Settings) string {
-	margin := overlayUnit("p", s.Height) / 2
+	_, oh := outputSize(s)
+	margin := overlayUnit("p", oh) / 2
 	if s.InputOverlayPos == "personalizada" {
 		return fmt.Sprintf("overlay=x=(W-w)*%d/100:y=(H-h)*%d/100:format=auto",
 			s.InputOverlayX, s.InputOverlayY)
@@ -314,8 +316,16 @@ func overlayXY(s Settings) string {
 
 // overlayFilter compõe o overlay (entrada ovIndex) sobre o vídeo
 // (entrada 0) e fecha em yuv420p. A correção de cor NÃO entra aqui:
-// ela já foi aplicada no encode da gravação.
-func overlayFilter(s Settings, ovIndex int) string {
+// ela já foi aplicada no encode da gravação. scaleBase=true no
+// fallback TGA, cujos frames ainda estão na resolução de gravação:
+// escala para a resolução de saída antes de compor (no mux MP4 o
+// vídeo gravado já nasce no tamanho final).
+func overlayFilter(s Settings, ovIndex int, scaleBase bool) string {
+	if scaleBase {
+		if sc := outputScaleFilter(s); sc != "" {
+			return fmt.Sprintf("[0:v]%s[base];[base][%d:v]%s,format=yuv420p[v]", sc, ovIndex, overlayXY(s))
+		}
+	}
 	return fmt.Sprintf("[0:v][%d:v]%s,format=yuv420p[v]", ovIndex, overlayXY(s))
 }
 
@@ -330,7 +340,7 @@ func overlayMuxArgs(mp4, wav, overlayList, output string, s Settings) []string {
 		args = append(args, "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000")
 	}
 	args = append(args, "-f", "concat", "-safe", "0", "-i", overlayList)
-	args = append(args, "-filter_complex", overlayFilter(s, 2), "-map", "[v]", "-map", "1:a:0")
+	args = append(args, "-filter_complex", overlayFilter(s, 2, false), "-map", "[v]", "-map", "1:a:0")
 	args = append(args, strings.Fields(encoderCodecArgs(s))...)
 	args = append(args, "-r", strconv.Itoa(s.FPS))
 	args = append(args, audioArgs()...)
@@ -347,7 +357,7 @@ func overlayEncodeArgs(listPath, wav, overlayList, output string, s Settings) []
 		args = append(args, "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000")
 	}
 	args = append(args, "-f", "concat", "-safe", "0", "-i", overlayList)
-	args = append(args, "-filter_complex", overlayFilter(s, 2), "-map", "[v]", "-map", "1:a:0")
+	args = append(args, "-filter_complex", overlayFilter(s, 2, true), "-map", "[v]", "-map", "1:a:0")
 	args = append(args, strings.Fields(encoderCodecArgs(s))...)
 	args = append(args, "-r", strconv.Itoa(s.FPS))
 	args = append(args, audioArgs()...)

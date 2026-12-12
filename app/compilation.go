@@ -255,11 +255,13 @@ func normalizeCompilation(req CompilationRequest, s Settings) CompilationRequest
 	return req
 }
 
-// compilationSize: 16:9 sempre. Usa a resolução configurada quando
-// ela já é 16:9; senão 1920x1080 (alvo YouTube).
+// compilationSize: 16:9 sempre. Usa a resolução de SAÍDA do vídeo
+// quando ela já é 16:9 (ex.: gravação 1280x960 com saída
+// 1920x1080 compila em 1080p); senão 1920x1080 (alvo YouTube).
 func compilationSize(s Settings) (int, int) {
-	if s.Width > 0 && s.Height > 0 && s.Width*9 == s.Height*16 {
-		return s.Width, s.Height
+	ow, oh := outputSize(s)
+	if ow > 0 && oh > 0 && ow*9 == oh*16 {
+		return ow, oh
 	}
 	return 1920, 1080
 }

@@ -212,11 +212,12 @@ func editOutputSize(s Settings, plan editPlan) (int, int) {
 		return editVerticalW, editVerticalH
 	}
 	w, h := plan.Width, plan.Height
+	ow, oh := outputSize(s)
 	if w <= 0 {
-		w = s.Width
+		w = ow
 	}
 	if h <= 0 {
-		h = s.Height
+		h = oh
 	}
 	return w - w%2, h - h%2
 }
@@ -425,7 +426,8 @@ func (a *App) applyEdit(ctx context.Context, job *Job, clipPath string, seq sequ
 		a.jobLog(job, "Edição automática FALHOU ("+err.Error()+"); o clip original foi mantido: "+clipPath)
 	}
 
-	plan := editPlan{Width: s.Width, Height: s.Height}
+	ow, oh := outputSize(s)
+	plan := editPlan{Width: ow, Height: oh}
 	if entry.Summary.TickRate > 0 {
 		plan.Duration = float64(seq.EndTick-seq.StartTick) / entry.Summary.TickRate
 	}

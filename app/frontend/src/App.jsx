@@ -821,7 +821,7 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
           </label>
         </div>
         <Details>
-          <p className="muted">Saída 16:9 (1920×1080 ou sua resolução 16:9 configurada), fps normalizado, loudness em -14 LUFS (alvo do YouTube), arquivo novo na pasta de saída — os clips originais não são tocados. A música repete se for mais curta que o vídeo e tem fade in/out; use só arquivos seus e confira os direitos antes de postar. Acompanhe o progresso na Fila.</p>
+          <p className="muted">Saída 16:9 (1920×1080 ou sua resolução de saída 16:9 configurada), fps normalizado, loudness em -14 LUFS (alvo do YouTube), arquivo novo na pasta de saída — os clips originais não são tocados. A música repete se for mais curta que o vídeo e tem fade in/out; use só arquivos seus e confira os direitos antes de postar. Acompanhe o progresso na Fila.</p>
         </Details>
         <button className="primary" onClick={build} disabled={selected.length === 0}>
           Gerar compilação 16:9 ({selected.length} clips · {fmtTime(totalSec)})
@@ -1400,7 +1400,7 @@ export default function App() {
 
         {view === 'fila' && (
           <>
-            <header className="head"><div><h1>Fila de render</h1><p>Gravação no CS2 e encode para MP4 ({state.settings.width}×{state.settings.height}@{state.settings.fps}). Um clipe por vez, em sequência.</p></div></header>
+            <header className="head"><div><h1>Fila de render</h1><p>Gravação no CS2 em {state.settings.width}×{state.settings.height}@{state.settings.fps}, vídeo final em {state.settings.outputResolution && state.settings.outputResolution !== 'mesma' ? state.settings.outputResolution.replace('x','×') : `${state.settings.width}×${state.settings.height}`}. Um clipe por vez, em sequência.</p></div></header>
             {state.jobs.length === 0 ? (
               <div className="empty"><h2>Nenhum render ainda</h2><p>Gere os clips na Biblioteca e clique em “Renderizar”.</p></div>
             ) : state.jobs.map((j) => (
@@ -1479,12 +1479,14 @@ export default function App() {
             {configTab === 'video' && (
             <section className="card">
               <h2>Vídeo e HUD</h2>
+              <p className="muted">São duas resoluções diferentes: a de <strong>gravação</strong> é como o CS2 abre para gravar (pode ser a que você joga, ex. 1280×960); a de <strong>saída</strong> é o tamanho do vídeo final. O YouTube classifica o vídeo pela altura: gravando em 960 e saindo igual, ele entrega no máximo 720p — com saída 1920×1080, libera 1080p mesmo jogando em 1280×960.</p>
               <div className="nums">
-                <label className="field">Resolução
-                  <select value={['1280x720','1920x1080','2560x1440','3840x2160'].includes(`${state.settings.width}x${state.settings.height}`) ? `${state.settings.width}x${state.settings.height}` : 'custom'}
+                <label className="field">Resolução de gravação (CS2)
+                  <select value={['1280x960','1280x720','1920x1080','2560x1440','3840x2160'].includes(`${state.settings.width}x${state.settings.height}`) ? `${state.settings.width}x${state.settings.height}` : 'custom'}
                     onChange={(e) => { if (e.target.value === 'custom') return
                       const [w, h] = e.target.value.split('x').map(Number)
                       setState((prev) => ({ ...prev, settings: { ...prev.settings, width: w, height: h } })) }}>
+                    <option value="1280x960">1280×960 (4:3, comum no CS2)</option>
                     <option value="1280x720">720p (1280×720)</option>
                     <option value="1920x1080">1080p (1920×1080)</option>
                     <option value="2560x1440">1440p (2560×1440)</option>
@@ -1492,13 +1494,30 @@ export default function App() {
                     <option value="custom">Personalizada…</option>
                   </select>
                 </label>
-                <label className="field">Largura personalizada
+                <label className="field">Largura de gravação personalizada
                   <input type="number" min="320" max="7680" step="2" value={state.settings.width}
                     onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, width: Number(e.target.value) } }))} />
                 </label>
-                <label className="field">Altura personalizada
+                <label className="field">Altura de gravação personalizada
                   <input type="number" min="240" max="4320" step="2" value={state.settings.height}
                     onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, height: Number(e.target.value) } }))} />
+                </label>
+                <label className="field">Resolução de saída (vídeo final)
+                  <select value={state.settings.outputResolution || 'mesma'}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, outputResolution: e.target.value } }))}>
+                    <option value="mesma">Mesma da gravação</option>
+                    <option value="1920x1080">1080p (1920×1080) — libera 1080p no YouTube</option>
+                    <option value="2560x1440">1440p (2560×1440)</option>
+                    <option value="3840x2160">4K (3840×2160)</option>
+                  </select>
+                </label>
+                <label className="field">Enquadramento (gravação 4:3 → saída 16:9)
+                  <select value={state.settings.outputFit || 'barras'}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, outputFit: e.target.value } }))}>
+                    <option value="barras">Barras laterais (sem distorcer nem cortar)</option>
+                    <option value="esticar">Esticar para 16:9 (estilo stretched)</option>
+                    <option value="crop">Preencher cortando topo e base</option>
+                  </select>
                 </label>
                 <label className="field">Modo de exibição do CS2
                   <select value={state.settings.displayMode || 'fullscreen'}
@@ -1579,7 +1598,7 @@ export default function App() {
               <Details>
               <p className="muted">HUD POV (mirv_pov experimental): usa o mirv_pov do fork aberto WangChuDi/advancedfx (baseado em MulNX_CS2), que troca a HUD de demo pela HUD/radar/voz de POV de verdade. É código de terceiros sob licença AGPL-3.0-only: ao ligar e salvar, rode o setup para o app baixar a DLL direto do GitHub do fork (hash SHA-256 conferido, pasta separada, sem tocar no HLAE oficial) — a fonte correspondente fica em github.com/WangChuDi/advancedfx/releases. Só reprodução de demo com -insecure, nunca em partida; pode quebrar com atualizações do CS2. Se algo falhar, desligue e renderize de novo pelo caminho padrão.</p>
               <p className="muted">Plugin POV experimental: injeta a DLL própria do cs2-clipei no CS2 (junto do HLAE) para, nas próximas etapas, trocar a HUD de demo pela do POV. Nesta etapa ela registra o comando cs2clipei_pov {'<0|1|status>'} no console do CS2 e guarda o estado — ainda não muda a HUD. Só funciona em reprodução de demo com -insecure, nunca em partida; pode quebrar com atualizações do CS2 e antivírus pode implicar com a DLL. Se algo falhar, desligue e renderize de novo.</p>
-              <p className="muted">Resolução personalizada: largura/altura livres (ajustadas para números pares ao salvar). Modo janela grava na resolução escolhida sem tomar a tela toda. FPS/resolução maiores = arquivo e tempo de render maiores. Encoder de GPU só funciona se sua placa suportar; na dúvida, x264. Salve para aplicar.</p>
+              <p className="muted">Gravação x saída: a resolução de gravação abre o CS2 daquele tamanho para gravar; a de saída é o tamanho do MP4 final, obtido com upscale de qualidade (lanczos) no encode — gravar em 1280×960 e sair em 1920×1080 não inventa detalhe, mas libera o 1080p (e o bitrate maior) no YouTube, que classifica pela altura do vídeo. Enquadramento só importa quando os formatos diferem (ex. gravação 4:3 para saída 16:9): barras laterais preservam a imagem inteira, esticar preenche a tela distorcendo (como o stretched no monitor) e crop preenche cortando topo/base (pode cortar HUD). Resolução de gravação personalizada: largura/altura livres (ajustadas para números pares ao salvar). Modo janela grava na resolução escolhida sem tomar a tela toda. FPS/resoluções maiores = arquivo e tempo de render maiores. Encoder de GPU só funciona se sua placa suportar; na dúvida, x264. Salve para aplicar.</p>
               </Details>
               <button className="primary" onClick={() => run('save', async () => {
                 const s = await api.saveSettings(state.settings)

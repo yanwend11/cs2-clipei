@@ -5,6 +5,31 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.25.0] - 2026-12-11
+
+### Corrigido
+
+- **Resolução de gravação separada da resolução de saída do vídeo.**
+  Antes havia uma resolução só (`width`/`height`), que era ao mesmo
+  tempo o `-w`/`-h` de abertura do CS2, o tamanho da gravação do
+  HLAE e o do MP4 final, sem escala no encode. Quem joga em
+  1280×960 (4:3) e configurava isso achando que era só a resolução
+  do jogo recebia clips 1280×960 — e o YouTube, que classifica o
+  vídeo pela altura, entregava no máximo 720p. Agora
+  Configurações → Vídeo e HUD tem os dois campos, com explicação
+  na tela: **gravação** (como o CS2 abre para gravar, pode ser a
+  que o jogador usa) e **saída** (mesma da gravação, 1920×1080,
+  2560×1440 ou 3840×2160), com upscale lanczos aplicado já no
+  encode da gravação (um encode só). Quando os formatos diferem
+  (4:3 → 16:9), o **enquadramento** é à escolha: barras laterais
+  (padrão, sem distorcer nem cortar), esticar para 16:9 (estilo
+  stretched) ou crop (preenche cortando topo/base). A compilação
+  16:9 e o input overlay acompanham a resolução de saída.
+  Migração: settings antigos gravando abaixo de 1080 de altura
+  passam a sair em 1920×1080 automaticamente (visível e editável
+  na tela); quem já gravava em 1080+ fica com saída igual à
+  gravação, sem mudança.
+
 ## [0.24.0] - 2026-12-11
 
 ### Adicionado
