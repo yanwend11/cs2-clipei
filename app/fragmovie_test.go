@@ -32,7 +32,7 @@ func TestPlanFragmovieAlignsAnchor(t *testing.T) {
 		[]float64{8, 8},
 		[]float64{5.3, 5.1},
 		[]float64{1, 3},
-		testBeatInfo(), 0)
+		testBeatInfo(), fragOptions{})
 	for i, cs := range plan.Clips {
 		if cs.AnchorAt < 0 {
 			t.Fatalf("clip %d sem âncora", i)
@@ -62,7 +62,7 @@ func TestPlanFragmovieAlignsAnchor(t *testing.T) {
 }
 
 func TestPlanFragmovieNoBeatDegrades(t *testing.T) {
-	plan := planFragmovie([]float64{8, 10}, []float64{5, -1}, []float64{1, 0}, BeatInfo{DropAt: -1}, 0.4)
+	plan := planFragmovie([]float64{8, 10}, []float64{5, -1}, []float64{1, 0}, BeatInfo{DropAt: -1}, fragOptions{TransitionSec: 0.4})
 	if plan.Clips[0].TrimStart != 0 || plan.Clips[0].Duration != 8 {
 		t.Errorf("sem batida não devia trimar: %+v", plan.Clips[0])
 	}
@@ -297,7 +297,7 @@ func TestFragmovieSynthetic(t *testing.T) {
 		}
 		anchors[i], weights[i], _ = anchorKill(m)
 	}
-	frag := planFragmovie(plan.Durations, anchors, weights, info, 0)
+	frag := planFragmovie(plan.Durations, anchors, weights, info, fragOptions{})
 	plan.Sync, plan.MusicStart, plan.Anchors, plan.TotalSec =
 		frag.Clips, frag.MusicStart, frag.Anchors, frag.TotalSec
 	pattern, err := generateIntroFrames(introSpec{

@@ -215,7 +215,7 @@ func (a *App) ChooseClipFiles() ([]RenderedClip, error) {
 type CompilationRequest struct {
 	Clips         []string `json:"clips"`      // caminhos, NA ORDEM escolhida
 	Title         string   `json:"title"`      // texto estilizado / nome do arquivo
-	Transition    string   `json:"transition"` // corte|fade|blur
+	Transition    string   `json:"transition"` // corte|fade|blur|whip|zoom
 	TransitionSec float64  `json:"transitionSec"`
 	MusicPath     string   `json:"musicPath"` // "" = sem música
 	MusicVolume   int      `json:"musicVolume"`
@@ -230,13 +230,31 @@ type CompilationRequest struct {
 	Preset       string  `json:"preset"`
 	BeatBPM      float64 `json:"beatBpm"`      // 0 = detectar; >0 = manual
 	BeatOffsetMs int     `json:"beatOffsetMs"` // ajuste fino da grade
+	// Etapa 2 (v0.29.0): estilo da intro desenhada, speed ramp
+	// pré-kill (só fragmovie) e cartão mapa/round por clip
+	// (limpo/fragmovie). Tri-estado em texto: "" = ligado (padrão
+	// novo), "desligado" explícito é respeitado.
+	IntroStyle string `json:"introStyle"` // classica|minimalista|impacto
+	SpeedRamp  string `json:"speedRamp"`  // ligado|desligado
+	ClipCards  string `json:"clipCards"`  // ligado|desligado
 }
 
 func normalizeCompilation(req CompilationRequest, s Settings) CompilationRequest {
 	switch req.Transition {
-	case "corte", "fade", "blur":
+	case "corte", "fade", "blur", "whip", "zoom":
 	default:
 		req.Transition = "fade"
+	}
+	req.IntroStyle = normalizeIntroStyle(req.IntroStyle)
+	switch req.SpeedRamp {
+	case "ligado", "desligado":
+	default:
+		req.SpeedRamp = "ligado"
+	}
+	switch req.ClipCards {
+	case "ligado", "desligado":
+	default:
+		req.ClipCards = "ligado"
 	}
 	if req.TransitionSec <= 0 {
 		req.TransitionSec = 0.4
@@ -315,18 +333,39 @@ type compilationPlan struct {
 	MusicStart   float64
 	Anchors      []float64
 	IntroPattern string // "" = sem intro sobreposta
+	// Cartões por clip (v0.29.0), paralelos a Clips: padrão PNG
+	// ("" = clip sem cartão) e o instante no vídeo final em que o
+	// cartão entra (início do clip; no primeiro clip, depois da
+	// intro quando ela está ligada).
+	CardPatterns []string
+	CardStarts   []float64
+}
+
+// effectiveTransitionSec é a sobreposição real de cada junção.
+// Whip é um chicote: acima de ~0,35 s ele vira um slide comum,
+// então a duração é limitada (o corte continua caindo na batida —
+// o plano de sincronia usa este mesmo valor). As demais usam o
+// TransitionSec como sempre.
+func effectiveTransitionSec(req CompilationRequest) float64 {
+	if req.Transition == "corte" {
+		return 0
+	}
+	if req.Transition == "whip" && req.TransitionSec > 0.35 {
+		return 0.35
+	}
+	return req.TransitionSec
 }
 
 // compilationTotal: soma dos trechos menos o que as transições
-// sobrepõem (xfade/acrossfade consomem TransitionSec por junção).
-// Cartões de intro/outro não existem mais (v0.27.0).
+// sobrepõem (xfade/acrossfade consomem a duração efetiva por
+// junção). Cartões de intro/outro não existem mais (v0.27.0).
 func compilationTotal(durations []float64, req CompilationRequest, cardSec float64) float64 {
 	total := 0.0
 	for _, d := range durations {
 		total += d
 	}
-	if req.Transition != "corte" && len(durations) > 1 {
-		total -= req.TransitionSec * float64(len(durations)-1)
+	if len(durations) > 1 {
+		total -= effectiveTransitionSec(req) * float64(len(durations)-1)
 	}
 	if total < 0 {
 		total = 0
@@ -334,40 +373,125 @@ func compilationTotal(durations []float64, req CompilationRequest, cardSec float
 	return total
 }
 
+// Índices das entradas do FFmpeg, na ordem de compilationArgs:
+// clips, música (se houver), intro (se houver), cartões por clip.
+func (plan compilationPlan) musicIndex() int { return len(plan.Clips) }
+
+func (plan compilationPlan) introIndex() int {
+	idx := len(plan.Clips)
+	if plan.MusicPath != "" {
+		idx++
+	}
+	return idx
+}
+
+func (plan compilationPlan) cardIndex(clip int) int {
+	idx := plan.introIndex()
+	if plan.IntroPattern != "" {
+		idx++
+	}
+	for i := 0; i < clip && i < len(plan.CardPatterns); i++ {
+		if plan.CardPatterns[i] != "" {
+			idx++
+		}
+	}
+	return idx
+}
+
+// rampPieces devolve os três trechos fonte do speed ramp de um
+// clip planejado, ou ok=false se o clip não tem ramp válido.
+func rampPieces(cs clipSync) (pre, mid, post [2]float64, ok bool) {
+	if cs.RampSpeed <= 0 || cs.RampSpeed >= 1 {
+		return pre, mid, post, false
+	}
+	pre = [2]float64{cs.TrimStart, cs.RampStart}
+	mid = [2]float64{cs.RampStart, cs.RampEnd}
+	post = [2]float64{cs.RampEnd, cs.TrimEnd}
+	if pre[1]-pre[0] < 0.05 || mid[1]-mid[0] < 0.05 || post[1]-post[0] < 0.05 {
+		return pre, mid, post, false
+	}
+	return pre, mid, post, true
+}
+
 // compilationFilterComplex monta o grafo: cada clip normalizado
 // (scale+crop 16:9, fps, SAR 1; áudio 48kHz estéreo, silêncio se o
-// clip não tiver áudio), junções por concat (corte seco) ou
-// xfade/acrossfade (fade/hblur), intro desenhada sobreposta, música
-// contínua com ducking e loudnorm final.
+// clip não tiver áudio; speed ramp pré-kill quando planejado),
+// junções por concat (corte seco) ou xfade/acrossfade (fade/blur/
+// whip/zoom), blur de movimento nas junções whip, intro desenhada
+// sobreposta, flash nas kills, cartões mapa/round por clip,
+// música contínua com ducking e loudnorm final.
 func compilationFilterComplex(req CompilationRequest, s Settings, plan compilationPlan) string {
 	outW, outH := compilationSize(s)
 	fps := s.FPS
 	if fps <= 0 {
 		fps = 60
 	}
+	transSec := effectiveTransitionSec(req)
 	audioFmt := "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo"
 	var g []string
 	var segs []compSegment
 
 	for i := range plan.Clips {
 		segDur := plan.Durations[i]
-		vTrim, aTrim := "", ""
-		if i < len(plan.Sync) {
-			cs := plan.Sync[i]
+		var cs clipSync
+		hasSync := i < len(plan.Sync)
+		if hasSync {
+			cs = plan.Sync[i]
 			segDur = cs.Duration
-			if cs.TrimStart > 0.001 || cs.TrimEnd < plan.Durations[i]-0.001 {
+		}
+		pre, mid, post, hasRamp := rampPieces(cs)
+		if hasSync && hasRamp {
+			// Speed ramp: três trechos concatenados — 1x, janela
+			// pré-kill a RampSpeed, 1x a partir do tiro. Vídeo com
+			// setpts (frames duplicados pelo fps depois; a 0,6x o
+			// passo é leve) e áudio do jogo com atempo (pitch
+			// preservado, sem voz de robô). A música é outra
+			// trilha e não desacelera: a batida fica no lugar.
+			g = append(g, fmt.Sprintf("[%d:v]split=3[vr%da][vr%db][vr%dc]", i, i, i, i))
+			g = append(g, fmt.Sprintf(
+				"[vr%da]trim=start=%s:end=%s,setpts=PTS-STARTPTS[vr%d1]",
+				i, fnum(pre[0]), fnum(pre[1]), i))
+			g = append(g, fmt.Sprintf(
+				"[vr%db]trim=start=%s:end=%s,setpts=(PTS-STARTPTS)/%s[vr%d2]",
+				i, fnum(mid[0]), fnum(mid[1]), fnum(cs.RampSpeed), i))
+			g = append(g, fmt.Sprintf(
+				"[vr%dc]trim=start=%s:end=%s,setpts=PTS-STARTPTS[vr%d3]",
+				i, fnum(post[0]), fnum(post[1]), i))
+			g = append(g, fmt.Sprintf(
+				"[vr%d1][vr%d2][vr%d3]concat=n=3:v=1:a=0,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,fps=%d,format=yuv420p[v%d]",
+				i, i, i, outW, outH, outW, outH, fps, i))
+		} else {
+			vTrim := ""
+			if hasSync && (cs.TrimStart > 0.001 || cs.TrimEnd < plan.Durations[i]-0.001) {
 				vTrim = fmt.Sprintf("trim=start=%s:end=%s,setpts=PTS-STARTPTS,",
 					fnum(cs.TrimStart), fnum(cs.TrimEnd))
+			}
+			g = append(g, fmt.Sprintf(
+				"[%d:v]%sscale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,fps=%d,format=yuv420p[v%d]",
+				i, vTrim, outW, outH, outW, outH, fps, i))
+		}
+		switch {
+		case plan.HasAudio[i] && hasSync && hasRamp:
+			g = append(g, fmt.Sprintf("[%d:a]asplit=3[ar%da][ar%db][ar%dc]", i, i, i, i))
+			g = append(g, fmt.Sprintf(
+				"[ar%da]atrim=start=%s:end=%s,asetpts=PTS-STARTPTS[ar%d1]",
+				i, fnum(pre[0]), fnum(pre[1]), i))
+			g = append(g, fmt.Sprintf(
+				"[ar%db]atrim=start=%s:end=%s,asetpts=PTS-STARTPTS,atempo=%s[ar%d2]",
+				i, fnum(mid[0]), fnum(mid[1]), fnum(cs.RampSpeed), i))
+			g = append(g, fmt.Sprintf(
+				"[ar%dc]atrim=start=%s:end=%s,asetpts=PTS-STARTPTS[ar%d3]",
+				i, fnum(post[0]), fnum(post[1]), i))
+			g = append(g, fmt.Sprintf(
+				"[ar%d1][ar%d2][ar%d3]concat=n=3:v=0:a=1,%s[a%d]", i, i, i, audioFmt, i))
+		case plan.HasAudio[i]:
+			aTrim := ""
+			if hasSync && (cs.TrimStart > 0.001 || cs.TrimEnd < plan.Durations[i]-0.001) {
 				aTrim = fmt.Sprintf("atrim=start=%s:end=%s,asetpts=PTS-STARTPTS,",
 					fnum(cs.TrimStart), fnum(cs.TrimEnd))
 			}
-		}
-		g = append(g, fmt.Sprintf(
-			"[%d:v]%sscale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,fps=%d,format=yuv420p[v%d]",
-			i, vTrim, outW, outH, outW, outH, fps, i))
-		if plan.HasAudio[i] {
 			g = append(g, fmt.Sprintf("[%d:a]%s%s[a%d]", i, aTrim, audioFmt, i))
-		} else {
+		default:
 			g = append(g, fmt.Sprintf(
 				"anullsrc=channel_layout=stereo:sample_rate=48000,atrim=0:%s,asetpts=PTS-STARTPTS,%s[a%d]",
 				fnum(segDur), audioFmt, i))
@@ -382,6 +506,7 @@ func compilationFilterComplex(req CompilationRequest, s Settings, plan compilati
 	// Junções.
 	vCur, aCur := segs[0].vLabel, segs[0].aLabel
 	elapsed := segs[0].duration
+	var whipWindows [][2]float64
 	if req.Transition == "corte" || len(segs) == 1 {
 		if len(segs) > 1 {
 			var parts []string
@@ -393,14 +518,30 @@ func compilationFilterComplex(req CompilationRequest, s Settings, plan compilati
 			vCur, aCur = "[vjoin]", "[ajoin]"
 		}
 	} else {
-		trans := "fade"
-		if req.Transition == "blur" {
-			trans = "hblur"
-		}
 		for i := 1; i < len(segs); i++ {
-			offset := elapsed - req.TransitionSec
+			// Nome da transição xfade por junção. Whip alterna a
+			// direção do chicote (esquerda/direita) para não virar
+			// padrão mecânico; o blur de movimento entra depois,
+			// só durante as janelas de junção.
+			trans := "fade"
+			switch req.Transition {
+			case "blur":
+				trans = "hblur"
+			case "zoom":
+				trans = "zoomin"
+			case "whip":
+				if i%2 == 1 {
+					trans = "smoothleft"
+				} else {
+					trans = "smoothright"
+				}
+			}
+			offset := elapsed - transSec
 			if offset < 0 {
 				offset = 0
+			}
+			if req.Transition == "whip" {
+				whipWindows = append(whipWindows, [2]float64{offset, offset + transSec})
 			}
 			vNext := fmt.Sprintf("[vx%d]", i)
 			aNext := fmt.Sprintf("[ax%d]", i)
@@ -408,10 +549,10 @@ func compilationFilterComplex(req CompilationRequest, s Settings, plan compilati
 				vNext, aNext = "[vjoin]", "[ajoin]"
 			}
 			g = append(g, fmt.Sprintf("%s%sxfade=transition=%s:duration=%s:offset=%s%s",
-				vCur, segs[i].vLabel, trans, fnum(req.TransitionSec), fnum(offset), vNext))
+				vCur, segs[i].vLabel, trans, fnum(transSec), fnum(offset), vNext))
 			g = append(g, fmt.Sprintf("%s%sacrossfade=d=%s%s",
-				aCur, segs[i].aLabel, fnum(req.TransitionSec), aNext))
-			elapsed += segs[i].duration - req.TransitionSec
+				aCur, segs[i].aLabel, fnum(transSec), aNext))
+			elapsed += segs[i].duration - transSec
 			vCur, aCur = vNext, aNext
 		}
 	}
@@ -422,44 +563,63 @@ func compilationFilterComplex(req CompilationRequest, s Settings, plan compilati
 		vCur, aCur = "[vjoin]", "[ajoin]"
 	}
 
-	// Intro sobreposta (preset limpo/fragmovie): sequência PNG
-	// com alpha sobre os primeiros segundos, depois flash curto
-	// nas kills âncora sincronizadas. Substitui o texto/cartões.
-	vFinal := "[v]"
-	if plan.IntroPattern != "" || len(plan.Anchors) > 0 {
-		cur := "[vjoin]"
-		if plan.IntroPattern != "" {
-			introIdx := len(plan.Clips)
-			if plan.MusicPath != "" {
-				introIdx++
-			}
-			g = append(g, fmt.Sprintf(
-				"%s[%d:v]overlay=x=0:y=0:format=auto:eof_action=pass:enable='between(t,0,%s)'[vintro]",
-				cur, introIdx, fnum(introDurSec)))
-			cur = "[vintro]"
+	// Cadeia final de vídeo: blur do whip (só nas junções) ->
+	// intro sobreposta -> flash nas kills -> cartões por clip.
+	cur := "[vjoin]"
+	if len(whipWindows) > 0 {
+		var conds []string
+		for _, w := range whipWindows {
+			conds = append(conds, fmt.Sprintf("between(t,%s,%s)", fnum(w[0]), fnum(w[1])))
 		}
-		if len(plan.Anchors) > 0 {
-			// Flash de ~70 ms na kill: brilho sobe e volta, vende
-			// a batida sem distorcer o gameplay.
-			var conds []string
-			for _, at := range plan.Anchors {
-				conds = append(conds, fmt.Sprintf("between(t,%s,%s)", fnum(at), fnum(at+0.07)))
-			}
-			g = append(g, fmt.Sprintf(
-				"%seq=brightness='if(%s,0.10,0)':eval=frame%s",
-				cur, strings.Join(conds, "+"), vFinal))
-		} else {
-			g = append(g, cur+"null"+vFinal)
+		sigma := outH * 16 / 1080
+		if sigma < 6 {
+			sigma = 6
 		}
-	} else {
-		g = append(g, "[vjoin]null"+vFinal)
+		g = append(g, fmt.Sprintf("%sgblur=sigma=%d:steps=1:enable='%s'[vwhip]",
+			cur, sigma, strings.Join(conds, "+")))
+		cur = "[vwhip]"
 	}
+	if plan.IntroPattern != "" {
+		g = append(g, fmt.Sprintf(
+			"%s[%d:v]overlay=x=0:y=0:format=auto:eof_action=pass:enable='between(t,0,%s)'[vintro]",
+			cur, plan.introIndex(), fnum(introDurSec)))
+		cur = "[vintro]"
+	}
+	if len(plan.Anchors) > 0 {
+		// Flash de ~70 ms na kill: brilho sobe e volta, vende
+		// a batida sem distorcer o gameplay.
+		var conds []string
+		for _, at := range plan.Anchors {
+			conds = append(conds, fmt.Sprintf("between(t,%s,%s)", fnum(at), fnum(at+0.07)))
+		}
+		g = append(g, fmt.Sprintf(
+			"%seq=brightness='if(%s,0.10,0)':eval=frame[vflash]",
+			cur, strings.Join(conds, "+")))
+		cur = "[vflash]"
+	}
+	for i, pattern := range plan.CardPatterns {
+		if pattern == "" {
+			continue
+		}
+		start := 0.0
+		if i < len(plan.CardStarts) {
+			start = plan.CardStarts[i]
+		}
+		// A sequência do cartão nasce em t=0; setpts desloca para
+		// o início do clip no vídeo final.
+		g = append(g, fmt.Sprintf("[%d:v]setpts=PTS+%s/TB[cardin%d]",
+			plan.cardIndex(i), fnum(start), i))
+		g = append(g, fmt.Sprintf(
+			"%s[cardin%d]overlay=x=0:y=0:format=auto:eof_action=pass:enable='between(t,%s,%s)'[vcard%d]",
+			cur, i, fnum(start), fnum(start+cardDurSec), i))
+		cur = fmt.Sprintf("[vcard%d]", i)
+	}
+	g = append(g, cur+"null[v]")
 
 	// Música contínua + loudnorm.
 	if plan.MusicPath == "" {
 		g = append(g, "[ajoin]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a]")
 	} else {
-		musicIdx := len(plan.Clips)
 		vol := float64(req.MusicVolume) / 100
 		fadeOut := plan.TotalSec - 1.5
 		if fadeOut < 0 {
@@ -467,7 +627,7 @@ func compilationFilterComplex(req CompilationRequest, s Settings, plan compilati
 		}
 		g = append(g, fmt.Sprintf(
 			"[%d:a]atrim=start=%s:end=%s,asetpts=PTS-STARTPTS,%s,volume=%s,afade=t=in:st=0:d=0.8,afade=t=out:st=%s:d=1.5[cmus]",
-			musicIdx, fnum(plan.MusicStart), fnum(plan.MusicStart+plan.TotalSec), audioFmt, fnum(vol), fnum(fadeOut)))
+			plan.musicIndex(), fnum(plan.MusicStart), fnum(plan.MusicStart+plan.TotalSec), audioFmt, fnum(vol), fnum(fadeOut)))
 		if req.MusicDucking {
 			g = append(g, "[ajoin]asplit=2[cgame][cside]")
 			g = append(g, "[cmus][cside]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=300[cduck]")
@@ -490,6 +650,11 @@ func compilationArgs(req CompilationRequest, s Settings, plan compilationPlan, o
 	}
 	if plan.IntroPattern != "" {
 		args = append(args, "-framerate", fmt.Sprint(introFPS), "-i", plan.IntroPattern)
+	}
+	for _, pattern := range plan.CardPatterns {
+		if pattern != "" {
+			args = append(args, "-framerate", fmt.Sprint(cardFPS), "-i", pattern)
+		}
 	}
 	args = append(args, "-filter_complex", compilationFilterComplex(req, s, plan),
 		"-map", "[v]", "-map", "[a]")
@@ -579,11 +744,16 @@ func (a *App) runCompilation(ctx context.Context, cancel context.CancelFunc, job
 	if presetOn {
 		anchors := make([]float64, len(req.Clips))
 		weights := make([]float64, len(req.Clips))
+		anchorExact := make([]bool, len(req.Clips))
+		metas := make([]ClipMeta, len(req.Clips))
+		hasMeta := make([]bool, len(req.Clips))
 		for i, c := range req.Clips {
 			anchors[i] = -1
 			if meta, ok := readClipMeta(c); ok {
+				metas[i], hasMeta[i] = meta, true
 				if off, w, has := anchorKill(meta); has {
 					anchors[i], weights[i] = off, w
+					anchorExact[i] = true
 				}
 			} else if req.Preset == "fragmovie" {
 				// Clip antigo sem metadado: âncora aproximada pelo
@@ -629,11 +799,14 @@ func (a *App) runCompilation(ctx context.Context, cancel context.CancelFunc, job
 				a.jobLog(job, "Nenhuma batida confiável na música; compilando com intro e cortes, sem sincronização de kill. Ajuste BPM/offset manualmente se souber o tempo.")
 			}
 		}
-		transSec := 0.0
-		if req.Transition != "corte" {
-			transSec = req.TransitionSec
-		}
-		frag := planFragmovie(plan.Durations, anchors, weights, info, transSec)
+		transSec := effectiveTransitionSec(req)
+		frag := planFragmovie(plan.Durations, anchors, weights, info, fragOptions{
+			TransitionSec: transSec,
+			// Speed ramp é do preset fragmovie (desligável); no
+			// limpo os clips tocam sempre a 1x.
+			SpeedRamp:   req.Preset == "fragmovie" && req.SpeedRamp == "ligado",
+			AnchorExact: anchorExact,
+		})
 		plan.Sync = frag.Clips
 		plan.MusicStart = frag.MusicStart
 		plan.TotalSec = frag.TotalSec
@@ -647,6 +820,16 @@ func (a *App) runCompilation(ctx context.Context, cancel context.CancelFunc, job
 			}
 			a.jobLog(job, fmt.Sprintf("Fragmovie: %d/%d kills âncora alinhadas à batida, música começa em %s, flash nas kills.",
 				aligned, len(req.Clips), fmtClock(frag.MusicStart)))
+			ramps := 0
+			for _, cs := range frag.Clips {
+				if cs.RampSpeed > 0 {
+					ramps++
+				}
+			}
+			if req.SpeedRamp == "ligado" {
+				a.jobLog(job, fmt.Sprintf("Speed ramp pré-kill (0,6x por 0,9s, 1x no tiro; áudio do jogo acompanha com pitch preservado, música não desacelera): %d/%d clips — só clips com metadado exato e margem pré-kill suficiente.",
+					ramps, len(req.Clips)))
+			}
 		}
 		// Intro sobreposta desenhada em Go (PNGs com alpha).
 		title := req.Title
@@ -659,12 +842,53 @@ func (a *App) runCompilation(ctx context.Context, cancel context.CancelFunc, job
 			Title:    title,
 			Subtitle: fmt.Sprintf("Fragmovie • %d clips", len(req.Clips)),
 			Width:    outW, Height: outH,
+			Style: req.IntroStyle,
 		}, introDir)
 		if err != nil {
 			a.jobLog(job, "Intro sobreposta falhou ("+err.Error()+"); compilando sem intro.")
 		} else {
 			plan.IntroPattern = pattern
-			a.jobLog(job, "Intro sobreposta gerada (logo, título animado com blur de entrada) sobre os primeiros segundos.")
+			styleLabel := map[string]string{
+				"classica": "clássica", "minimalista": "minimalista", "impacto": "impacto",
+			}[req.IntroStyle]
+			a.jobLog(job, fmt.Sprintf("Intro sobreposta gerada (estilo %s, desenhada em PNGs) sobre os primeiros segundos.", styleLabel))
+		}
+		// Cartões mapa/round por clip (desenhados, lower-third).
+		if req.ClipCards == "ligado" {
+			plan.CardPatterns = make([]string, len(req.Clips))
+			plan.CardStarts = make([]float64, len(req.Clips))
+			cursor := 0.0
+			cards := 0
+			for i, c := range req.Clips {
+				segDur := frag.Clips[i].Duration
+				start := cursor
+				if i > 0 {
+					start += transSec // entra quando a transição assenta
+				} else if plan.IntroPattern != "" {
+					start = introDurSec + 0.15 // não briga com a intro
+				}
+				cursor += segDur - transSec
+				mapLabel, detail, ok := clipCardText(metas[i], hasMeta[i], c)
+				if !ok {
+					continue // sem metadado nem nome padrão: sem cartão
+				}
+				if start+cardDurSec > cursor+transSec-0.3 {
+					continue // clip curto demais para o cartão caber
+				}
+				cardDir := filepath.Join(dataDir(), "jobs", job.ID, fmt.Sprintf("card-%d", i))
+				cardPattern, err := generateClipCardFrames(clipCardSpec{
+					MapLabel: mapLabel, Detail: detail, Width: outW, Height: outH,
+				}, cardDir)
+				if err != nil {
+					a.jobLog(job, fmt.Sprintf("Cartão do clip %d falhou (%s); seguindo sem ele.", i+1, err))
+					continue
+				}
+				plan.CardPatterns[i] = cardPattern
+				plan.CardStarts[i] = start
+				cards++
+			}
+			a.jobLog(job, fmt.Sprintf("Cartões de mapa/round desenhados: %d/%d clips (clip sem metadado usa só o que o nome do arquivo entrega).",
+				cards, len(req.Clips)))
 		}
 		req.Intro, req.Outro = false, false
 	}
@@ -681,7 +905,10 @@ func (a *App) runCompilation(ctx context.Context, cancel context.CancelFunc, job
 	tmp := out + ".tmp.mp4"
 	plan.OutputPath = out
 
-	transLabel := map[string]string{"corte": "cortes secos", "fade": "transição fade", "blur": "transição blur"}[req.Transition]
+	transLabel := map[string]string{
+		"corte": "cortes secos", "fade": "transição fade", "blur": "transição blur",
+		"whip": "transição whip (chicote com blur)", "zoom": "transição zoom",
+	}[req.Transition]
 	a.jobLog(job, fmt.Sprintf("Compilação 16:9: %d clips, ~%.0fs, %s", len(req.Clips), plan.TotalSec, transLabel))
 	for i, c := range req.Clips {
 		a.jobLog(job, fmt.Sprintf("  %d. %s (%.1fs)", i+1, filepath.Base(c), plan.Durations[i]))

@@ -5,6 +5,52 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.29.0] - 2026-12-12
+
+### Adicionado
+
+- **Fragmovie etapa 2** (aba Compilação), tudo desenhado em Go
+  (PNGs com alpha) — nenhum texto básico do FFmpeg:
+  - **Três estilos de intro** selecionáveis: **Clássica** (a da
+    v0.26.0, padrão, sem mudança), **Minimalista** (centrada:
+    logo pequeno, título com tracking largo, linha laranja fina,
+    subtítulo) e **Impacto** (título gigante inclinado com sombra
+    laranja deslocada, kicker sobre placa laranja e faixa
+    diagonal). Título comprido agora encolhe para caber em vez de
+    cortar na borda.
+  - **Transições whip e zoom** entre clips, além de corte/fade/
+    blur: whip é um chicote rápido (direção alternada, até
+    0,35 s) com blur de movimento só durante a junção; zoom entra
+    com zoom no próximo clip. As duas participam da sincronização
+    — o corte continua quantizado na batida.
+  - **Speed ramp antes da kill** no preset Fragmovie (ligado por
+    padrão, desligável): desacelera para 0,6x nos 0,9 s antes da
+    kill âncora e volta a 1x exatamente no tiro. O tempo extra é
+    compensado cortando o mesmo tanto do início do clip, então a
+    kill, o corte e o drop continuam na batida e a duração total
+    não muda. O áudio do jogo acompanha só nessa janela com pitch
+    preservado (`atempo`); a música é outra trilha e não
+    desacelera. Só entra em clip com metadado exato e margem
+    pré-kill suficiente (âncora aproximada pelo pico de áudio não
+    desacelera no instante errado); a janela encolhe se a margem
+    for curta e o log diz em quantos clips pegou.
+  - **Cartão de mapa/round por clip** (ligado por padrão nos
+    presets Limpo/Fragmovie, desligável): lower-third desenhado
+    no início de cada clip — placa escura inclinada, barra
+    laranja, nome do mapa e "ROUND N · N KILLS" do metadado. No
+    primeiro clip ele entra depois da intro para não brigar com
+    ela. Clip sem metadado mostra só o que o nome do arquivo
+    entrega (mapa/round); sem nem isso, não mostra cartão —
+    nunca inventa dado.
+
+### Corrigido
+
+- **Plano sem batida com `TrimEnd` zerado**: nos presets
+  Limpo/Fragmovie sem música ou sem batida confiável, o plano
+  neutro deixava o fim do trecho em 0 e o filtro gerava
+  `trim=end=0`. Agora o trecho vai até o fim do clip (com teste
+  de regressão).
+
 ## [0.28.0] - 2026-12-11
 
 ### Alterado

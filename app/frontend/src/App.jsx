@@ -802,6 +802,9 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
       preset: settings.compPreset || 'fragmovie',
       beatBpm: settings.compBeatBpm || 0,
       beatOffsetMs: settings.compBeatOffsetMs || 0,
+      introStyle: settings.compIntroStyle || 'classica',
+      speedRamp: settings.compSpeedRamp || 'ligado',
+      clipCards: settings.compClipCards || 'ligado',
     })
   })
 
@@ -882,6 +885,8 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
               <option value="corte">Corte seco</option>
               <option value="fade">Fade curto</option>
               <option value="blur">Blur curto</option>
+              <option value="whip">Whip — chicote com blur na batida</option>
+              <option value="zoom">Zoom — entra com zoom no próximo clip</option>
             </select>
           </label>
         </div>
@@ -936,8 +941,34 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
             </label>
           )}
         </div>
+        {settings.compPreset !== 'desligado' && (
+          <div className="nums">
+            <label className="field">Estilo da intro
+              <select value={settings.compIntroStyle || 'classica'}
+                onChange={(e) => onSettings({ compIntroStyle: e.target.value })}>
+                <option value="classica">Clássica — título à esquerda com blur de entrada</option>
+                <option value="minimalista">Minimalista — centrada, logo e linha fina</option>
+                <option value="impacto">Impacto — título gigante inclinado</option>
+              </select>
+            </label>
+            <label className="field">Cartão de mapa/round em cada clip
+              <select value={settings.compClipCards || 'ligado'}
+                onChange={(e) => onSettings({ compClipCards: e.target.value })}>
+                <option value="ligado">Ligado — placa desenhada no início do clip</option>
+                <option value="desligado">Desligado</option>
+              </select>
+            </label>
+          </div>
+        )}
         {settings.compPreset === 'fragmovie' && (
           <div className="nums">
+            <label className="field">Speed ramp antes da kill
+              <select value={settings.compSpeedRamp || 'ligado'}
+                onChange={(e) => onSettings({ compSpeedRamp: e.target.value })}>
+                <option value="ligado">Ligado — desacelera leve e volta a 1x no tiro</option>
+                <option value="desligado">Desligado — sempre 1x</option>
+              </select>
+            </label>
             <label className="field">BPM manual (0 = detectar)
               <input type="number" min="0" max="300" step="1"
                 value={settings.compBeatBpm || 0}
@@ -951,7 +982,7 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
           </div>
         )}
         {settings.compPreset !== 'desligado' && (
-          <p className="muted">Com a edição ligada, a intro animada (logo + título) entra sobre os primeiros segundos do primeiro clip, No Fragmovie, a kill principal de cada clip é alinhada a uma batida forte da música, os cortes caem na batida e o drop da música é posicionado na melhor jogada — usando os tempos exatos das kills da demo. Clips renderizados a partir desta versão trazem o selo “sincronizável”; clips antigos usam o pico de áudio como aproximação.</p>
+          <p className="muted">Com a edição ligada, a intro desenhada entra sobre os primeiros segundos do primeiro clip e cada clip ganha um cartão de mapa/round. No Fragmovie, a kill principal de cada clip é alinhada a uma batida forte da música, os cortes caem na batida, o drop é posicionado na melhor jogada e o speed ramp desacelera leve antes da kill, voltando a 1x no tiro — usando os tempos exatos das kills da demo. Clips com o selo “sincronizável” têm sincronia exata; clips antigos usam o pico de áudio como aproximação (sem speed ramp).</p>
         )}
         <Details>
           <p className="muted">Saída 16:9 (1920×1080 ou sua resolução de saída 16:9 configurada), fps normalizado, loudness em -14 LUFS (alvo do YouTube), arquivo novo na pasta de saída — os clips originais não são tocados. A música repete se for mais curta que o vídeo e tem fade in/out; use só arquivos seus e confira os direitos antes de postar. Acompanhe o progresso na Fila.</p>

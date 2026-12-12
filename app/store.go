@@ -80,6 +80,7 @@ func defaultSettings() Settings {
 		Concat: true, InputOverlayX: 85, InputOverlayY: 85, GraphicsQuality: "alta",
 		EditCardSec: 1.2, EditMusicVolume: 18,
 		CompTransition: "fade", CompTransitionSec: 0.4, CompTextPosition: "nenhum", CompPreset: "fragmovie",
+		CompIntroStyle: "classica", CompSpeedRamp: "ligado", CompClipCards: "ligado",
 	}
 }
 
@@ -335,9 +336,26 @@ func normalizeSettings(s Settings) Settings {
 	}
 	// Compilação 16:9: valor fora da lista vira o padrão.
 	switch s.CompTransition {
-	case "corte", "fade", "blur":
+	case "corte", "fade", "blur", "whip", "zoom":
 	default:
 		s.CompTransition = d.CompTransition
+	}
+	switch s.CompIntroStyle {
+	case "classica", "minimalista", "impacto":
+	default:
+		s.CompIntroStyle = d.CompIntroStyle
+	}
+	// Tri-estado: "" (settings antigos) migra para ligado;
+	// "desligado" explícito é respeitado.
+	switch s.CompSpeedRamp {
+	case "ligado", "desligado":
+	default:
+		s.CompSpeedRamp = d.CompSpeedRamp
+	}
+	switch s.CompClipCards {
+	case "ligado", "desligado":
+	default:
+		s.CompClipCards = d.CompClipCards
 	}
 	if s.CompTransitionSec <= 0 {
 		s.CompTransitionSec = d.CompTransitionSec

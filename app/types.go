@@ -178,7 +178,7 @@ type Settings struct {
 	// Compilação 16:9 (v0.20.0): preferências da aba Compilação
 	// (fragmovie longo de clips de várias partidas). A música e o
 	// volume reusam EditMusicPath/EditMusicVolume/EditMusicDucking.
-	CompTransition    string  `json:"compTransition"`    // corte|fade|blur
+	CompTransition    string  `json:"compTransition"`    // corte|fade|blur|whip|zoom
 	CompTransitionSec float64 `json:"compTransitionSec"` // duração da transição (s)
 	CompTitle         string  `json:"compTitle"`         // texto estilizado (título/canal)
 	CompTextPosition  string  `json:"compTextPosition"`  // legado (texto básico removido na v0.27.0)
@@ -192,6 +192,16 @@ type Settings struct {
 	CompPreset       string  `json:"compPreset"`
 	CompBeatBPM      float64 `json:"compBeatBpm"`
 	CompBeatOffsetMs int     `json:"compBeatOffsetMs"`
+	// Etapa 2 do fragmovie (v0.29.0): estilo da intro desenhada
+	// ("classica" = a da v0.26.0, padrão; "minimalista";
+	// "impacto"), speed ramp pré-kill no preset fragmovie e
+	// cartão desenhado por clip (mapa/round). SpeedRamp/ClipCards
+	// são tri-estado em texto ("ligado"|"desligado") para settings
+	// antigos (campo ausente = "") migrarem para ligado sem
+	// confundir com um desligado explícito do usuário.
+	CompIntroStyle string `json:"compIntroStyle"`
+	CompSpeedRamp  string `json:"compSpeedRamp"`
+	CompClipCards  string `json:"compClipCards"`
 	// YouTube (v0.20.0): credenciais OAuth do PRÓPRIO usuário
 	// (projeto dele no Google Cloud), só nas settings locais; o
 	// refresh token fica em arquivo próprio 0600. Sem credencial
