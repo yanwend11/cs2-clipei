@@ -12,9 +12,12 @@ jobs:
   go:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0 # gitleaks varre o histórico
+      # actions/checkout falha neste repo (hash SHA-256): "mismatched
+      # algorithms: client sha1; server sha256". Baixa o tarball do commit.
+      - name: baixar código (tarball, sem git)
+        run: |
+          curl -fsSL "https://codeload.github.com/${{ github.repository }}/tar.gz/${{ github.sha }}" -o /tmp/src.tar.gz
+          tar -xzf /tmp/src.tar.gz --strip-components=1
       - uses: actions/setup-go@v5
         with:
           go-version: "1.27.5"
@@ -36,7 +39,8 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@latest
           (cd app && govulncheck ./...)
           (cd core && govulncheck ./...)
-      - name: gitleaks
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: gitleaks (árvore de trabalho; histórico exige git SHA-256)
+        run: |
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o /tmp/gitleaks.tar.gz
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          /tmp/gitleaks dir . --redact --exit-code 1
