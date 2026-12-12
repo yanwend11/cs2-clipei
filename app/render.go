@@ -343,12 +343,19 @@ func cleanRecordName(name string) string {
 //     applies. Echo markers land in console.log for diagnosis.
 //
 // recordSegment é uma janela gravável com a própria câmera
-// (comando spec): a sessão principal usa o jogador em todos os
-// segmentos; a passagem do POV do inimigo (victim.go) usa a
-// vítima de cada clip.
+// (comando spec): clip principal usa o jogador; segmento de POV
+// do inimigo (victim.go) usa a vítima da kill, logo depois do
+// clip principal na mesma sessão.
 type recordSegment struct {
 	Seq  sequences.Sequence
 	Spec string
+	// Victim marca o replay do POV do inimigo; ParentID é o ID
+	// do clip principal dono do segmento (no principal, o
+	// próprio ID).
+	Victim     bool
+	ParentID   string
+	VictimName string
+	KillTick   int
 }
 
 func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntityID int, recordName string, seqs []sequences.Sequence, s Settings) string {
@@ -358,6 +365,108 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 		segs[i] = recordSegment{Seq: seq, Spec: spec}
 	}
 	return buildSegmentsRenderCfg(demoPath, recordName, segs, s)
+}
+
+// scheduleCmds agenda comandos num tick via mirv_cmd, em linhas
+// curtas (< ~512 chars, sem aspas aninhadas — ver o comentário
+// de regressão em buildSegmentsRenderCfg).
+func scheduleCmds(b *strings.Builder, tick int, cmds []string) {
+	chunk := []string{}
+	chunkLen := 0
+	flush := func() {
+		if len(chunk) == 0 {
+			return
+		}
+		fmt.Fprintf(b, "mirv_cmd addAtTick %d \"%s\"\n", tick, strings.Join(chunk, "; "))
+		chunk, chunkLen = nil, 0
+	}
+	for _, c := range cmds {
+		if chunkLen+len(c)+2 > 340 {
+			flush()
+		}
+		chunk = append(chunk, c)
+		chunkLen += len(c) + 2
+	}
+	flush()
+}
+
+// prepareAt reaplica HUD + trava de câmera (spec) num tick e,
+// quando dado, o nome de gravação do segmento.
+func prepareAt(b *strings.Builder, tick int, nameCmd, spec string, s Settings) {
+	scheduleCmds(b, tick, append(append([]string{}, hudCommands(s)...), spec))
+	if nameCmd != "" {
+		fmt.Fprintf(b, "mirv_cmd addAtTick %d \"%s\"\n", tick, nameCmd)
+	}
+}
+
+// writeCfgSetup escreve o cabeçalho comum da sessão: HUD
+// imediata, mirv_streams (screen recording direto para MP4),
+// mirv_cmd clear e o setup reagendado pós-load no tick 32.
+func writeCfgSetup(b *strings.Builder, segmentCount int, s Settings) {
+	hud := hudCommands(s)
+	b.WriteString("// Gerado pelo cs2-clipei - gravacao de demo, nao usar em partida.\n")
+	ow, oh := outputSize(s)
+	fmt.Fprintf(b, "// Sessao unica: %d clip(s), HUD %s, gravacao %dx%d@%d, saida %dx%d, %s.\n", segmentCount, s.HudPreset, s.Width, s.Height, s.FPS, ow, oh, s.DisplayMode)
+	if s.MirvPov {
+		b.WriteString("// HUD POV via mirv_pov (fork WangChuDi/advancedfx, AGPL-3.0-only).\n")
+	}
+	b.WriteString("echo CS2CLIPEI_CFG_START\n")
+	b.WriteString("mirv_cvar_unhide_all\n")
+	for _, c := range hud {
+		b.WriteString(c + "\n")
+	}
+	b.WriteString("engine_no_focus_sleep 0\n")
+	// v0.1.4: use the documented screen-recording path, NOT the
+	// primitive multiple-streams system. Until v0.1.3 the cfg did
+	// "record screen enabled 0" + "mirv_streams add normal clip";
+	// on the real-PC test the demo seeked through every clip and
+	// quit cleanly, but no MP4/TGA/WAV was written anywhere in the
+	// record folder. Screen recording is the wiki's main flow
+	// (Source2:mirv_streams): enabled 1 + record fps/name +
+	// afxDefault preset + record start/end, and it captures the
+	// HUD exactly as displayed, which is what the POV preset sets.
+	// Motion blur (v0.11.0): sampler do mirv_streams (wiki
+	// Source2:mirv_streams, seção screen recording). record fps
+	// vira o fps de ENTRADA (amostragem 300/600/900) e o preset
+	// sampler mistura os frames gerando o clip no fps de saída
+	// (settings edit ... fps). O encode FFmpeg continua só no fps
+	// final; o custo é render frame-a-frame proporcional à
+	// amostragem. Áudio: startMovieWav é a cadeia separada, com a
+	// duração do tempo de demo — mux inalterado. Desligado, o cfg
+	// é byte a byte o de antes.
+	recordFPS := s.FPS
+	afxPreset := "cs2clipei"
+	if motionBlurActive(s) {
+		recordFPS = s.MotionBlur
+		afxPreset = "cs2clipeiBlur"
+	}
+	b.WriteString("mirv_streams record screen enabled 1\n")
+	fmt.Fprintf(b, "mirv_streams record fps %d\n", recordFPS)
+	b.WriteString("mirv_streams record startMovieWav 1\n")
+	// Direct-to-MP4 via FFmpeg preset: no giant TGA sequence on disk.
+	// Syntax per advancedfx wiki Source2:mirv_streams (single
+	// backslash before the file name, as in the official examples).
+	// The preset only works if ffmpeg.exe exists in
+	// <hlae>/ffmpeg/bin — ensured before launch (ensureHlaeFFmpeg).
+	fmt.Fprintf(b, "mirv_streams settings add ffmpeg cs2clipei \"%s {QUOTE}{AFX_STREAM_PATH}\\video.mp4{QUOTE}\"\n", recordingEncoderPreset(s))
+	if motionBlurActive(s) {
+		b.WriteString("mirv_streams settings add sampler cs2clipeiBlur\n")
+		b.WriteString("mirv_streams settings edit cs2clipeiBlur settings cs2clipei\n")
+		fmt.Fprintf(b, "mirv_streams settings edit cs2clipeiBlur fps %d\n", s.FPS)
+		b.WriteString("mirv_streams settings edit cs2clipeiBlur method rectangle\n")
+		b.WriteString("mirv_streams settings edit cs2clipeiBlur exposure 0.65\n")
+		b.WriteString("mirv_streams settings edit cs2clipeiBlur strength 1\n")
+	}
+	fmt.Fprintf(b, "mirv_streams settings edit afxDefault settings %s\n", afxPreset)
+	b.WriteString("mirv_cmd clear\n")
+	// Re-apply the recording setup after the demo loads (tick 32,
+	// before the tick-64 seek): whether mirv_streams state set in
+	// the menu survives playdemo is not documented, and the v0.1.3
+	// symptom (seeks/quit ran, nothing recorded) is exactly what a
+	// reset on load would produce. settings add is not repeated
+	// (duplicate-name error); edit re-points afxDefault at the
+	// preset created above.
+	fmt.Fprintf(b, "mirv_cmd addAtTick 32 \"echo CS2CLIPEI_RECORD_SETUP; mirv_streams record screen enabled 1; mirv_streams record fps %d; mirv_streams record startMovieWav 1; mirv_streams settings edit afxDefault settings %s\"\n", recordFPS, afxPreset)
 }
 
 func buildSegmentsRenderCfg(demoPath, recordName string, segments []recordSegment, s Settings) string {
@@ -393,96 +502,7 @@ func buildSegmentsRenderCfg(demoPath, recordName string, segments []recordSegmen
 	// quotes; record start gets its own line so a failure in a
 	// HUD/spec command can never swallow it.
 	var b strings.Builder
-	hud := hudCommands(s)
-	scheduleCmds := func(tick int, cmds []string) {
-		chunk := []string{}
-		chunkLen := 0
-		flush := func() {
-			if len(chunk) == 0 {
-				return
-			}
-			fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"%s\"\n", tick, strings.Join(chunk, "; "))
-			chunk, chunkLen = nil, 0
-		}
-		for _, c := range cmds {
-			if chunkLen+len(c)+2 > 340 {
-				flush()
-			}
-			chunk = append(chunk, c)
-			chunkLen += len(c) + 2
-		}
-		flush()
-	}
-	prepareAt := func(tick int, nameCmd, spec string) {
-		scheduleCmds(tick, append(append([]string{}, hud...), spec))
-		if nameCmd != "" {
-			fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"%s\"\n", tick, nameCmd)
-		}
-	}
-
-	b.WriteString("// Gerado pelo cs2-clipei - gravacao de demo, nao usar em partida.\n")
-	ow, oh := outputSize(s)
-	fmt.Fprintf(&b, "// Sessao unica: %d clip(s), HUD %s, gravacao %dx%d@%d, saida %dx%d, %s.\n", len(sorted), s.HudPreset, s.Width, s.Height, s.FPS, ow, oh, s.DisplayMode)
-	if s.MirvPov {
-		b.WriteString("// HUD POV via mirv_pov (fork WangChuDi/advancedfx, AGPL-3.0-only).\n")
-	}
-	b.WriteString("echo CS2CLIPEI_CFG_START\n")
-	b.WriteString("mirv_cvar_unhide_all\n")
-	for _, c := range hud {
-		b.WriteString(c + "\n")
-	}
-	b.WriteString("engine_no_focus_sleep 0\n")
-	// v0.1.4: use the documented screen-recording path, NOT the
-	// primitive multiple-streams system. Until v0.1.3 the cfg did
-	// "record screen enabled 0" + "mirv_streams add normal clip";
-	// on the real-PC test the demo seeked through every clip and
-	// quit cleanly, but no MP4/TGA/WAV was written anywhere in the
-	// record folder. Screen recording is the wiki's main flow
-	// (Source2:mirv_streams): enabled 1 + record fps/name +
-	// afxDefault preset + record start/end, and it captures the
-	// HUD exactly as displayed, which is what the POV preset sets.
-	// Motion blur (v0.11.0): sampler do mirv_streams (wiki
-	// Source2:mirv_streams, seção screen recording). record fps
-	// vira o fps de ENTRADA (amostragem 300/600/900) e o preset
-	// sampler mistura os frames gerando o clip no fps de saída
-	// (settings edit ... fps). O encode FFmpeg continua só no fps
-	// final; o custo é render frame-a-frame proporcional à
-	// amostragem. Áudio: startMovieWav é a cadeia separada, com a
-	// duração do tempo de demo — mux inalterado. Desligado, o cfg
-	// é byte a byte o de antes.
-	recordFPS := s.FPS
-	afxPreset := "cs2clipei"
-	if motionBlurActive(s) {
-		recordFPS = s.MotionBlur
-		afxPreset = "cs2clipeiBlur"
-	}
-	b.WriteString("mirv_streams record screen enabled 1\n")
-	fmt.Fprintf(&b, "mirv_streams record fps %d\n", recordFPS)
-	b.WriteString("mirv_streams record startMovieWav 1\n")
-	// Direct-to-MP4 via FFmpeg preset: no giant TGA sequence on disk.
-	// Syntax per advancedfx wiki Source2:mirv_streams (single
-	// backslash before the file name, as in the official examples).
-	// The preset only works if ffmpeg.exe exists in
-	// <hlae>/ffmpeg/bin — ensured before launch (ensureHlaeFFmpeg).
-	fmt.Fprintf(&b, "mirv_streams settings add ffmpeg cs2clipei \"%s {QUOTE}{AFX_STREAM_PATH}\\video.mp4{QUOTE}\"\n", recordingEncoderPreset(s))
-	if motionBlurActive(s) {
-		b.WriteString("mirv_streams settings add sampler cs2clipeiBlur\n")
-		b.WriteString("mirv_streams settings edit cs2clipeiBlur settings cs2clipei\n")
-		fmt.Fprintf(&b, "mirv_streams settings edit cs2clipeiBlur fps %d\n", s.FPS)
-		b.WriteString("mirv_streams settings edit cs2clipeiBlur method rectangle\n")
-		b.WriteString("mirv_streams settings edit cs2clipeiBlur exposure 0.65\n")
-		b.WriteString("mirv_streams settings edit cs2clipeiBlur strength 1\n")
-	}
-	fmt.Fprintf(&b, "mirv_streams settings edit afxDefault settings %s\n", afxPreset)
-	b.WriteString("mirv_cmd clear\n")
-	// Re-apply the recording setup after the demo loads (tick 32,
-	// before the tick-64 seek): whether mirv_streams state set in
-	// the menu survives playdemo is not documented, and the v0.1.3
-	// symptom (seeks/quit ran, nothing recorded) is exactly what a
-	// reset on load would produce. settings add is not repeated
-	// (duplicate-name error); edit re-points afxDefault at the
-	// preset created above.
-	fmt.Fprintf(&b, "mirv_cmd addAtTick 32 \"echo CS2CLIPEI_RECORD_SETUP; mirv_streams record screen enabled 1; mirv_streams record fps %d; mirv_streams record startMovieWav 1; mirv_streams settings edit afxDefault settings %s\"\n", recordFPS, afxPreset)
+	writeCfgSetup(&b, len(sorted), s)
 
 	mirvPovEnabled := false
 	for i, seq := range sorted {
@@ -502,7 +522,7 @@ func buildSegmentsRenderCfg(demoPath, recordName string, segments []recordSegmen
 		// collection. cleanRecordName guarantees the invariant.
 		nameCmd := "mirv_streams record name " + cleanRecordName(recordName) + fmt.Sprintf("/clip%02d", i+1)
 		if i == 0 {
-			prepareAt(64, "", sortedSegs[0].Spec)
+			prepareAt(&b, 64, "", sortedSegs[0].Spec, s)
 			fmt.Fprintf(&b, "mirv_cmd addAtTick 64 \"demo_gototick %d; demo_resume\"\n", seekTick)
 		}
 		// Spec+HUD repeats between seek/previous end and record start.
@@ -512,7 +532,7 @@ func buildSegmentsRenderCfg(demoPath, recordName string, segments []recordSegmen
 		}
 		for _, t := range []int{low + 32, seq.StartTick - 2} {
 			if t > low && t < seq.StartTick {
-				prepareAt(t, nameCmd, sortedSegs[i].Spec)
+				prepareAt(&b, t, nameCmd, sortedSegs[i].Spec, s)
 				// mirv_pov: liga uma única vez, depois do primeiro
 				// spec lock pós-seek e antes do primeiro record
 				// start (o fork exige primeira pessoa no jogador
@@ -539,7 +559,7 @@ func buildSegmentsRenderCfg(demoPath, recordName string, segments []recordSegmen
 		// próprio tick do record start, antes do record, garante
 		// o mesmo preset em todos os clips.
 		if vc := visualCommands(s); len(vc) > 0 {
-			scheduleCmds(seq.StartTick, vc)
+			scheduleCmds(&b, seq.StartTick, vc)
 		}
 		fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"%s\"\n", seq.StartTick, nameCmd)
 		fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"echo CS2CLIPEI_CLIP_START %d; mirv_streams record start\"\n", seq.StartTick, i+1)
@@ -566,6 +586,138 @@ func buildSegmentsRenderCfg(demoPath, recordName string, segments []recordSegmen
 	b.WriteString("echo CS2CLIPEI_CFG_END\n")
 	fmt.Fprintf(&b, "playdemo \"%s\"\n", demo)
 	return b.String()
+}
+
+// cfgPart é um arquivo .cfg da sessão (nome sem caminho).
+type cfgPart struct {
+	name    string
+	content string
+}
+
+// chainedSeekMargin é a margem de seek dos segmentos seguintes
+// ao primeiro na sessão encadeada: ~2 s de demo para carregar o
+// estado e travar a câmera no alvo antes do record start. O
+// primeiro segmento usa 256 ticks (~4 s), como sempre.
+const chainedSeekMargin = 128
+
+func segmentSeekTick(seq sequences.Sequence, margin int) int {
+	t := seq.StartTick - margin
+	if t < 0 {
+		t = 0
+	}
+	return t
+}
+
+// buildChainedSegmentCfgs gera UMA sessão com os segmentos na
+// ordem dada (clip, POV de cada vítima, próximo clip…), mesmo
+// quando um segmento volta no tempo da demo — o caso do POV do
+// inimigo, cujo replay acontece em ticks que o clip principal
+// já passou.
+//
+// Por que encadear cfgs em vez de agendar tudo de uma vez com
+// mirv_cmd addAtTick: comandos agendados em ticks revisitados
+// redisparariam ao voltar no tempo (record start/end do clip
+// anterior no meio do replay da vítima). Então cada segmento
+// tem a própria cfg: no fim de um segmento, o comando agendado
+// faz record end, demo_pause, demo_gototick para o momento do
+// próximo segmento e exec da cfg dele; essa cfg começa com
+// mirv_cmd clear — apagando qualquer agendamento anterior — e
+// só então agenda os comandos daquele segmento (spec da vítima
+// ou do jogador, record start/end nos ticks certos) e dá
+// demo_resume. Uma abertura só do CS2, sem job separado.
+func buildChainedSegmentCfgs(demoPath, recordName string, segments []recordSegment, s Settings) []cfgPart {
+	demo := strings.ReplaceAll(cfgQuote(demoPath), `\`, "/")
+	mirvPovEnabled := false
+	scheduleSegment := func(b *strings.Builder, i int) {
+		seg := segments[i]
+		seq := seg.Seq
+		margin := chainedSeekMargin
+		if i == 0 {
+			margin = 256
+		}
+		seekTick := segmentSeekTick(seq, margin)
+		// Record name relativo e sem dois-pontos/espaço, como no
+		// caminho normal (v0.1.5: nome absoluto quebra no
+		// mirv_cmd).
+		nameCmd := "mirv_streams record name " + cleanRecordName(recordName) + fmt.Sprintf("/clip%02d", i+1)
+		if i == 0 {
+			prepareAt(b, 64, "", seg.Spec, s)
+			fmt.Fprintf(b, "mirv_cmd addAtTick 64 \"demo_gototick %d; demo_resume\"\n", seekTick)
+		}
+		// Trava a câmera no alvo do segmento (jogador ou vítima)
+		// depois do seek e de novo colado no record start.
+		for _, t := range []int{seekTick + 16, seq.StartTick - 2} {
+			if t > seekTick && t < seq.StartTick {
+				prepareAt(b, t, nameCmd, seg.Spec, s)
+				// mirv_pov: liga uma única vez, depois do primeiro
+				// spec lock pós-seek (ver buildSegmentsRenderCfg);
+				// a troca de alvo entre segmentos tem limpeza
+				// própria no fork.
+				if s.MirvPov && i == 0 && !mirvPovEnabled && t >= 64 {
+					fmt.Fprintf(b, "mirv_cmd addAtTick %d \"%s\"\n", t, mirvPovEnableCommand(s))
+					mirvPovEnabled = true
+				}
+			}
+		}
+		if s.MirvPov && i == 0 && !mirvPovEnabled {
+			fmt.Fprintf(b, "mirv_cmd addAtTick 64 \"%s\"\n", mirvPovEnableCommand(s))
+			mirvPovEnabled = true
+		}
+		// Efeitos visuais reaplicados no tick do record start
+		// (o seek pode resetar fog/skybox — v0.5.1).
+		if vc := visualCommands(s); len(vc) > 0 {
+			scheduleCmds(b, seq.StartTick, vc)
+		}
+		fmt.Fprintf(b, "mirv_cmd addAtTick %d \"%s\"\n", seq.StartTick, nameCmd)
+		label := fmt.Sprintf("CLIP %d", i+1)
+		if seg.Victim {
+			label = fmt.Sprintf("POV_INIMIGO %d", i+1)
+		}
+		fmt.Fprintf(b, "mirv_cmd addAtTick %d \"echo CS2CLIPEI_CLIP_START %d %s; mirv_streams record start\"\n", seq.StartTick, i+1, label)
+		endCmd := fmt.Sprintf("echo CS2CLIPEI_CLIP_END %d; mirv_streams record end", i+1)
+		if i+1 < len(segments) {
+			nextSeek := segmentSeekTick(segments[i+1].Seq, chainedSeekMargin)
+			// Pausa, volta (ou avança) para o momento do próximo
+			// segmento e executa a cfg dele, que limpa os
+			// agendamentos e agenda só os comandos dele.
+			endCmd += fmt.Sprintf("; demo_pause; demo_gototick %d; exec cs2clipei_seg%02d", nextSeek, i+2)
+		} else {
+			if s.MirvPov {
+				endCmd += "; echo CS2CLIPEI_MIRV_POV_OFF; mirv_pov 0"
+			}
+			endCmd += "; demo_pause; quit"
+		}
+		fmt.Fprintf(b, "mirv_cmd addAtTick %d \"%s\"\n", seq.EndTick, endCmd)
+		if i+1 == len(segments) {
+			// Quit de segurança se o endCmd não disparar.
+			fmt.Fprintf(b, "mirv_cmd addAtTick %d \"quit\"\n", seq.EndTick+64*30)
+		}
+	}
+
+	parts := make([]cfgPart, len(segments))
+	var first strings.Builder
+	writeCfgSetup(&first, len(segments), s)
+	first.WriteString("// Sessao encadeada: clip + POV de cada vitima, mesma abertura do CS2.\n")
+	if len(segments) > 0 {
+		scheduleSegment(&first, 0)
+	}
+	first.WriteString("echo CS2CLIPEI_CFG_END\n")
+	fmt.Fprintf(&first, "playdemo \"%s\"\n", demo)
+	parts[0] = cfgPart{name: "cs2clipei_render.cfg", content: first.String()}
+	for i := 1; i < len(segments); i++ {
+		var b strings.Builder
+		fmt.Fprintf(&b, "// Segmento %d/%d da sessao encadeada (gerado pelo cs2-clipei).\n", i+1, len(segments))
+		fmt.Fprintf(&b, "echo CS2CLIPEI_SEG %d\n", i+1)
+		// Apaga qualquer agendamento anterior antes de agendar
+		// os comandos deste segmento: é o que impede record
+		// start/end antigos de redispararem nos ticks
+		// revisitados ao voltar no tempo.
+		b.WriteString("mirv_cmd clear\n")
+		scheduleSegment(&b, i)
+		b.WriteString("demo_resume\n")
+		parts[i] = cfgPart{name: fmt.Sprintf("cs2clipei_seg%02d.cfg", i+1), content: b.String()}
+	}
+	return parts
 }
 
 // splitCfg splits a generated cfg into chained parts of at most
@@ -800,8 +952,11 @@ type renderPlan struct {
 	// fallback), logged so a failed test shows where HLAE was
 	// told to write.
 	RecordCfgPath string
-	// Per clip, in sorted-by-start-tick order:
+	// Per segment, in recording order (clips by start tick;
+	// with POV do inimigo, each clip followed by its victim
+	// segments — see buildSessionSegments):
 	Sequences   []sequences.Sequence
+	Segments    []recordSegment
 	ClipDirs    []string
 	OutputPaths []string
 }
@@ -813,22 +968,29 @@ func prepareBatchRender(batchID, demoPath, playerName, playerSteamID string, pla
 	spec := specCommand(playerName, playerSteamID, playerEntityID)
 	segs := make([]recordSegment, len(seqs))
 	for i, seq := range seqs {
-		segs[i] = recordSegment{Seq: seq, Spec: spec}
+		segs[i] = recordSegment{Seq: seq, Spec: spec, ParentID: seq.ID}
 	}
-	return prepareSegmentsRender(batchID, demoPath, segs, nil, outputDir, mapName, playerName, cs2Exe, s)
+	return prepareSegmentsRender(batchID, demoPath, segs, nil, false, outputDir, mapName, playerName, cs2Exe, s)
 }
 
 // prepareSegmentsRender é o preparo geral: segmentos com câmera
-// própria e, quando outputPaths vem preenchido (passagem do POV
-// do inimigo), destino exato por segmento em vez do nome padrão
-// na pasta de saída. outputPaths casa com segments na ordem
-// dada; o plano devolve tudo ordenado por tick inicial.
-func prepareSegmentsRender(batchID, demoPath string, segments []recordSegment, outputPaths []string, outputDir, mapName, playerName, cs2Exe string, s Settings) (renderPlan, error) {
+// própria e, quando outputPaths vem preenchido num segmento
+// (replay do POV do inimigo), destino exato em vez do nome
+// padrão na pasta de saída. outputPaths casa com segments na
+// ordem dada. Sem chained, os segmentos são ordenados por tick
+// inicial (sessão só para frente); com chained (POV do
+// inimigo), a ordem dada é a ordem de gravação — clip, vítimas,
+// próximo clip — e cada segmento tem a própria cfg encadeada
+// (buildChainedSegmentCfgs), porque voltar no tempo
+// redispararia comandos agendados de uma cfg única.
+func prepareSegmentsRender(batchID, demoPath string, segments []recordSegment, outputPaths []string, chained bool, outputDir, mapName, playerName, cs2Exe string, s Settings) (renderPlan, error) {
 	order := make([]int, len(segments))
 	for i := range order {
 		order[i] = i
 	}
-	sort.Slice(order, func(a, b int) bool { return segments[order[a]].Seq.StartTick < segments[order[b]].Seq.StartTick })
+	if !chained {
+		sort.Slice(order, func(a, b int) bool { return segments[order[a]].Seq.StartTick < segments[order[b]].Seq.StartTick })
+	}
 	sortedSegs := make([]recordSegment, len(segments))
 	sorted := make([]sequences.Sequence, len(segments))
 	sortedOutputs := make([]string, len(segments))
@@ -872,27 +1034,35 @@ func prepareSegmentsRender(batchID, demoPath string, segments []recordSegment, o
 	if graphicsHighActive(s) {
 		_, _ = writeHighGraphicsCfg(cfgRoot, s)
 	}
-	cfg := buildSegmentsRenderCfg(demoPath, recordName, sortedSegs, s)
-	parts := splitCfg(cfg, 9000)
 	cfgPath := filepath.Join(cfgDir, "cs2clipei_render.cfg")
-	for i, part := range parts {
-		name := "cs2clipei_render.cfg"
-		if i > 0 {
-			name = fmt.Sprintf("cs2clipei_render%d.cfg", i+1)
+	if chained {
+		for _, part := range buildChainedSegmentCfgs(demoPath, recordName, sortedSegs, s) {
+			if err := os.WriteFile(filepath.Join(cfgDir, part.name), []byte(part.content), 0o644); err != nil {
+				return renderPlan{}, err
+			}
 		}
-		content := part
-		if i+1 < len(parts) {
-			content += fmt.Sprintf("exec cs2clipei_render%d\n", i+2)
-		}
-		if err := os.WriteFile(filepath.Join(cfgDir, name), []byte(content), 0o644); err != nil {
-			return renderPlan{}, err
+	} else {
+		cfg := buildSegmentsRenderCfg(demoPath, recordName, sortedSegs, s)
+		parts := splitCfg(cfg, 9000)
+		for i, part := range parts {
+			name := "cs2clipei_render.cfg"
+			if i > 0 {
+				name = fmt.Sprintf("cs2clipei_render%d.cfg", i+1)
+			}
+			content := part
+			if i+1 < len(parts) {
+				content += fmt.Sprintf("exec cs2clipei_render%d\n", i+2)
+			}
+			if err := os.WriteFile(filepath.Join(cfgDir, name), []byte(content), 0o644); err != nil {
+				return renderPlan{}, err
+			}
 		}
 	}
 	safePlayer := sanitizeFilename(playerName)
 	if safePlayer == "" {
 		safePlayer = "jogador"
 	}
-	plan := renderPlan{JobDir: jobDir, RecordDir: recordDir, CfgRoot: cfgRoot, CfgPath: cfgPath, CS2Exe: cs2Exe, RecordCfgPath: recordName, Sequences: sorted}
+	plan := renderPlan{JobDir: jobDir, RecordDir: recordDir, CfgRoot: cfgRoot, CfgPath: cfgPath, CS2Exe: cs2Exe, RecordCfgPath: recordName, Sequences: sorted, Segments: sortedSegs}
 	for i, seq := range sorted {
 		plan.ClipDirs = append(plan.ClipDirs, clipRecordDir(recordDir, i))
 		if sortedOutputs[i] != "" {
@@ -1311,21 +1481,11 @@ func (a *App) finalizeClip(ctx context.Context, job *Job, clipDir, outputPath st
 // Returns the raw-takes record dir and whether any clip failed; the
 // caller deletes the takes only after the single-video delivery is
 // validated (or immediately when no concat was requested).
-// sessionOpts distingue a sessão principal da passagem do POV
-// do inimigo (victim.go): mesma máquina de gravação, segmentos
-// com câmera na vítima e destinos temporários.
-type sessionOpts struct {
-	victimPass  bool
-	segments    []recordSegment
-	outputPaths []string
-	batchSuffix string
-}
-
+// Com o POV do inimigo ligado, a MESMA sessão grava também os
+// segmentos das vítimas (buildSessionSegments, victim.go):
+// clip, POV de cada vítima na ordem das kills, próximo clip —
+// sem segunda abertura do CS2 e sem job separado.
 func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderRequest, entry LibraryEntry) (string, bool) {
-	return a.runSession(ctx, jobs, req, entry, sessionOpts{})
-}
-
-func (a *App) runSession(ctx context.Context, jobs []*Job, req BatchRenderRequest, entry LibraryEntry, opts sessionOpts) (string, bool) {
 	st := a.setupStatus()
 	failAll := func(err error) {
 		for _, job := range jobs {
@@ -1387,7 +1547,7 @@ func (a *App) runSession(ctx context.Context, jobs []*Job, req BatchRenderReques
 			a.jobLog(jobs[0], fmt.Sprintf("Encoder %s aprovado no pre-teste.", s.Encoder))
 		}
 	}
-	batchID := jobs[0].BatchID + opts.batchSuffix
+	batchID := jobs[0].BatchID
 	// Skins (v0.6.0): reescreve uma cópia temporária da demo com o
 	// finish trocado e renderiza nela; original intacta, cópia
 	// apagada no fim da sessão. Falha = original + aviso.
@@ -1414,8 +1574,13 @@ func (a *App) runSession(ctx context.Context, jobs []*Job, req BatchRenderReques
 	}
 	var plan renderPlan
 	var err error
-	if opts.segments != nil {
-		plan, err = prepareSegmentsRender(batchID, demoPath, opts.segments, opts.outputPaths, s.OutputDir, entry.Summary.Map, req.PlayerName, st.CS2.Path, s)
+	var segments []recordSegment
+	var segmentOutputs []string
+	if s.VictimPov {
+		segments, segmentOutputs = a.buildSessionSegments(jobs, req, entry)
+	}
+	if segments != nil {
+		plan, err = prepareSegmentsRender(batchID, demoPath, segments, segmentOutputs, true, s.OutputDir, entry.Summary.Map, req.PlayerName, st.CS2.Path, s)
 	} else {
 		plan, err = prepareBatchRender(batchID, demoPath, req.PlayerName, req.PlayerSteamID, req.PlayerEntityID, req.Sequences, s.OutputDir, entry.Summary.Map, st.CS2.Path, s)
 	}
@@ -1423,16 +1588,25 @@ func (a *App) runSession(ctx context.Context, jobs []*Job, req BatchRenderReques
 		failAll(err)
 		return "", true
 	}
-	// Map sorted clip index -> job (by sequence ID).
-	jobBySeq := map[string]*Job{}
+	// Segmento -> job dono (replay da vítima pertence ao job do
+	// clip principal).
+	jobByMain := map[string]*Job{}
 	for i, job := range jobs {
-		jobBySeq[req.Sequences[i].ID] = job
+		jobByMain[req.Sequences[i].ID] = job
+	}
+	jobBySeq := map[string]*Job{}
+	for _, seg := range plan.Segments {
+		jobBySeq[seg.Seq.ID] = jobByMain[seg.ParentID]
 	}
 	totalSeconds := 0.0
 	for i, seq := range plan.Sequences {
 		job := jobBySeq[seq.ID]
 		secs := float64(seq.EndTick-seq.StartTick) / entry.Summary.TickRate
 		totalSeconds += secs
+		if plan.Segments[i].Victim {
+			a.jobLog(job, fmt.Sprintf("Segmento %d/%d da sessão: POV do inimigo %s, ticks %d–%d (%.1fs), logo depois do clip.", i+1, len(plan.Sequences), plan.Segments[i].VictimName, seq.StartTick, seq.EndTick, secs))
+			continue
+		}
 		ow, oh := outputSize(s)
 		a.jobLog(job, fmt.Sprintf("Clip %d/%d na sessão única: round %d, %.1fs, gravação %dx%d@%d (%s), vídeo final %dx%d, qualidade %s, encoder %s, HUD %s. Estimado ~%.0f MB.",
 			i+1, len(plan.Sequences), seq.Round, secs, s.Width, s.Height, s.FPS, s.DisplayMode, ow, oh, s.Quality, s.Encoder, s.HudPreset, estimateMB(s, secs)))
@@ -1458,8 +1632,14 @@ func (a *App) runSession(ctx context.Context, jobs []*Job, req BatchRenderReques
 	// ticks dos clips ANTES de abrir o CS2 (parse extra da demo).
 	// Falha aqui nunca quebra o render: segue sem overlay.
 	var inputTL *inputTimeline
-	if s.InputOverlay && !opts.victimPass {
-		tl, err := extractInputs(entry.Summary.DemoPath, req.PlayerSteamID, req.PlayerName, plan.Sequences)
+	if s.InputOverlay {
+		var mainSeqs []sequences.Sequence
+		for _, seg := range plan.Segments {
+			if !seg.Victim {
+				mainSeqs = append(mainSeqs, seg.Seq)
+			}
+		}
+		tl, err := extractInputs(entry.Summary.DemoPath, req.PlayerSteamID, req.PlayerName, mainSeqs)
 		if err != nil {
 			a.jobLog(jobs[0], "Input overlay LIGADO, mas a extração de inputs falhou ("+err.Error()+"); renderizando SEM overlay.")
 		} else {
@@ -1498,7 +1678,7 @@ func (a *App) runSession(ctx context.Context, jobs []*Job, req BatchRenderReques
 	// caminho de saída; o timelapse é gerado após finalizar os
 	// clips, junto da cópia do clip final.
 	var screenCap *screenCapture
-	if s.RecordScreenCapture && !opts.victimPass {
+	if s.RecordScreenCapture {
 		sc, err := startScreenCapture(s.OutputDir)
 		if err != nil {
 			a.jobLog(jobs[0], "Captura de tela LIGADA, mas não iniciou ("+err.Error()+"); renderizando sem captura.")
@@ -1509,7 +1689,17 @@ func (a *App) runSession(ctx context.Context, jobs []*Job, req BatchRenderReques
 		}
 	}
 	args := hlaeArgs(hookDLL, st.CS2.Path, plan.CfgRoot, s)
-	a.jobLog(jobs[0], fmt.Sprintf("Lançando CS2 via HLAE uma única vez para %d clip(s) (somente demo, -insecure)…", len(plan.Sequences)))
+	victimSegs := 0
+	for _, seg := range plan.Segments {
+		if seg.Victim {
+			victimSegs++
+		}
+	}
+	if victimSegs > 0 {
+		a.jobLog(jobs[0], fmt.Sprintf("Lançando CS2 via HLAE uma única vez para %d segmento(s): %d clip(s) + %d POV(s) do inimigo logo depois de cada clip, na mesma sessão (somente demo, -insecure)…", len(plan.Sequences), len(plan.Sequences)-victimSegs, victimSegs))
+	} else {
+		a.jobLog(jobs[0], fmt.Sprintf("Lançando CS2 via HLAE uma única vez para %d clip(s) (somente demo, -insecure)…", len(plan.Sequences)))
+	}
 	// The HLAE loader normally exits right after injecting, but run
 	// it async anyway: monitoring/watchdogs must not depend on the
 	// loader returning (a blocking CombinedOutput meant that if the
@@ -1722,12 +1912,16 @@ func (a *App) runSession(ctx context.Context, jobs []*Job, req BatchRenderReques
 		screenCap.stop()
 	}
 
-	// Finalize each clip; failures are per-clip, finished ones kept.
+	// Finalize each segment; failures are per segment, finished
+	// ones kept. Replay de vítima que falha nunca perde o clip
+	// principal nem marca o job como erro.
+	segOK := make([]bool, len(plan.Sequences))
 	for i, seq := range plan.Sequences {
+		seg := plan.Segments[i]
 		job := jobBySeq[seq.ID]
 		a.setJobStatus(job, "encoding", 70)
 		overlayList := ""
-		if inputTL != nil {
+		if inputTL != nil && !seg.Victim {
 			list, states, err := prepareOverlay(inputTL, seq, entry.Summary.TickRate, s, filepath.Join(plan.JobDir, fmt.Sprintf("overlay-clip%02d", i+1)))
 			if err != nil {
 				a.jobLog(job, "Input overlay: falha ao gerar o overlay deste clip ("+err.Error()+"); finalizando SEM overlay.")
@@ -1737,6 +1931,11 @@ func (a *App) runSession(ctx context.Context, jobs []*Job, req BatchRenderReques
 			}
 		}
 		if err := a.finalizeClip(ctx, job, plan.ClipDirs[i], plan.OutputPaths[i], s, overlayList); err != nil {
+			if seg.Victim {
+				a.jobLog(job, fmt.Sprintf("POV do inimigo: replay de %s não finalizou (%s); clip principal mantido sem esse replay.", seg.VictimName, err.Error()))
+				a.writeJobLog(job)
+				continue
+			}
 			if watchdogErr != nil {
 				job.Error = watchdogErr.Error()
 			} else {
@@ -1748,23 +1947,54 @@ func (a *App) runSession(ctx context.Context, jobs []*Job, req BatchRenderReques
 			a.jobLog(job, "Erro: "+job.Error)
 			a.setJobStatus(job, "error", job.Progress)
 		} else {
-			if opts.victimPass {
-				a.setJobStatus(job, "done", 100)
-				a.writeJobLog(job)
+			segOK[i] = true
+		}
+		a.writeJobLog(job)
+	}
+	// Emenda os replays das vítimas (todas, na ordem das kills)
+	// no fim de cada clip principal e só então fecha o job:
+	// metadado com a duração final e edição automática sobre o
+	// clip já com os POVs do inimigo.
+	for i, seg := range plan.Segments {
+		if seg.Victim || !segOK[i] {
+			continue
+		}
+		seq := seg.Seq
+		job := jobBySeq[seq.ID]
+		job.Output = plan.OutputPaths[i]
+		joined := 0
+		for j, vseg := range plan.Segments {
+			if !vseg.Victim || vseg.ParentID != seq.ID || !segOK[j] {
 				continue
 			}
-			// Metadado de kills (v0.26.0): sidecar ao lado do MP4
-			// para a compilação fragmovie sincronizar a kill com
-			// a batida. Falha só avisa, nunca derruba o render.
-			if err := writeClipMeta(plan.OutputPaths[i],
-				buildClipMeta(entry, seq, req.PlayerSteamID, req.PlayerName)); err != nil {
-				a.jobLog(job, "Metadado de kills não gravado ("+err.Error()+"); a compilação fragmovie usará âncora aproximada neste clip.")
+			if err := a.joinVictimPov(ctx, job, plan.OutputPaths[i], plan.OutputPaths[j], s); err != nil {
+				a.jobLog(job, fmt.Sprintf("POV do inimigo: não consegui emendar o replay de %s (%s); clip mantido sem esse replay, arquivo guardado em %s", vseg.VictimName, err.Error(), plan.OutputPaths[j]))
+				continue
 			}
-			// Edição automática (v0.14.0): pós-produção sobre o clip
-			// pronto, arquivo adicional; falha só avisa no log.
-			a.applyEdit(ctx, job, plan.OutputPaths[i], seq, entry, req.PlayerSteamID, req.PlayerName, s)
-			a.setJobStatus(job, "done", 100)
+			_ = os.Remove(plan.OutputPaths[j])
+			joined++
+			a.jobLog(job, fmt.Sprintf("POV do inimigo emendado no clip: replay de %s com transição whip de %.1fs, sem tela preta.", vseg.VictimName, victimTransitionSeconds))
 		}
+		if joined > 0 {
+			a.jobLog(job, fmt.Sprintf("POV do inimigo: %d replay(s) de vítima emendado(s) neste clip, na ordem das kills.", joined))
+		}
+		// Metadado de kills (v0.26.0): sidecar ao lado do MP4
+		// para a compilação fragmovie sincronizar a kill com
+		// a batida. Falha só avisa, nunca derruba o render. A
+		// duração é a final (com os replays); as âncoras de
+		// kill não mudam, os replays entram depois do fim do
+		// clip principal.
+		meta := buildClipMeta(entry, seq, req.PlayerSteamID, req.PlayerName)
+		if info, err := probeMedia(ctx, plan.OutputPaths[i]); err == nil && info.duration > 0 {
+			meta.Duration = info.duration
+		}
+		if err := writeClipMeta(plan.OutputPaths[i], meta); err != nil {
+			a.jobLog(job, "Metadado de kills não gravado ("+err.Error()+"); a compilação fragmovie usará âncora aproximada neste clip.")
+		}
+		// Edição automática (v0.14.0): pós-produção sobre o clip
+		// pronto, arquivo adicional; falha só avisa no log.
+		a.applyEdit(ctx, job, plan.OutputPaths[i], seq, entry, req.PlayerSteamID, req.PlayerName, s)
+		a.setJobStatus(job, "done", 100)
 		a.writeJobLog(job)
 	}
 	// Captura de tela: timelapse + cópia do primeiro clip que
@@ -1772,20 +2002,13 @@ func (a *App) runSession(ctx context.Context, jobs []*Job, req BatchRenderReques
 	if screenCap != nil {
 		clipFinal := ""
 		for i, seq := range plan.Sequences {
-			if jobBySeq[seq.ID].Status == "done" {
+			if !plan.Segments[i].Victim && jobBySeq[seq.ID].Status == "done" {
 				clipFinal = plan.OutputPaths[i]
 				break
 			}
 		}
 		a.finishScreenCapture(ctx, jobs[0], screenCap, clipFinal)
 		a.writeJobLog(jobs[0])
-	}
-	// POV do inimigo (v0.38.0): com o toggle ligado, segunda
-	// passagem automática só com os replays das vítimas,
-	// emendados nos clips prontos. Falha aqui nunca marca o
-	// batch como falho nem perde clip principal.
-	if s.VictimPov && !opts.victimPass && ctx.Err() == nil {
-		a.runVictimPass(ctx, jobs, req, entry, plan, s)
 	}
 	// The raw takes are NOT deleted here: when any clip failed they
 	// are the primary evidence of what HLAE wrote, and even on success

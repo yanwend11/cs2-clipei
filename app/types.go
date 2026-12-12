@@ -113,12 +113,13 @@ type Settings struct {
 	// jogador no áudio gravado). Invertido para o padrão (campo
 	// ausente em settings antigos) ser voz do time ligada.
 	MirvPovVoiceOff bool `json:"mirvPovVoiceOff"`
-	// VictimPov (v0.38.0): depois de cada clip, emenda um replay
-	// curto do POV da vítima da última kill do clip (2,5 s antes
-	// da morte + 1 s depois), gravado numa segunda passagem
-	// automática do CS2 na mesma renderização. Desligado por
-	// padrão; falha no POV do inimigo nunca perde o clip
-	// principal. Ver victim.go.
+	// VictimPov (v0.38.0, refeito na v0.39.0): depois de cada
+	// clip, emenda um replay curto do POV de CADA vítima do
+	// clip, na ordem das kills (2,5 s antes da morte + 1 s
+	// depois), gravado na MESMA sessão do CS2 — o plano já
+	// inclui os segmentos das vítimas logo depois do clip,
+	// sem reabrir o jogo. Desligado por padrão; falha no POV
+	// do inimigo nunca perde o clip principal. Ver victim.go.
 	VictimPov bool `json:"victimPov"`
 	// Efeitos visuais (v0.4.0), tudo desligado/padrão por default:
 	// campo vazio/zero = comando nenhum, cfg e encode idênticos.

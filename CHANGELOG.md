@@ -5,6 +5,26 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.39.0] - 2026-12-12
+
+### Corrigido
+
+- **POV do inimigo refeito do jeito certo** (correção do Yan à
+  v0.38.0): nada de segunda passagem — o CS2 abre **uma vez só**
+  e o plano da sessão já inclui, logo depois de cada clip, os
+  segmentos de POV das vítimas com os ticks certos, trocando a
+  câmera para quem morreu na sequência e voltando no tempo da
+  demo entre segmentos. Cada segmento tem a própria cfg
+  encadeada (`mirv_cmd clear` + `exec` do próximo momento),
+  para nenhum comando agendado antigo redisparar nos ticks
+  revisitados. E em multi-kill agora entra o POV de **todas as
+  vítimas, na ordem das kills** — não só a última. Na demo de
+  referência: 26 clips, 32 replays de vítima (7 clips
+  multi-kill), 58 segmentos numa sessão; o clip de suicídio
+  segue sem replay, com o motivo no log. Replay que falhar
+  nunca perde o clip principal. O botão continua desligado por
+  padrão em Configurações → Vídeo e HUD.
+
 ## [0.38.0] - 2026-12-12
 
 ### Adicionado

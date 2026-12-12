@@ -1,36 +1,38 @@
 package main
 
-// POV do inimigo após a kill (v0.38.0), ideia do Yan: ao gravar
-// um clip dele matando um adversário, registrar logo depois o
-// POV de quem morreu — replay curto do ponto de vista da vítima
-// em volta da morte, emendado no fim do clip com transição whip
-// curta. Botão em Configurações → Vídeo e HUD, desligado por
-// padrão, porque nem todo vídeo ele quer assim.
+// POV do inimigo após a kill (v0.38.0, refeito na v0.39.0 a
+// pedido do Yan), ideia dele: ao gravar um clip dele matando
+// adversários, registrar logo depois o POV de quem morreu —
+// replay curto do ponto de vista de CADA vítima, emendado no
+// fim do clip com transição whip curta. Botão em Configurações
+// → Vídeo e HUD, desligado por padrão, porque nem todo vídeo
+// ele quer assim.
 //
-// Como grava: o replay da vítima acontece nos MESMOS ticks do
-// clip principal (a morte está dentro da janela), só muda a
-// câmera — impossível na mesma passagem para frente da demo.
-// Voltar no tempo dentro da sessão (demo_gototick para trás)
-// re-dispararia os mirv_cmd já agendados nos ticks revisitados
-// (record start/end do clip principal) e não há prova no PC real
-// de que exec de cfg no meio da demo + mirv_cmd clear sobreviva
-// ao seek. Então o app faz uma SEGUNDA passagem automática do
-// CS2, só com as janelas das vítimas (3,5 s por clip), reusando
-// exatamente o pipeline provado da sessão principal — o usuário
-// não clica nada, só vê o jogo abrir de novo por instantes.
-// Custo: uma abertura extra do CS2 por renderização (~30–60 s)
-// + ~3,5 s de demo gravados por clip (frame a frame, na
-// velocidade do encoder) + um re-encode curto da junção.
+// Como grava (v0.39.0): UMA sessão só do CS2. O plano da sessão
+// já nasce com os segmentos na ordem certa — clip do jogador,
+// depois o POV de cada vítima na ordem das kills, depois o
+// próximo clip — passando os ticks de cada momento e trocando a
+// câmera para a vítima logo depois do clip, sem fechar/reabrir
+// o jogo e sem job separado na fila. Como o replay da vítima
+// acontece em ticks que o clip principal já passou (a morte
+// está dentro da janela), a sessão volta no tempo entre
+// segmentos (demo_gototick para trás). Para nenhum comando
+// agendado antigo redisparar nos ticks revisitados, cada
+// segmento tem a própria cfg encadeada: no fim de um segmento o
+// cfg faz record end, demo_pause, demo_gototick para o próximo
+// momento e exec da cfg do próximo segmento, que começa com
+// mirv_cmd clear (apaga qualquer agendamento anterior) e só
+// então agenda os comandos daquele segmento. Ver
+// buildChainedSegmentCfgs em render.go.
 //
-// Qual vítima: a da ÚLTIMA kill do clip (a que fecha a jogada).
-// Multi-kill não vira um replay por vítima — o clip continua
-// sendo a jogada, o POV do inimigo é o fecho. Suicídio/world
+// Multi-kill: POV de TODAS as vítimas, na ordem das kills —
+// não só a última (correção do Yan à v0.38.0). Suicídio/world
 // (atacante não é o jogador, ou vítima é o próprio jogador),
-// vítima fora da lista de jogadores da demo e clip sem kill do
-// jogador: sem replay, com o motivo no log — o clip principal
-// sai normal. Falha em qualquer etapa do POV do inimigo também
-// nunca perde o clip principal: ele fica como estava e o log
-// explica.
+// vítima fora da lista de jogadores da demo e vítima sem
+// entityId: aquela kill fica sem replay, com o motivo no log,
+// e as outras seguem. Falha em qualquer etapa do POV do
+// inimigo também nunca perde o clip principal: ele fica como
+// estava e o log explica.
 
 import (
 	"context"
@@ -38,8 +40,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
-	"time"
 
 	"github.com/yanwend11/cs2-clipei/core/sequences"
 )
@@ -52,10 +54,11 @@ const (
 	victimTransitionSeconds = 0.3
 )
 
-// victimPlan é o replay planejado de um clip: quem morreu, em
+// victimPlan é o replay planejado de uma kill: quem morreu, em
 // que tick, e a janela a gravar com a câmera nela.
 type victimPlan struct {
 	SeqID     string // clip principal ao qual o replay pertence
+	Index     int    // 1-based, na ordem das kills do clip
 	Victim    Player
 	KillTick  int
 	Weapon    string
@@ -64,12 +67,12 @@ type victimPlan struct {
 	EndTick   int
 }
 
-// sequence devolve a janela como Sequence gravável (ID próprio,
-// para a pasta de take e o arquivo temporário não colidirem com
-// o clip principal).
+// sequence devolve a janela como Sequence gravável (ID próprio
+// por vítima, para a pasta de take e o arquivo temporário não
+// colidirem com o clip principal nem entre vítimas).
 func (v victimPlan) sequence(round int) sequences.Sequence {
 	return sequences.Sequence{
-		ID:        v.SeqID + "-vitima",
+		ID:        fmt.Sprintf("%s-vitima%d", v.SeqID, v.Index),
 		Type:      "victim-pov",
 		Round:     round,
 		StartTick: v.StartTick,
@@ -79,22 +82,24 @@ func (v victimPlan) sequence(round int) sequences.Sequence {
 	}
 }
 
-// planVictim escolhe a vítima e a janela do replay de um clip.
-// ok=false com o motivo quando não há replay possível.
-func planVictim(entry LibraryEntry, seq sequences.Sequence, playerSteamID string) (victimPlan, string) {
+// planVictims planeja o replay de TODAS as kills do jogador
+// dentro da janela do clip, na ordem das kills. Kills sem
+// replay possível voltam em reasons (uma linha por kill
+// pulada); as outras seguem normalmente.
+func planVictims(entry LibraryEntry, seq sequences.Sequence, playerSteamID string) (plans []victimPlan, reasons []string) {
 	tr := entry.Summary.TickRate
 	if tr <= 0 {
-		return victimPlan{}, "demo sem tickrate; reimporte a demo"
+		return nil, []string{"demo sem tickrate; reimporte a demo"}
 	}
-	// Última kill DO jogador dentro da janela do clip. Os Events
-	// da sequência são os ticks das kills incluídas; conferir
+	// Kills DO jogador dentro da janela do clip. Os Events da
+	// sequência são os ticks das kills incluídas; conferir
 	// atacante/vítima na lista de kills descarta suicídio/world
 	// e kill de outro jogador que tenha caído na janela.
 	eventTicks := map[int]bool{}
 	for _, t := range seq.Events {
 		eventTicks[t] = true
 	}
-	var kill *Kill
+	var kills []*Kill
 	for i := range entry.Summary.Kills {
 		k := &entry.Summary.Kills[i]
 		if k.AttackerSteamID != playerSteamID || k.VictimSteamID == "" || k.VictimSteamID == playerSteamID {
@@ -106,62 +111,115 @@ func planVictim(entry LibraryEntry, seq sequences.Sequence, playerSteamID string
 		if len(eventTicks) > 0 && !eventTicks[k.Tick] {
 			continue
 		}
-		if kill == nil || k.Tick > kill.Tick {
-			kill = k
+		kills = append(kills, k)
+	}
+	sort.Slice(kills, func(i, j int) bool { return kills[i].Tick < kills[j].Tick })
+	if len(kills) == 0 {
+		return nil, []string{"clip sem kill do jogador (suicídio/world ou janela sem kill); sem POV do inimigo"}
+	}
+	for _, kill := range kills {
+		var victim *Player
+		for i := range entry.Summary.Players {
+			if entry.Summary.Players[i].SteamID == kill.VictimSteamID {
+				victim = &entry.Summary.Players[i]
+				break
+			}
 		}
-	}
-	if kill == nil {
-		return victimPlan{}, "clip sem kill do jogador (suicídio/world ou janela sem kill); sem POV do inimigo"
-	}
-	var victim *Player
-	for i := range entry.Summary.Players {
-		if entry.Summary.Players[i].SteamID == kill.VictimSteamID {
-			victim = &entry.Summary.Players[i]
-			break
-		}
-	}
-	if victim == nil {
-		return victimPlan{}, "vítima não está na lista de jogadores da demo; sem POV do inimigo"
-	}
-	if victim.EntityID <= 0 {
-		return victimPlan{}, fmt.Sprintf("vítima %s sem entityId na demo; reimporte a demo para travar a câmera nela", victim.Name)
-	}
-	start := kill.Tick - int(math.Round(victimPreSeconds*tr))
-	end := kill.Tick + int(math.Round(victimPostSeconds*tr))
-	// Bordas do round: antes do round começar a vítima pode nem
-	// estar viva/posicionada (freeze do round anterior), e
-	// depois do fim do round a câmera de espectador pode pular
-	// para outro jogador. Recorta nas bordas, mas garante um
-	// mínimo de morte visível mesmo se a kill fecha o round.
-	for _, r := range entry.Summary.Rounds {
-		if r.Number != kill.Round {
+		if victim == nil {
+			reasons = append(reasons, fmt.Sprintf("vítima do tick %d não está na lista de jogadores da demo; kill sem replay", kill.Tick))
 			continue
 		}
-		if start < r.StartTick {
-			start = r.StartTick
+		if victim.EntityID <= 0 {
+			reasons = append(reasons, fmt.Sprintf("vítima %s sem entityId na demo; reimporte a demo para travar a câmera nela (kill do tick %d sem replay)", victim.Name, kill.Tick))
+			continue
 		}
-		if r.EndTick > kill.Tick && end > r.EndTick {
-			end = r.EndTick
+		start := kill.Tick - int(math.Round(victimPreSeconds*tr))
+		end := kill.Tick + int(math.Round(victimPostSeconds*tr))
+		// Bordas do round: antes do round começar a vítima pode
+		// nem estar viva/posicionada (freeze do round anterior),
+		// e depois do fim do round a câmera de espectador pode
+		// pular para outro jogador. Recorta nas bordas, mas
+		// garante um mínimo de morte visível mesmo se a kill
+		// fecha o round.
+		for _, r := range entry.Summary.Rounds {
+			if r.Number != kill.Round {
+				continue
+			}
+			if start < r.StartTick {
+				start = r.StartTick
+			}
+			if r.EndTick > kill.Tick && end > r.EndTick {
+				end = r.EndTick
+			}
+			break
 		}
-		break
+		if end < kill.Tick+int(math.Round(0.4*tr)) {
+			end = kill.Tick + int(math.Round(0.4*tr))
+		}
+		if start > kill.Tick-int(math.Round(0.5*tr)) {
+			start = kill.Tick - int(math.Round(0.5*tr))
+		}
+		if start < 0 {
+			start = 0
+		}
+		if end <= start {
+			reasons = append(reasons, fmt.Sprintf("janela do replay inválida nos ticks da demo (kill do tick %d); sem replay dessa kill", kill.Tick))
+			continue
+		}
+		plans = append(plans, victimPlan{
+			SeqID: seq.ID, Index: len(plans) + 1, Victim: *victim, KillTick: kill.Tick,
+			Weapon: kill.Weapon, Headshot: kill.Headshot,
+			StartTick: start, EndTick: end,
+		})
 	}
-	if end < kill.Tick+int(math.Round(0.4*tr)) {
-		end = kill.Tick + int(math.Round(0.4*tr))
+	return plans, reasons
+}
+
+// buildSessionSegments monta o plano de UMA sessão com o POV
+// do inimigo ligado: clips principais em ordem cronológica e,
+// logo depois de cada clip, um segmento de POV por vítima na
+// ordem das kills. Devolve nil quando nenhum clip tem vítima
+// gravável (a sessão segue pelo caminho normal, sem encadear).
+// outputPaths casa com segments: "" no clip principal (nome
+// padrão na pasta de saída), temporário no replay da vítima.
+func (a *App) buildSessionSegments(jobs []*Job, req BatchRenderRequest, entry LibraryEntry) ([]recordSegment, []string) {
+	jobBySeq := map[string]*Job{}
+	for i, job := range jobs {
+		jobBySeq[req.Sequences[i].ID] = job
 	}
-	if start > kill.Tick-int(math.Round(0.5*tr)) {
-		start = kill.Tick - int(math.Round(0.5*tr))
+	mains := append([]sequences.Sequence{}, req.Sequences...)
+	sort.Slice(mains, func(i, j int) bool { return mains[i].StartTick < mains[j].StartTick })
+	spec := specCommand(req.PlayerName, req.PlayerSteamID, req.PlayerEntityID)
+	var segments []recordSegment
+	var outputPaths []string
+	victims := 0
+	for _, seq := range mains {
+		job := jobBySeq[seq.ID]
+		segments = append(segments, recordSegment{Seq: seq, Spec: spec, ParentID: seq.ID})
+		outputPaths = append(outputPaths, "")
+		plans, reasons := planVictims(entry, seq, req.PlayerSteamID)
+		for _, why := range reasons {
+			a.jobLog(job, "POV do inimigo: "+why+".")
+		}
+		for _, vp := range plans {
+			vseq := vp.sequence(seq.Round)
+			segments = append(segments, recordSegment{
+				Seq: vseq, Spec: specCommand(vp.Victim.Name, vp.Victim.SteamID, vp.Victim.EntityID),
+				Victim: true, ParentID: seq.ID, VictimName: vp.Victim.Name, KillTick: vp.KillTick,
+			})
+			outputPaths = append(outputPaths, victimTempPath(job.ID, vseq.ID))
+			victims++
+			a.jobLog(job, fmt.Sprintf("POV do inimigo %d/%d deste clip: replay de %s (%s%s, kill no tick %d), janela %d–%d, gravado logo depois do clip na mesma sessão.", vp.Index, len(plans), vp.Victim.Name, vp.Weapon, map[bool]string{true: " headshot", false: ""}[vp.Headshot], vp.KillTick, vp.StartTick, vp.EndTick))
+		}
+		if len(plans) > 0 {
+			a.jobLog(job, fmt.Sprintf("POV do inimigo LIGADO: %d replay(s) de vítima neste clip (todas as kills, na ordem), cada um ~%.1fs (%.1fs antes da morte + %.1fs depois, câmera na vítima), emendados no fim do clip com whip de %.1fs.", len(plans), victimPreSeconds+victimPostSeconds, victimPreSeconds, victimPostSeconds, victimTransitionSeconds))
+		}
 	}
-	if start < 0 {
-		start = 0
+	if victims == 0 {
+		return nil, nil
 	}
-	if end <= start {
-		return victimPlan{}, "janela do replay inválida nos ticks da demo; sem POV do inimigo"
-	}
-	return victimPlan{
-		SeqID: seq.ID, Victim: *victim, KillTick: kill.Tick,
-		Weapon: kill.Weapon, Headshot: kill.Headshot,
-		StartTick: start, EndTick: end,
-	}, ""
+	a.jobLog(jobs[0], fmt.Sprintf("POV do inimigo LIGADO: sessão ÚNICA do CS2 com %d segmento(s) — cada clip seguido do POV de cada vítima na ordem das kills, trocando a câmera logo depois do clip e voltando no tempo da demo entre segmentos. Sem fechar/reabrir o jogo e sem job separado.", len(segments)))
+	return segments, outputPaths
 }
 
 // victimJoinArgs emenda o replay da vítima no fim do clip
@@ -221,103 +279,4 @@ func (a *App) joinVictimPov(ctx context.Context, job *Job, mainPath, victimPath 
 // do job, nunca a pasta de saída (não é entrega, é ingrediente).
 func victimTempPath(jobID, seqID string) string {
 	return filepath.Join(dataDir(), "jobs", jobID, "vitima-"+sanitizeFilename(seqID)+".mp4")
-}
-
-// runVictimPass grava os replays das vítimas numa segunda
-// passagem automática do CS2 e emenda cada um no seu clip.
-// Nunca falha o batch: clip sem replay possível ou replay que
-// não gravou/juntou fica como estava, com o motivo no log.
-func (a *App) runVictimPass(ctx context.Context, jobs []*Job, req BatchRenderRequest, entry LibraryEntry, plan renderPlan, s Settings) {
-	type target struct {
-		job    *Job
-		seq    sequences.Sequence
-		output string
-		plan   victimPlan
-	}
-	var targets []target
-	seqByID := map[string]sequences.Sequence{}
-	for _, seq := range plan.Sequences {
-		seqByID[seq.ID] = seq
-	}
-	for i, job := range jobs {
-		if job.Status != "done" || job.Output == "" {
-			continue
-		}
-		seq := seqByID[req.Sequences[i].ID]
-		vp, why := planVictim(entry, seq, req.PlayerSteamID)
-		if why != "" {
-			a.jobLog(job, "POV do inimigo: "+why+".")
-			continue
-		}
-		targets = append(targets, target{job: job, seq: seq, output: job.Output, plan: vp})
-	}
-	if len(targets) == 0 {
-		return
-	}
-	// A sessão principal acabou de fechar o CS2; espera o
-	// processo sumir de verdade antes de abrir de novo (a
-	// passagem recusa lançar com CS2 já aberto).
-	for waited := 0; len(cs2PIDs()) > 0 && waited < 20; waited++ {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(time.Second):
-		}
-	}
-	secs := 0.0
-	if entry.Summary.TickRate > 0 {
-		secs = float64(targets[0].plan.EndTick-targets[0].plan.StartTick) / entry.Summary.TickRate
-	}
-	a.jobLog(jobs[0], fmt.Sprintf("POV do inimigo LIGADO: abrindo o CS2 de novo só para gravar o replay de quem morreu (%d clip(s), ~%.1fs cada: %.1fs antes da morte + %.1fs depois, câmera na vítima). É uma abertura extra do jogo por renderização; os clips principais já estão prontos e não se perdem se esta passagem falhar.", len(targets), secs, victimPreSeconds, victimPostSeconds))
-
-	segments := make([]recordSegment, len(targets))
-	outputPaths := make([]string, len(targets))
-	dummyJobs := make([]*Job, len(targets))
-	victimSeqs := make([]sequences.Sequence, len(targets))
-	for i, t := range targets {
-		vseq := t.plan.sequence(t.seq.Round)
-		victimSeqs[i] = vseq
-		segments[i] = recordSegment{Seq: vseq, Spec: specCommand(t.plan.Victim.Name, t.plan.Victim.SteamID, t.plan.Victim.EntityID)}
-		outputPaths[i] = victimTempPath(t.job.ID, t.seq.ID)
-		dummyJobs[i] = &Job{
-			ID: t.job.ID + "-vitima", BatchID: t.job.BatchID,
-			Title:  fmt.Sprintf("POV do inimigo · %s", t.plan.Victim.Name),
-			Status: "recording", Logs: []string{},
-			Index: i + 1, Total: len(targets),
-		}
-		a.jobLog(t.job, fmt.Sprintf("POV do inimigo: replay de %s (última kill do clip, %s%s, tick %d), janela %d–%d.", t.plan.Victim.Name, t.plan.Weapon, map[bool]string{true: " headshot", false: ""}[t.plan.Headshot], t.plan.KillTick, t.plan.StartTick, t.plan.EndTick))
-	}
-	victimReq := req
-	victimReq.Sequences = victimSeqs
-	recordDir, victimFailed := a.runSession(ctx, dummyJobs, victimReq, entry, sessionOpts{
-		victimPass: true, segments: segments, outputPaths: outputPaths, batchSuffix: "-vitima",
-	})
-	joined := 0
-	for i, t := range targets {
-		dj := dummyJobs[i]
-		if dj.Status != "done" || dj.Output == "" {
-			a.jobLog(t.job, "POV do inimigo: replay não gravou ("+dj.Error+"); clip principal mantido sem o replay.")
-			continue
-		}
-		if err := a.joinVictimPov(ctx, t.job, t.output, dj.Output, s); err != nil {
-			a.jobLog(t.job, "POV do inimigo: não consegui emendar o replay ("+err.Error()+"); clip principal mantido, replay guardado em "+dj.Output)
-			continue
-		}
-		_ = os.Remove(dj.Output)
-		joined++
-		// Metadado com a duração nova (âncoras de kill não mudam:
-		// o replay entra depois do fim do clip principal).
-		meta := buildClipMeta(entry, t.seq, req.PlayerSteamID, req.PlayerName)
-		if info, err := probeMedia(ctx, t.output); err == nil && info.duration > 0 {
-			meta.Duration = info.duration
-		}
-		_ = writeClipMeta(t.output, meta)
-		a.jobLog(t.job, fmt.Sprintf("POV do inimigo emendado no clip: replay de %s com transição whip de %.1fs, sem tela preta.", t.plan.Victim.Name, victimTransitionSeconds))
-		a.writeJobLog(t.job)
-	}
-	if recordDir != "" && !victimFailed && joined == len(targets) {
-		_ = os.RemoveAll(recordDir)
-	} else if recordDir != "" {
-		a.jobLog(jobs[0], "POV do inimigo: takes do replay mantidos para diagnóstico: "+recordDir)
-	}
 }

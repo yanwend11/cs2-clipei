@@ -2231,7 +2231,7 @@ export default function App() {
                       <ToggleRow on={s.victimPov} onChange={(v) => setSettings({ victimPov: v })}>
                         POV do inimigo após a kill</ToggleRow>
                     </CfgRow>
-                    <p className="cfg-caption">Replay curto de quem morreu no fim de cada clip — o jogo abre uma vez a mais para gravar.</p>
+                    <p className="cfg-caption">Replay curto de cada vítima no fim do clip, na ordem das kills — gravado na mesma sessão, sem reabrir o jogo.</p>
                   </CfgCard>
                 </div>
               </div>
