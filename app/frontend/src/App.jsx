@@ -2227,6 +2227,11 @@ export default function App() {
                         POV real (mirv_pov)</ToggleRow>
                       <span className="cfg-expchip">experimental</span>
                     </CfgRow>
+                    <CfgRow>
+                      <ToggleRow on={s.victimPov} onChange={(v) => setSettings({ victimPov: v })}>
+                        POV do inimigo após a kill</ToggleRow>
+                    </CfgRow>
+                    <p className="cfg-caption">Replay curto de quem morreu no fim de cada clip — o jogo abre uma vez a mais para gravar.</p>
                   </CfgCard>
                 </div>
               </div>

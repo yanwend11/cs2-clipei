@@ -341,10 +341,33 @@ func cleanRecordName(name string) string {
 //   - After the last clip: record end, unlock spec, quit. A safety
 //     quit is scheduled 30s of demo time later; the Go watchdog also
 //     applies. Echo markers land in console.log for diagnosis.
+//
+// recordSegment é uma janela gravável com a própria câmera
+// (comando spec): a sessão principal usa o jogador em todos os
+// segmentos; a passagem do POV do inimigo (victim.go) usa a
+// vítima de cada clip.
+type recordSegment struct {
+	Seq  sequences.Sequence
+	Spec string
+}
+
 func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntityID int, recordName string, seqs []sequences.Sequence, s Settings) string {
+	spec := specCommand(playerName, playerSteamID, playerEntityID)
+	segs := make([]recordSegment, len(seqs))
+	for i, seq := range seqs {
+		segs[i] = recordSegment{Seq: seq, Spec: spec}
+	}
+	return buildSegmentsRenderCfg(demoPath, recordName, segs, s)
+}
+
+func buildSegmentsRenderCfg(demoPath, recordName string, segments []recordSegment, s Settings) string {
 	demo := strings.ReplaceAll(cfgQuote(demoPath), `\`, "/")
-	sorted := append([]sequences.Sequence{}, seqs...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].StartTick < sorted[j].StartTick })
+	sortedSegs := append([]recordSegment{}, segments...)
+	sort.Slice(sortedSegs, func(i, j int) bool { return sortedSegs[i].Seq.StartTick < sortedSegs[j].Seq.StartTick })
+	sorted := make([]sequences.Sequence, len(sortedSegs))
+	for i, sg := range sortedSegs {
+		sorted[i] = sg.Seq
+	}
 
 	// Regression (v0.1.0-v0.1.1, batch never loaded the demo): the
 	// expanded HUD chain was repeated inline in every mirv_cmd line,
@@ -371,7 +394,6 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 	// HUD/spec command can never swallow it.
 	var b strings.Builder
 	hud := hudCommands(s)
-	spec := specCommand(playerName, playerSteamID, playerEntityID)
 	scheduleCmds := func(tick int, cmds []string) {
 		chunk := []string{}
 		chunkLen := 0
@@ -391,7 +413,7 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 		}
 		flush()
 	}
-	prepareAt := func(tick int, nameCmd string) {
+	prepareAt := func(tick int, nameCmd, spec string) {
 		scheduleCmds(tick, append(append([]string{}, hud...), spec))
 		if nameCmd != "" {
 			fmt.Fprintf(&b, "mirv_cmd addAtTick %d \"%s\"\n", tick, nameCmd)
@@ -480,7 +502,7 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 		// collection. cleanRecordName guarantees the invariant.
 		nameCmd := "mirv_streams record name " + cleanRecordName(recordName) + fmt.Sprintf("/clip%02d", i+1)
 		if i == 0 {
-			prepareAt(64, "")
+			prepareAt(64, "", sortedSegs[0].Spec)
 			fmt.Fprintf(&b, "mirv_cmd addAtTick 64 \"demo_gototick %d; demo_resume\"\n", seekTick)
 		}
 		// Spec+HUD repeats between seek/previous end and record start.
@@ -490,7 +512,7 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 		}
 		for _, t := range []int{low + 32, seq.StartTick - 2} {
 			if t > low && t < seq.StartTick {
-				prepareAt(t, nameCmd)
+				prepareAt(t, nameCmd, sortedSegs[i].Spec)
 				// mirv_pov: liga uma única vez, depois do primeiro
 				// spec lock pós-seek e antes do primeiro record
 				// start (o fork exige primeira pessoa no jogador
@@ -788,8 +810,35 @@ type renderPlan struct {
 // and returns per-clip record/output paths (sorted by start tick; the
 // caller maps jobs to clips by sequence ID).
 func prepareBatchRender(batchID, demoPath, playerName, playerSteamID string, playerEntityID int, seqs []sequences.Sequence, outputDir, mapName, cs2Exe string, s Settings) (renderPlan, error) {
-	sorted := append([]sequences.Sequence{}, seqs...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].StartTick < sorted[j].StartTick })
+	spec := specCommand(playerName, playerSteamID, playerEntityID)
+	segs := make([]recordSegment, len(seqs))
+	for i, seq := range seqs {
+		segs[i] = recordSegment{Seq: seq, Spec: spec}
+	}
+	return prepareSegmentsRender(batchID, demoPath, segs, nil, outputDir, mapName, playerName, cs2Exe, s)
+}
+
+// prepareSegmentsRender é o preparo geral: segmentos com câmera
+// própria e, quando outputPaths vem preenchido (passagem do POV
+// do inimigo), destino exato por segmento em vez do nome padrão
+// na pasta de saída. outputPaths casa com segments na ordem
+// dada; o plano devolve tudo ordenado por tick inicial.
+func prepareSegmentsRender(batchID, demoPath string, segments []recordSegment, outputPaths []string, outputDir, mapName, playerName, cs2Exe string, s Settings) (renderPlan, error) {
+	order := make([]int, len(segments))
+	for i := range order {
+		order[i] = i
+	}
+	sort.Slice(order, func(a, b int) bool { return segments[order[a]].Seq.StartTick < segments[order[b]].Seq.StartTick })
+	sortedSegs := make([]recordSegment, len(segments))
+	sorted := make([]sequences.Sequence, len(segments))
+	sortedOutputs := make([]string, len(segments))
+	for pos, idx := range order {
+		sortedSegs[pos] = segments[idx]
+		sorted[pos] = segments[idx].Seq
+		if idx < len(outputPaths) {
+			sortedOutputs[pos] = outputPaths[idx]
+		}
+	}
 	jobDir := filepath.Join(dataDir(), "jobs", batchID)
 	cfgRoot := filepath.Join(jobDir, "mmcfg")
 	cfgDir := filepath.Join(cfgRoot, "cfg")
@@ -823,7 +872,7 @@ func prepareBatchRender(batchID, demoPath, playerName, playerSteamID string, pla
 	if graphicsHighActive(s) {
 		_, _ = writeHighGraphicsCfg(cfgRoot, s)
 	}
-	cfg := buildBatchRenderCfg(demoPath, playerName, playerSteamID, playerEntityID, recordName, sorted, s)
+	cfg := buildSegmentsRenderCfg(demoPath, recordName, sortedSegs, s)
 	parts := splitCfg(cfg, 9000)
 	cfgPath := filepath.Join(cfgDir, "cs2clipei_render.cfg")
 	for i, part := range parts {
@@ -846,6 +895,10 @@ func prepareBatchRender(batchID, demoPath, playerName, playerSteamID string, pla
 	plan := renderPlan{JobDir: jobDir, RecordDir: recordDir, CfgRoot: cfgRoot, CfgPath: cfgPath, CS2Exe: cs2Exe, RecordCfgPath: recordName, Sequences: sorted}
 	for i, seq := range sorted {
 		plan.ClipDirs = append(plan.ClipDirs, clipRecordDir(recordDir, i))
+		if sortedOutputs[i] != "" {
+			plan.OutputPaths = append(plan.OutputPaths, sortedOutputs[i])
+			continue
+		}
 		outName := fmt.Sprintf("%s_%s_round%02d_%s.mp4", sanitizeFilename(mapName), safePlayer, seq.Round, seq.ID)
 		plan.OutputPaths = append(plan.OutputPaths, filepath.Join(outputDir, outName))
 	}
@@ -1258,7 +1311,21 @@ func (a *App) finalizeClip(ctx context.Context, job *Job, clipDir, outputPath st
 // Returns the raw-takes record dir and whether any clip failed; the
 // caller deletes the takes only after the single-video delivery is
 // validated (or immediately when no concat was requested).
+// sessionOpts distingue a sessão principal da passagem do POV
+// do inimigo (victim.go): mesma máquina de gravação, segmentos
+// com câmera na vítima e destinos temporários.
+type sessionOpts struct {
+	victimPass  bool
+	segments    []recordSegment
+	outputPaths []string
+	batchSuffix string
+}
+
 func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderRequest, entry LibraryEntry) (string, bool) {
+	return a.runSession(ctx, jobs, req, entry, sessionOpts{})
+}
+
+func (a *App) runSession(ctx context.Context, jobs []*Job, req BatchRenderRequest, entry LibraryEntry, opts sessionOpts) (string, bool) {
 	st := a.setupStatus()
 	failAll := func(err error) {
 		for _, job := range jobs {
@@ -1320,7 +1387,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 			a.jobLog(jobs[0], fmt.Sprintf("Encoder %s aprovado no pre-teste.", s.Encoder))
 		}
 	}
-	batchID := jobs[0].BatchID
+	batchID := jobs[0].BatchID + opts.batchSuffix
 	// Skins (v0.6.0): reescreve uma cópia temporária da demo com o
 	// finish trocado e renderiza nela; original intacta, cópia
 	// apagada no fim da sessão. Falha = original + aviso.
@@ -1345,7 +1412,13 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 			}
 		}
 	}
-	plan, err := prepareBatchRender(batchID, demoPath, req.PlayerName, req.PlayerSteamID, req.PlayerEntityID, req.Sequences, s.OutputDir, entry.Summary.Map, st.CS2.Path, s)
+	var plan renderPlan
+	var err error
+	if opts.segments != nil {
+		plan, err = prepareSegmentsRender(batchID, demoPath, opts.segments, opts.outputPaths, s.OutputDir, entry.Summary.Map, req.PlayerName, st.CS2.Path, s)
+	} else {
+		plan, err = prepareBatchRender(batchID, demoPath, req.PlayerName, req.PlayerSteamID, req.PlayerEntityID, req.Sequences, s.OutputDir, entry.Summary.Map, st.CS2.Path, s)
+	}
 	if err != nil {
 		failAll(err)
 		return "", true
@@ -1385,7 +1458,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	// ticks dos clips ANTES de abrir o CS2 (parse extra da demo).
 	// Falha aqui nunca quebra o render: segue sem overlay.
 	var inputTL *inputTimeline
-	if s.InputOverlay {
+	if s.InputOverlay && !opts.victimPass {
 		tl, err := extractInputs(entry.Summary.DemoPath, req.PlayerSteamID, req.PlayerName, plan.Sequences)
 		if err != nil {
 			a.jobLog(jobs[0], "Input overlay LIGADO, mas a extração de inputs falhou ("+err.Error()+"); renderizando SEM overlay.")
@@ -1425,7 +1498,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	// caminho de saída; o timelapse é gerado após finalizar os
 	// clips, junto da cópia do clip final.
 	var screenCap *screenCapture
-	if s.RecordScreenCapture {
+	if s.RecordScreenCapture && !opts.victimPass {
 		sc, err := startScreenCapture(s.OutputDir)
 		if err != nil {
 			a.jobLog(jobs[0], "Captura de tela LIGADA, mas não iniciou ("+err.Error()+"); renderizando sem captura.")
@@ -1675,6 +1748,11 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 			a.jobLog(job, "Erro: "+job.Error)
 			a.setJobStatus(job, "error", job.Progress)
 		} else {
+			if opts.victimPass {
+				a.setJobStatus(job, "done", 100)
+				a.writeJobLog(job)
+				continue
+			}
 			// Metadado de kills (v0.26.0): sidecar ao lado do MP4
 			// para a compilação fragmovie sincronizar a kill com
 			// a batida. Falha só avisa, nunca derruba o render.
@@ -1701,6 +1779,13 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		}
 		a.finishScreenCapture(ctx, jobs[0], screenCap, clipFinal)
 		a.writeJobLog(jobs[0])
+	}
+	// POV do inimigo (v0.38.0): com o toggle ligado, segunda
+	// passagem automática só com os replays das vítimas,
+	// emendados nos clips prontos. Falha aqui nunca marca o
+	// batch como falho nem perde clip principal.
+	if s.VictimPov && !opts.victimPass && ctx.Err() == nil {
+		a.runVictimPass(ctx, jobs, req, entry, plan, s)
 	}
 	// The raw takes are NOT deleted here: when any clip failed they
 	// are the primary evidence of what HLAE wrote, and even on success

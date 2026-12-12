@@ -5,6 +5,25 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.38.0] - 2026-12-12
+
+### Adicionado
+
+- **POV do inimigo após a kill** (Configurações → Vídeo e HUD,
+  desligado por padrão), ideia do Yan: com o botão ligado, cada
+  clip ganha no fim um replay curto do ponto de vista de quem
+  morreu — 2,5 s antes da morte + 1 s depois, câmera na vítima,
+  mesma HUD do clip — emendado com transição whip de 0,3 s, sem
+  tela preta. Em multi-kill o replay é da última vítima (a que
+  fecha a jogada). Suicídio/world e vítima sem entityId na demo
+  ficam sem replay, com o motivo no log. Como o replay acontece
+  nos mesmos ticks do clip (só muda a câmera), ele é gravado
+  numa **segunda passagem automática do CS2** na mesma
+  renderização — o jogo abre uma vez a mais (~30–60 s) e grava
+  ~3,5 s por clip; ninguém precisa clicar nada. Se essa
+  passagem falhar, os clips principais ficam intactos, sem o
+  replay.
+
 ## [0.37.1] - 2026-12-12
 
 ### Corrigido
