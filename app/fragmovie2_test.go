@@ -41,7 +41,7 @@ func TestNormalizeEtapa2DefaultsEMigracao(t *testing.T) {
 	}
 	// Valor inválido cai no padrão, nunca quebra.
 	req = normalizeCompilation(CompilationRequest{
-		Transition: "giratoria", IntroStyle: "neon", SpeedRamp: "talvez",
+		Transition: "giratoria", IntroStyle: "giratoria", SpeedRamp: "talvez",
 	}, s)
 	if req.Transition != "fade" || req.IntroStyle != "classica" || req.SpeedRamp != "desligado" {
 		t.Errorf("inválidos: %+v", req)

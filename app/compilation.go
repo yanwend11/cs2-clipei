@@ -234,7 +234,7 @@ type CompilationRequest struct {
 	// pré-kill (só fragmovie) e cartão mapa/round por clip
 	// (limpo/fragmovie). Tri-estado em texto: "" = ligado (padrão
 	// novo), "desligado" explícito é respeitado.
-	IntroStyle string `json:"introStyle"` // classica|minimalista|impacto
+	IntroStyle string `json:"introStyle"` // classica|minimalista|impacto|neon|cinematografico|tipografia
 	SpeedRamp  string `json:"speedRamp"`  // legado: removido na v0.33.0, sempre desligado
 	ClipCards  string `json:"clipCards"`  // ligado|desligado
 	// Ordem pela música (v0.33.0): "minha" (padrão) ou "musica"
@@ -351,6 +351,7 @@ type compilationPlan struct {
 	MusicStart   float64
 	Anchors      []float64
 	IntroPattern string // "" = sem intro sobreposta
+	IntroStyle   string // estilo da intro (camada FFmpeg dos novos)
 	// Cartões por clip (v0.29.0), paralelos a Clips: padrão PNG
 	// ("" = clip sem cartão) e o instante no vídeo final em que o
 	// cartão entra (início do clip; no primeiro clip, depois da
@@ -429,6 +430,27 @@ func rampPieces(cs clipSync) (pre, mid, post [2]float64, ok bool) {
 		return pre, mid, post, false
 	}
 	return pre, mid, post, true
+}
+
+// introFxFilter é o tratamento do gameplay sob os estilos novos
+// de intro (v0.42.0); "" = sem camada (estilos clássicos).
+func introFxFilter(style string, outH int) string {
+	switch normalizeIntroStyle(style) {
+	case "neon":
+		sigma := outH * 18 / 1080
+		if sigma < 8 {
+			sigma = 8
+		}
+		return fmt.Sprintf("gblur=sigma=%d:steps=2,eq=brightness=-0.10:saturation=0.72", sigma)
+	case "cinematografico":
+		return "noise=alls=13:allf=t+u,eq=contrast=1.05:saturation=0.85:brightness=-0.03"
+	case "tipografia":
+		// Duotone: luminância mapeada para rampa laranja
+		// (R≈luma, G≈0,54·luma, B≈0,17·luma).
+		return "colorchannelmixer=rr=0.30:rg=0.59:rb=0.11:gr=0.16:gg=0.32:gb=0.06:br=0.05:bg=0.10:bb=0.02,eq=contrast=1.08:brightness=0.02"
+	default:
+		return ""
+	}
 }
 
 // compilationFilterComplex monta o grafo: cada clip normalizado
@@ -598,6 +620,21 @@ func compilationFilterComplex(req CompilationRequest, s Settings, plan compilati
 		cur = "[vwhip]"
 	}
 	if plan.IntroPattern != "" {
+		// Estilos novos (v0.42.0) tratam o gameplay sob a intro:
+		// neon desfoca/escurece, cinematográfico põe grão,
+		// tipografia vira duotone laranja. É uma cópia dos
+		// primeiros segundos com fade de alpha nas pontas sobre o
+		// vídeo normal — entra e sai sem corte seco de cor/blur.
+		if fx := introFxFilter(plan.IntroStyle, outH); fx != "" {
+			g = append(g, cur+"split=2[vintmain][vintsrc]")
+			g = append(g, fmt.Sprintf(
+				"[vintsrc]trim=start=0:end=%s,setpts=PTS-STARTPTS,%s,format=yuva420p,fade=t=in:st=0:d=0.4:alpha=1,fade=t=out:st=%s:d=0.6:alpha=1[vintfx]",
+				fnum(introDurSec), fx, fnum(introDurSec-0.6)))
+			g = append(g, fmt.Sprintf(
+				"[vintmain][vintfx]overlay=x=0:y=0:format=auto:eof_action=pass:enable='between(t,0,%s)'[vintbase]",
+				fnum(introDurSec)))
+			cur = "[vintbase]"
+		}
 		g = append(g, fmt.Sprintf(
 			"%s[%d:v]overlay=x=0:y=0:format=auto:eof_action=pass:enable='between(t,0,%s)'[vintro]",
 			cur, plan.introIndex(), fnum(introDurSec)))
@@ -882,19 +919,30 @@ func (a *App) runCompilation(ctx context.Context, cancel context.CancelFunc, job
 			title = "FRAGMOVIE"
 		}
 		outW, outH := compilationSize(s)
+		// Batidas dentro da intro, em tempo de vídeo (a música
+		// começa em MusicStart): o neon pulsa nelas.
+		var introBeats []float64
+		for _, b := range info.Beats {
+			if vt := b - frag.MusicStart; vt >= 0 && vt <= introDurSec {
+				introBeats = append(introBeats, vt)
+			}
+		}
 		introDir := filepath.Join(dataDir(), "jobs", job.ID, "intro")
 		pattern, err := generateIntroFrames(introSpec{
 			Title:    title,
 			Subtitle: fmt.Sprintf("Fragmovie • %d clips", len(req.Clips)),
 			Width:    outW, Height: outH,
 			Style: req.IntroStyle,
+			Beats: introBeats,
 		}, introDir)
 		if err != nil {
 			a.jobLog(job, "Intro sobreposta falhou ("+err.Error()+"); compilando sem intro.")
 		} else {
 			plan.IntroPattern = pattern
+			plan.IntroStyle = req.IntroStyle
 			styleLabel := map[string]string{
 				"classica": "clássica", "minimalista": "minimalista", "impacto": "impacto",
+				"neon": "neon", "cinematografico": "cinematográfico", "tipografia": "tipografia",
 			}[req.IntroStyle]
 			a.jobLog(job, fmt.Sprintf("Intro sobreposta gerada (estilo %s, desenhada em PNGs) sobre os primeiros segundos.", styleLabel))
 		}

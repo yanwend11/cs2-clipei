@@ -389,7 +389,7 @@ func normalizeSettings(s Settings) Settings {
 		s.CompTransition = d.CompTransition
 	}
 	switch s.CompIntroStyle {
-	case "classica", "minimalista", "impacto":
+	case "classica", "minimalista", "impacto", "neon", "cinematografico", "tipografia":
 	default:
 		s.CompIntroStyle = d.CompIntroStyle
 	}

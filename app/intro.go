@@ -91,15 +91,25 @@ type introSpec struct {
 	// Style (v0.29.0): "classica" (a intro da v0.26.0, padrão),
 	// "minimalista" (centrada, só logo/título/linha/subtítulo) ou
 	// "impacto" (título gigante inclinado com sombra laranja e
-	// faixa diagonal). Todos desenhados do mesmo jeito — nenhum
-	// usa texto básico do FFmpeg.
+	// faixa diagonal). v0.42.0, escolhidos pelo Yan dos previews:
+	// "neon" (contorno brilhando como letreiro sobre gameplay
+	// desfocado), "cinematografico" (letterbox + grão + título
+	// espaçado) e "tipografia" (clip rodando dentro das letras
+	// em duotone, letras abrindo para o vídeo). O desfoque/grão/
+	// duotone do gameplay entram como camada FFmpeg na compilação;
+	// aqui vão os PNGs com alpha. Nenhum usa texto básico.
 	Style string
+	// Beats: instantes das batidas da música em tempo de vídeo
+	// dentro da intro (só fragmovie com música); o neon pulsa o
+	// brilho nelas e a tipografia respira de leve. Vazio = sem
+	// pulso, animação só pelo relógio.
+	Beats []float64
 }
 
 // normalizeIntroStyle: valor desconhecido/ausente = clássica.
 func normalizeIntroStyle(s string) string {
 	switch s {
-	case "minimalista", "impacto":
+	case "minimalista", "impacto", "neon", "cinematografico", "tipografia":
 		return s
 	default:
 		return "classica"
@@ -117,7 +127,6 @@ func easeOutCubic(t float64) float64 {
 	}
 	return 1 - math.Pow(1-t, 3)
 }
-
 
 // easeOutBack: passa um pouco do ponto e assenta (entrada com
 // energia do estilo impacto, sem bounce de desenho animado).
@@ -346,6 +355,14 @@ type introLayers struct {
 	titleBlur   map[int]*image.NRGBA
 	subtitle    *image.NRGBA
 	logo        *image.NRGBA
+	// v0.42.0: neon (preenchimento escuro, contorno e glow do
+	// título), cinematográfico (marca na barra inferior) e
+	// tipografia (o título branco vira máscara de recorte).
+	titleDark    *image.NRGBA
+	titleOutline *image.NRGBA
+	titleGlow    *image.NRGBA
+	brand        *image.NRGBA
+	maskCache    sync.Map // tipografia: máscara por escala quantizada
 }
 
 func buildIntroLayers(spec introSpec, titleFace, smallFace font.Face) *introLayers {
@@ -358,6 +375,24 @@ func buildIntroLayers(spec introSpec, titleFace, smallFace font.Face) *introLaye
 			fx := float64(x) / float64(W)
 			var a float64
 			switch style {
+			case "tipografia":
+				// Fundo quase preto opaco; as letras são recortadas
+				// dele (punch) e o clip em duotone aparece dentro.
+				a = 1
+			case "neon":
+				// Vinheta: o desfoque do gameplay vem do FFmpeg;
+				// aqui só escurece as bordas para o letreiro ler.
+				dx, dy := (fx-0.5)*1.25, (fy-0.5)*1.9
+				d := math.Sqrt(dx*dx + dy*dy)
+				a = 0.18 + math.Max(0, d-0.42)*0.85
+				a = math.Min(0.72, a)
+			case "cinematografico":
+				// Véu leve + vinheta; as barras do letterbox são
+				// desenhadas por frame (fecham e abrem).
+				dx, dy := (fx-0.5)*1.2, (fy-0.5)*1.8
+				d := math.Sqrt(dx*dx + dy*dy)
+				a = 0.14 + math.Max(0, d-0.5)*0.7
+				a = math.Min(0.6, a)
 			case "minimalista":
 				// Vinheta central suave: escurece o miolo onde o
 				// título centrado mora, sem apagar o gameplay.
@@ -393,20 +428,49 @@ func buildIntroLayers(spec introSpec, titleFace, smallFace font.Face) *introLaye
 	if style == "minimalista" {
 		titleTracking = H * 14 / 1080 // tracking largo, ar editorial
 	}
+	if style == "cinematografico" {
+		titleTracking = H * 10 / 1080 // espaçado, ar de cartaz de filme
+	}
+	if style == "tipografia" {
+		titleTracking = 0 // letras coladas, massa tipográfica
+	}
 	logoSize := H * 84 / 1080
 	if style == "minimalista" {
 		logoSize = H * 64 / 1080
 	}
-	return &introLayers{
+	// Os estilos novos preservam a caixa que o Yan digitou
+	// (jogador continua jogador, como nos previews aprovados).
+	titleText := strings.ToUpper(spec.Title)
+	kickerText := "CS2-CLIPEI APRESENTA"
+	switch style {
+	case "neon", "tipografia":
+		titleText = spec.Title
+		kickerText = "FRAGMOVIE"
+	case "cinematografico":
+		titleText = spec.Title
+		kickerText = "UM FRAGMOVIE"
+	}
+	layers := &introLayers{
 		scrim:       scrim,
-		kicker:      renderText(smallFace, "CS2-CLIPEI APRESENTA", H*10/1080+2, introOrange),
-		kickerWhite: renderText(smallFace, "CS2-CLIPEI APRESENTA", H*8/1080+2, color.NRGBA{16, 10, 4, 255}),
-		title:       renderText(titleFace, strings.ToUpper(spec.Title), titleTracking, introWhite),
-		titleOrange: renderText(titleFace, strings.ToUpper(spec.Title), titleTracking, introOrange),
+		kicker:      renderText(smallFace, kickerText, H*10/1080+2, introOrange),
+		kickerWhite: renderText(smallFace, kickerText, H*8/1080+2, color.NRGBA{16, 10, 4, 255}),
+		title:       renderText(titleFace, titleText, titleTracking, introWhite),
+		titleOrange: renderText(titleFace, titleText, titleTracking, introOrange),
 		titleBlur:   map[int]*image.NRGBA{},
 		subtitle:    renderText(smallFace, strings.ToUpper(spec.Subtitle), H*8/1080+2, introMuted),
 		logo:        drawLogoMark(logoSize),
+		brand:       renderText(smallFace, "CS2-CLIPEI", H*12/1080+2, introMuted),
 	}
+	if style == "neon" {
+		// Interior escuro quente + contorno luminoso + glow largo:
+		// o tubo do letreiro é o contorno, não o preenchimento.
+		layers.titleDark = renderText(titleFace, titleText, titleTracking,
+			color.NRGBA{38, 18, 4, 255})
+		layers.titleOutline = outlineOf(layers.title, maxInt(2, H*3/1080),
+			color.NRGBA{255, 190, 130, 255})
+		layers.titleGlow = glowOf(layers.titleOutline)
+	}
+	return layers
 }
 
 // fillParallelogram desenha um retângulo inclinado (placa/faixa
@@ -438,6 +502,12 @@ func introFrame(spec introSpec, layers *introLayers, t float64) *image.NRGBA {
 		return introFrameMinimalista(spec, layers, t)
 	case "impacto":
 		return introFrameImpacto(spec, layers, t)
+	case "neon":
+		return introFrameNeon(spec, layers, t)
+	case "cinematografico":
+		return introFrameCinematografico(spec, layers, t)
+	case "tipografia":
+		return introFrameTipografia(spec, layers, t)
 	default:
 		return introFrameClassica(spec, layers, t)
 	}
@@ -708,6 +778,12 @@ func introTitleSize(style string, height int) float64 {
 		return float64(height) * 74 / 1080
 	case "impacto":
 		return float64(height) * 150 / 1080
+	case "neon":
+		return float64(height) * 175 / 1080
+	case "cinematografico":
+		return float64(height) * 155 / 1080
+	case "tipografia":
+		return float64(height) * 240 / 1080
 	default:
 		return float64(height) * 108 / 1080
 	}
@@ -727,8 +803,11 @@ func generateIntroFrames(spec introSpec, dir string) (string, error) {
 	}
 	// Título comprido encolhe para caber (antes ele era cortado na
 	// borda): mede e reduz proporcionalmente, uma vez.
-	probe := renderText(titleFace, strings.ToUpper(spec.Title), spec.Height*4/1080, introWhite)
+	probe := renderText(titleFace, spec.Title, spec.Height*14/1080, introWhite)
 	maxW := float64(spec.Width) * 0.9
+	if normalizeIntroStyle(spec.Style) == "tipografia" {
+		maxW = float64(spec.Width) * 0.94 // massa tipográfica quase na borda
+	}
 	if float64(probe.Bounds().Dx()) > maxW && probe.Bounds().Dx() > 0 {
 		titleFace, err = faceAt(parsed, titleSize*maxW/float64(probe.Bounds().Dx()))
 		if err != nil {
@@ -740,9 +819,12 @@ func generateIntroFrames(spec introSpec, dir string) (string, error) {
 		return "", err
 	}
 	layers := buildIntroLayers(spec, titleFace, smallFace)
-	// Pré-aquece as variantes de blur (o mapa é lido em paralelo).
-	for r := 1; r <= int(float64(spec.Height)*0.012)+1; r++ {
-		layers.blurredTitle(r)
+	// Pré-aquece as variantes de blur (o mapa é lido em paralelo);
+	// só clássica/minimalista usam blur de título.
+	if st := normalizeIntroStyle(spec.Style); st == "classica" || st == "minimalista" {
+		for r := 1; r <= int(float64(spec.Height)*0.012)+1; r++ {
+			layers.blurredTitle(r)
+		}
 	}
 	frames := int(introDurSec * introFPS)
 	return writePNGSequence(dir, "intro", frames, func(i int) *image.NRGBA {

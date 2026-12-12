@@ -1361,7 +1361,7 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
   const summaryTags = [
     { desligado: 'Desligada', limpo: 'Limpo', fragmovie: 'Fragmovie' }[preset],
     preset !== 'desligado' &&
-      `Intro ${{ classica: 'clássica', minimalista: 'minimalista', impacto: 'impacto' }[introStyle]}`,
+      `Intro ${{ classica: 'clássica', minimalista: 'minimalista', impacto: 'impacto', neon: 'neon', cinematografico: 'cinematográfico', tipografia: 'tipografia' }[introStyle] || introStyle}`,
     { corte: 'Corte seco', fade: 'Fade curto', blur: 'Blur', whip: 'Whip', zoom: 'Zoom' }[transition],
     preset === 'fragmovie' && orderMode === 'musica' && 'Ordem pela música',
     preset === 'fragmovie' && killFlash !== 'desligado' &&
@@ -1496,11 +1496,14 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
             <h2>Intro
               <Help text="Abertura desenhada com o título, sobre os primeiros segundos do primeiro clip." />
             </h2>
-            <div className="comp-tiles">
+            <div className="comp-tiles comp-tiles-intro">
               {[
                 ['classica', 'Clássica', 'comp-sc-mirage'],
                 ['minimalista', 'Minimalista', 'comp-sc-dust'],
                 ['impacto', 'Impacto', 'comp-sc-inferno'],
+                ['neon', 'Neon', 'comp-sc-nuke'],
+                ['cinematografico', 'Cinematográfico', 'comp-sc-ancient'],
+                ['tipografia', 'Tipografia', 'comp-sc-dust'],
               ].map(([id, label, sc]) => (
                 <button key={id} type="button" aria-pressed={introStyle === id}
                   disabled={preset === 'desligado'}
@@ -1521,6 +1524,17 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
                       <span className="comp-intro-slash" />
                       <span className="comp-intro-impact-txt"><b>{settings.compTitle || 'Título'}</b></span>
                     </>}
+                    {id === 'neon' && (
+                      <span className="comp-intro-neon-txt"><b>{settings.compTitle || 'Título'}</b><i /></span>
+                    )}
+                    {id === 'cinematografico' && <>
+                      <span className="comp-intro-cine-bar top" />
+                      <span className="comp-intro-cine-bar bottom" />
+                      <span className="comp-intro-cine-txt"><b>{settings.compTitle || 'Título'}</b></span>
+                    </>}
+                    {id === 'tipografia' && (
+                      <span className="comp-intro-tipo-txt"><b>{settings.compTitle || 'Título'}</b></span>
+                    )}
                     {introStyle === id && <span className="comp-ck">✓</span>}
                   </span>
                   <span className="comp-tile-lab">{label}</span>

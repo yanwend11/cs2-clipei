@@ -5,6 +5,28 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.42.0] - 2026-12-12
+
+### Adicionado
+
+- **Três novos estilos de intro da compilação** (aba Compilação →
+  Intro, ao lado de Clássica/Minimalista/Impacto, escolhidos dos
+  previews): **Neon** — título em contorno luminoso com glow
+  acendendo como letreiro (flicker curto) sobre o gameplay
+  desfocado e escurecido, brilho pulsando nas batidas da música;
+  **Cinematográfico** — barras de letterbox que fecham, seguram
+  com título espaçado e grão de filme, e abrem revelando o clip;
+  **Tipografia** — o clip roda dentro das letras em duotone
+  laranja sobre fundo quase preto e, no fim, as letras crescem
+  enquanto o fundo some e o vídeo toma a tela. Os três duram os
+  mesmos ~3,4 s sobre o primeiro clip, sem tela preta e sem
+  deslocar a sincronia com a música; o título preserva a caixa
+  digitada. O tratamento do gameplay (desfoque/grão/duotone) é
+  uma camada FFmpeg só dos primeiros segundos, com fade nas
+  pontas. Provado com frames compostos sobre gameplay real e
+  sintético FFmpeg por estilo; o visual final é a confirmação no
+  seu PC.
+
 ## [0.41.2] - 2026-12-12
 
 ### Corrigido
