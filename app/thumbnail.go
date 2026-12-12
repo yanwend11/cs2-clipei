@@ -53,15 +53,6 @@ func compilationMetaPath(videoPath string) string {
 	return videoPath + ".compilacao.json"
 }
 
-// compilationClipInfo resume um clip da compilação para a
-// miniatura/sugestão (metadado quando existe, nome do arquivo
-// quando não).
-type compilationClipInfo struct {
-	Path    string
-	Meta    ClipMeta
-	HasMeta bool
-}
-
 // compilationMeta é o sidecar gravado ao lado da compilação.
 type compilationMeta struct {
 	Version     int               `json:"version"`

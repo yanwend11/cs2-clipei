@@ -52,7 +52,6 @@ var (
 	introOrange = color.NRGBA{255, 122, 26, 255}
 	introWhite  = color.NRGBA{245, 246, 248, 255}
 	introMuted  = color.NRGBA{200, 204, 214, 255}
-	introDark   = color.NRGBA{10, 10, 11, 255}
 )
 
 // findIntroFont prefere pesos black/heavy para o título ter presença.
@@ -107,7 +106,7 @@ func normalizeIntroStyle(s string) string {
 	}
 }
 
-// easeOutCubic / easeInOutCubic: movimento com desaceleração, sem
+// easeOutCubic: movimento com desaceleração, sem
 // linearidade mecânica.
 func easeOutCubic(t float64) float64 {
 	if t < 0 {
@@ -119,18 +118,6 @@ func easeOutCubic(t float64) float64 {
 	return 1 - math.Pow(1-t, 3)
 }
 
-func easeInOutCubic(t float64) float64 {
-	if t < 0 {
-		t = 0
-	}
-	if t > 1 {
-		t = 1
-	}
-	if t < 0.5 {
-		return 4 * t * t * t
-	}
-	return 1 - math.Pow(-2*t+2, 3)/2
-}
 
 // easeOutBack: passa um pouco do ponto e assenta (entrada com
 // energia do estilo impacto, sem bounce de desenho animado).
@@ -153,10 +140,6 @@ func phase(t, start, end float64) float64 {
 		return 1
 	}
 	return easeOutCubic((t - start) / (end - start))
-}
-
-type textLayer struct {
-	img *image.NRGBA
 }
 
 // renderText desenha texto com tracking (espaçamento entre letras)
