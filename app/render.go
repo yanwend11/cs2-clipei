@@ -158,6 +158,13 @@ func hudCommands(s Settings) []string {
 	return append(cmds, visualCommands(s)...)
 }
 
+// colorParamsFilter marca o frame como BT.709 (TV range): sem
+// isso o MP4 sai sem tags de cor e o YouTube/player pode
+// interpretar como BT.601, lavando a imagem. As flags de saída
+// -colorspace/-color_* sozinhas não gravam primaries/trc no
+// x264; o setparams no filtro grava (verificado com ffprobe).
+const colorParamsFilter = "setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+
 // encoderPreset is the FFmpeg video-encoder fragment for the settings.
 func encoderPreset(s Settings) string {
 	crf := map[string]int{"leve": 23, "equilibrada": 18, "alta": 16, "maxima": 14}[s.Quality]
@@ -168,7 +175,7 @@ func encoderPreset(s Settings) string {
 	// so an identity lanczos scale only burned encode time on every
 	// frame (recording is frame-by-frame; encode speed IS demo
 	// speed). Keep just the pixel-format conversion.
-	vf := "format=yuv420p"
+	vf := "format=yuv420p," + colorParamsFilter
 	if g := colorGradeFilter(s); g != "" {
 		vf = g + "," + vf
 	}
@@ -183,17 +190,26 @@ func encoderCodecArgs(s Settings) string {
 	if crf == 0 {
 		crf = 18
 	}
+	// Tags BT.709 + keyframe a cada 2 s (recomendação de upload
+	// do YouTube): sem tag, player/YouTube pode interpretar a cor
+	// como BT.601 e lavar a imagem; GOP de 2 s facilita o
+	// re-encode e o seek. Custo de tamanho pequeno.
+	fps := s.FPS
+	if fps <= 0 {
+		fps = 60
+	}
+	tags := fmt.Sprintf(" -g %d -colorspace bt709 -color_primaries bt709 -color_trc bt709", fps*2)
 	switch s.Encoder {
 	case "nvenc":
-		return fmt.Sprintf("-c:v h264_nvenc -preset p5 -rc vbr -cq %d -b:v 0", crf)
+		return fmt.Sprintf("-c:v h264_nvenc -preset p5 -profile:v high -rc vbr -cq %d -b:v 0", crf) + tags
 	case "amf":
 		q := "balanced"
 		if s.Quality == "leve" || s.Quality == "equilibrada" {
 			q = "speed"
 		}
-		return fmt.Sprintf("-c:v h264_amf -quality %s -rc cqp -qp_i %d -qp_p %d", q, crf, crf)
+		return fmt.Sprintf("-c:v h264_amf -quality %s -rc cqp -qp_i %d -qp_p %d", q, crf, crf) + tags
 	case "qsv":
-		return fmt.Sprintf("-c:v h264_qsv -preset faster -global_quality %d", crf)
+		return fmt.Sprintf("-c:v h264_qsv -preset faster -global_quality %d", crf) + tags
 	default:
 		// Faster x264 presets at the same CRF: slightly larger files,
 		// much faster frame-by-frame recording (v0.1.7).
@@ -201,7 +217,7 @@ func encoderCodecArgs(s Settings) string {
 		if preset == "" {
 			preset = "fast"
 		}
-		return fmt.Sprintf("-c:v libx264 -preset %s -crf %d", preset, crf)
+		return fmt.Sprintf("-c:v libx264 -preset %s -profile:v high -crf %d", preset, crf) + tags
 	}
 }
 

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -79,7 +80,7 @@ func TestOverlaySegments(t *testing.T) {
 func TestOverlayArgs(t *testing.T) {
 	s := normalizeSettings(Settings{InputOverlay: true, ColorGrade: "vivido", Encoder: "nvenc", Quality: "alta"})
 	joined := strings.Join(overlayMuxArgs("video.mp4", "audio.wav", "ov.txt", "out.mp4", s), " ")
-	for _, want := range []string{"-filter_complex", "overlay=x=W-w-", "format=yuv420p[v]", "-map [v]", "h264_nvenc", "-map 1:a:0"} {
+	for _, want := range []string{"-filter_complex", "overlay=x=W-w-", "format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709[v]", "-map [v]", "h264_nvenc", "-map 1:a:0"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("overlayMuxArgs sem %q: %s", want, joined)
 		}
@@ -192,7 +193,7 @@ func TestRealDemoSummaryAndInputs(t *testing.T) {
 	if tl.samples < 600 {
 		t.Fatalf("amostras=%d em janela de 640 ticks", tl.samples)
 	}
-	if m := tl.maskAt(killTick, sum.TickRate); m&ovM1 == 0 {
+	if m := tl.maskAt(float64(killTick), sum.TickRate); m&ovM1 == 0 {
 		t.Fatalf("M1 não aceso no tick da kill %d (máscara %#x)", killTick, m)
 	}
 	t.Logf("top=%s killTick=%d samples=%d presses=%d", top.Name, killTick, tl.samples, len(tl.presses))
@@ -229,5 +230,119 @@ func TestOverlayPositions(t *testing.T) {
 	n := normalizeSettings(s)
 	if n.InputOverlayX != 0 || n.InputOverlayY != 100 {
 		t.Fatalf("X/Y clamp: %d/%d", n.InputOverlayX, n.InputOverlayY)
+	}
+}
+
+// Regressão de sincronia: a lista concat do overlay precisa declarar
+// "option framerate <fps>" em cada arquivo. Sem isso o image2 assume
+// 25 fps, quantiza os timestamps para a grade de 40 ms e o overlay
+// acende 0–40 ms atrasado (estados de 1 frame somem). Medido com QA
+// de frames: transição esperada no frame 30 saía no 32, e o flash de
+// 1 frame não aparecia.
+func TestOverlayListFramerateOption(t *testing.T) {
+	tl := &inputTimeline{ticks: []int{0, 32, 64}, states: []uint16{0, ovM1, 0}}
+	s := normalizeSettings(Settings{InputOverlay: true, FPS: 60})
+	list, _, err := prepareOverlay(tl, sequences.Sequence{StartTick: 0, EndTick: 128}, 64, s, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := strings.Count(string(b), "file '")
+	opts := strings.Count(string(b), "option framerate 60")
+	if opts == 0 || opts != files-1 { // último file é a repetição de EOF
+		t.Fatalf("option framerate em %d de %d arquivos:\n%s", opts, files, b)
+	}
+}
+
+// Offset em ms fracionário: +10 ms (0,64 tick) já adianta o onset em
+// 1 frame neste caso; truncar para tick inteiro fazia +10 ms = 0.
+func TestOverlayOffsetMsFractional(t *testing.T) {
+	seq := sequences.Sequence{StartTick: 0, EndTick: 128}
+	onset := func(onTick, offsetMs int) int {
+		tl := &inputTimeline{ticks: []int{0, onTick}, states: []uint16{0, ovM1}}
+		frame := 0
+		for _, seg := range overlaySegments(tl, seq, 64, 60, offsetMs) {
+			if seg.mask&ovM1 != 0 {
+				return frame
+			}
+			frame += seg.frames
+		}
+		return -1
+	}
+	if got := onset(32, 0); got != 30 {
+		t.Fatalf("onset sem offset=%d, esperado frame 30 (tick 32 a 60 fps)", got)
+	}
+	// Tick 31 cai entre os frames 29 (tick 30,93) e 30 (tick 32):
+	// +10 ms = +0,64 tick puxa o onset para o frame 29. Com o
+	// truncamento antigo (+10 ms = 0 tick) ficava no 30.
+	if got := onset(31, 0); got != 30 {
+		t.Fatalf("onset tick31 sem offset=%d, esperado 30", got)
+	}
+	if got := onset(31, 10); got != 29 {
+		t.Fatalf("onset tick31 com +10 ms=%d, esperado 29 (offset fracionário)", got)
+	}
+	if got := onset(32, -10); got != 31 {
+		t.Fatalf("onset tick32 com -10 ms=%d, esperado 31", got)
+	}
+}
+
+// QA de frames ponta a ponta: M1 aceso por exatamente 1 frame nos
+// frames 30 e 60 do clip (ticks 32 e 64 a 60 fps) tem que aparecer
+// nesses frames do MP4 final — nem atrasado, nem sumido.
+func TestOverlayFrameSyncQA(t *testing.T) {
+	requireFFmpeg(t)
+	dir := t.TempDir()
+	base := filepath.Join(dir, "video.mp4")
+	cmd := exec.Command("ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+		"-i", "color=c=black:s=320x240:r=60:d=2",
+		"-c:v", "libx264", "-pix_fmt", "yuv420p", base)
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("base: %v\n%s", err, b)
+	}
+	wav := filepath.Join(dir, "audio.wav")
+	genWav(t, wav, "2")
+	s := normalizeSettings(Settings{InputOverlay: true, Width: 320, Height: 240, FPS: 60, Encoder: "x264"})
+	tl := &inputTimeline{
+		ticks:  []int{0, 32, 33, 64, 65},
+		states: []uint16{0, ovM1, 0, ovM1, 0},
+	}
+	list, _, err := prepareOverlay(tl, sequences.Sequence{StartTick: 0, EndTick: 128}, 64, s, filepath.Join(dir, "ov"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "out.mp4")
+	cmd = exec.Command("ffmpeg", overlayMuxArgs(base, wav, list, out, s)...)
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("mux com overlay: %v\n%s", err, b)
+	}
+	raw := filepath.Join(dir, "frames.raw")
+	cmd = exec.Command("ffmpeg", "-y", "-v", "error", "-i", out,
+		"-f", "rawvideo", "-pix_fmt", "rgb24", raw)
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("extrair frames: %v\n%s", err, b)
+	}
+	data, err := os.ReadFile(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frameBytes := 320 * 240 * 3
+	var lit []int
+	for i := 0; i+frameBytes <= len(data); i += frameBytes {
+		orange := 0
+		for px := i; px < i+frameBytes; px += 3 {
+			r, g, b := data[px], data[px+1], data[px+2]
+			if r > 180 && g > 60 && g < 190 && b < 90 { // tecla pressionada #ff7a1a
+				orange++
+			}
+		}
+		if orange > 20 {
+			lit = append(lit, i/frameBytes)
+		}
+	}
+	if len(lit) != 2 || lit[0] != 30 || lit[1] != 60 {
+		t.Fatalf("M1 aceso nos frames %v, esperado [30 60] (atraso/sumiço de sincronia)", lit)
 	}
 }

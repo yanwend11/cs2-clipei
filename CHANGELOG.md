@@ -5,6 +5,33 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.37.0] - 2026-12-12
+
+### Adicionado
+
+- **Preset YouTube (1440p)** em Configurações → Vídeo e HUD, a
+  pedido do Yan (qualidade ruim no YouTube mesmo depois de
+  processado): saída 2560×1440 com upscale lanczos, 60 fps e
+  qualidade Alta. O YouTube re-encoda tudo e classifica pela
+  altura — em 1080p costuma entregar avc1 de bitrate baixo; em
+  1440p, VP9 com bitrate bem maior. O upscale não inventa
+  detalhe da fonte 1280×960; quem melhora é o re-encode.
+  Arquivo e tempo de render sobem (~+27% de tamanho medidos
+  num clip real de 15 s a CRF 18: 26 MB em 1080p → 33 MB em
+  1440p, ambos com barras).
+
+### Corrigido
+
+- **Tags de cor BT.709** em todos os encodes (gravação,
+  compilação, overlay): o MP4 saía sem tags e podia ser
+  interpretado como BT.601, lavando a imagem. Keyframe a cada
+  2 s e profile High (x264/NVENC), como o YouTube recomenda
+  para upload.
+- **Compilação escala com lanczos** (era bicubic, o padrão do
+  FFmpeg), igual à gravação, e a saída é sempre yuv420p: com
+  transição blur o grafo promovia para yuv444p e o vídeo saía
+  em High 4:4:4, de compatibilidade pior.
+
 ## [0.36.0] - 2026-12-12
 
 ### Adicionado

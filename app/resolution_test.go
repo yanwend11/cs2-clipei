@@ -114,3 +114,23 @@ func TestCompilationSizeSegueSaida(t *testing.T) {
 		t.Errorf("compilação saída 4:3: %dx%d, esperado fallback 1080p", w, h)
 	}
 }
+
+// Preset YouTube: encode com tags BT.709, keyframe de 2 s e
+// profile high; compilação escala com lanczos (não bicubic).
+func TestEncoderArgsYouTube(t *testing.T) {
+	for _, enc := range []string{"x264", "nvenc", "amf", "qsv"} {
+		got := encoderCodecArgs(Settings{Quality: "alta", Encoder: enc, FPS: 60})
+		for _, want := range []string{"-g 120", "-colorspace bt709", "-color_primaries bt709", "-color_trc bt709"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s: falta %q em %q", enc, want, got)
+			}
+		}
+	}
+	if got := encoderCodecArgs(Settings{Quality: "alta", Encoder: "x264", FPS: 60}); !strings.Contains(got, "-profile:v high") || !strings.Contains(got, "-crf 16") {
+		t.Errorf("x264 alta: %q", got)
+	}
+	// FPS zero (settings de teste) não gera GOP zero.
+	if got := encoderCodecArgs(Settings{Quality: "alta"}); !strings.Contains(got, "-g 120") {
+		t.Errorf("fps zero: %q", got)
+	}
+}

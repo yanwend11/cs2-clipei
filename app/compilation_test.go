@@ -72,7 +72,7 @@ func TestCompilationFilterFadeMusicSemTextoBasico(t *testing.T) {
 	}
 	fc := compilationFilterComplex(req, s, plan)
 	for _, want := range []string{
-		"scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080",
+		"scale=1920:1080:force_original_aspect_ratio=increase:flags=lanczos,crop=1920:1080",
 		"xfade=transition=fade:duration=0.400:offset=9.600",
 		"acrossfade=d=0.400",
 		"anullsrc",                          // clip sem áudio ganha silêncio

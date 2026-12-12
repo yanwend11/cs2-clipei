@@ -74,7 +74,7 @@ func recordingEncoderPreset(s Settings) string {
 	}
 	// Cor antes da escala: eq/colorbalance é por pixel, rodar no
 	// frame menor da gravação é mais barato e o resultado é o mesmo.
-	vf := "format=yuv420p"
+	vf := "format=yuv420p," + colorParamsFilter
 	if sc := outputScaleFilter(s); sc != "" {
 		vf = sc + "," + vf
 	}

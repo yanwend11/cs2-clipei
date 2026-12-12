@@ -33,6 +33,18 @@ import (
 // com a duração de cada trecho, composto com o filtro overlay do
 // FFmpeg no mux de cada clip (re-encode; o concat do batch continua
 // stream-copy). Desligado = pipeline idêntico ao de antes.
+//
+// Sincronia (medida com QA de frames): cada arquivo da lista concat precisa
+// de "option framerate <fps do clip>". Sem isso o demuxer image2 usa
+// o padrão de 25 fps e os timestamps de cada PNG são quantizados
+// para a grade de 40 ms (ceil): o overlay acendia 0–40 ms atrasado
+// (1–2 frames a 60 fps, até ~10 a 240 fps) e estados de 1 frame
+// sumiam quando dois trechos caíam no mesmo timestamp. Com a option,
+// os pts saem exatos no fps do clip e o estado troca no frame certo
+// (QA de frames em overlay_test.go). A extração em si já era exata:
+// na demo de referência o onset do M1 no buttonstate cai no tick do
+// WeaponFire (mediana 0 tick), então não há compensação mágica —
+// offset padrão continua 0.
 
 const (
 	ovW uint16 = 1 << iota
@@ -176,22 +188,27 @@ func extractInputs(demoPath, playerSteamID, playerName string, seqs []sequences.
 
 // maskAt é o estado exibido no tick dado: última amostra até o tick
 // (carry-forward) + flash dos presses subtick recentes (jump
-// 200 ms, mouse 120 ms).
-func (tl *inputTimeline) maskAt(tick int, tickRate float64) uint16 {
+// 200 ms, mouse 120 ms). O tick é fracionário para o offset de
+// sincronia em ms valer de verdade (10 ms = 0,64 tick a 64 tickrate;
+// truncar para tick inteiro fazia o slider de 10 em 10 ms não mudar
+// nada abaixo de ~16 ms). O press subtick acende no tick dele, sem
+// somar o "when": na demo de referência o WeaponFire cai no tick do
+// press (when médio 0,44), então o tick é o instante do tiro.
+func (tl *inputTimeline) maskAt(tick float64, tickRate float64) uint16 {
 	var m uint16
-	i := sort.Search(len(tl.ticks), func(i int) bool { return tl.ticks[i] > tick }) - 1
+	i := sort.Search(len(tl.ticks), func(i int) bool { return float64(tl.ticks[i]) > tick }) - 1
 	if i >= 0 {
 		m = tl.states[i]
 	}
 	for _, pr := range tl.presses {
-		if pr.tick > tick {
+		if float64(pr.tick) > tick {
 			break
 		}
-		flash := int(0.12 * tickRate)
+		flash := 0.12 * tickRate
 		if pr.bit == ovSpace {
-			flash = int(0.20 * tickRate)
+			flash = 0.20 * tickRate
 		}
-		if tick-pr.tick <= flash {
+		if tick-float64(pr.tick) <= flash {
 			m |= pr.bit
 		}
 	}
@@ -218,10 +235,12 @@ func overlaySegments(tl *inputTimeline, seq sequences.Sequence, tickRate float64
 	if frames < 1 {
 		frames = 1
 	}
-	offsetTicks := int(float64(offsetMs) / 1000 * tickRate)
+	// Offset positivo amostra ticks futuros: as teclas acendem mais
+	// cedo no vídeo (compensa atraso percebido); negativo atrasa.
+	offsetTicks := float64(offsetMs) / 1000 * tickRate
 	var segs []overlaySegment
 	for i := 0; i < frames; i++ {
-		tick := seq.StartTick + int(float64(i)/float64(fps)*tickRate) + offsetTicks
+		tick := float64(seq.StartTick) + float64(i)/float64(fps)*tickRate + offsetTicks
 		m := tl.maskAt(tick, tickRate)
 		if n := len(segs); n > 0 && segs[n-1].mask == m {
 			segs[n-1].frames++
@@ -276,11 +295,19 @@ func prepareOverlay(tl *inputTimeline, seq sequences.Sequence, tickRate float64,
 		}
 		files[seg.mask] = path
 	}
+	fps := s.FPS
+	if fps <= 0 {
+		fps = 60
+	}
 	var b strings.Builder
 	for _, seg := range segs {
-		fmt.Fprintf(&b, "file '%s'\nduration %.6f\n",
+		// "option framerate" por arquivo: sem ela o image2 assume
+		// 25 fps e quantiza os timestamps para a grade de 40 ms,
+		// atrasando o overlay (ver comentário no topo do arquivo).
+		fmt.Fprintf(&b, "file '%s'\noption framerate %d\nduration %.6f\n",
 			strings.ReplaceAll(filepath.ToSlash(files[seg.mask]), "'", `'\''`),
-			float64(seg.frames)/float64(s.FPS))
+			fps,
+			float64(seg.frames)/float64(fps))
 	}
 	// O demuxer concat exige repetir o último arquivo para a
 	// duração dele valer.
@@ -323,10 +350,10 @@ func overlayXY(s Settings) string {
 func overlayFilter(s Settings, ovIndex int, scaleBase bool) string {
 	if scaleBase {
 		if sc := outputScaleFilter(s); sc != "" {
-			return fmt.Sprintf("[0:v]%s[base];[base][%d:v]%s,format=yuv420p[v]", sc, ovIndex, overlayXY(s))
+			return fmt.Sprintf("[0:v]%s[base];[base][%d:v]%s,format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709[v]", sc, ovIndex, overlayXY(s))
 		}
 	}
-	return fmt.Sprintf("[0:v][%d:v]%s,format=yuv420p[v]", ovIndex, overlayXY(s))
+	return fmt.Sprintf("[0:v][%d:v]%s,format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709[v]", ovIndex, overlayXY(s))
 }
 
 // overlayMuxArgs é o mux de um clip com overlay: re-encode de vídeo

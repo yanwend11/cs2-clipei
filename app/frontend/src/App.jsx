@@ -1310,7 +1310,7 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
           {compJob.error ? ` · ${compJob.error}` : ''}</p>
       )}
       <Details>
-        <p className="muted">Saída 16:9 (1920×1080 ou sua resolução de saída 16:9 configurada), fps normalizado, loudness em -14 LUFS (alvo do YouTube), arquivo novo na pasta de saída — os clips originais não são tocados. Clips com o selo “sincronizável” têm sincronia exata pelos tempos das kills da demo; clips antigos usam o pico de áudio como aproximação. Acompanhe o progresso na Fila.</p>
+        <p className="muted">Saída 16:9 na sua resolução de saída configurada (preset YouTube = 2560×1440, para o re-encode em VP9), fps normalizado, loudness em -14 LUFS (alvo do YouTube), arquivo novo na pasta de saída — os clips originais não são tocados. Clips com o selo “sincronizável” têm sincronia exata pelos tempos das kills da demo; clips antigos usam o pico de áudio como aproximação. Acompanhe o progresso na Fila.</p>
       </Details>
 
       <section className="card">
@@ -2088,11 +2088,17 @@ export default function App() {
               const outDims = (s.outputResolution && s.outputResolution !== 'mesma')
                 ? s.outputResolution.split('x').map(Number) : [s.width, s.height]
               const videoPreset =
-                (s.fps === 120 && s.quality === 'maxima' && (s.graphicsQuality || 'alta') === 'alta') ? 'maxima'
+                (s.outputResolution === '2560x1440' && s.fps === 60 && (s.quality === 'alta' || s.quality === 'maxima')) ? 'youtube'
+                : (s.fps === 120 && s.quality === 'maxima' && (s.graphicsQuality || 'alta') === 'alta') ? 'maxima'
                 : (s.fps === 30 && s.quality === 'leve') ? 'leve'
                 : (s.fps === 60 && s.quality === 'alta') ? 'padrao' : ''
               const pickVideoPreset = (id) => {
-                if (id === 'maxima') setSettings({ fps: 120, quality: 'maxima', graphicsQuality: 'alta' })
+                // YouTube: saída 1440p (upscale lanczos da gravação,
+                // sem inventar detalhe) porque upload 1440p costuma
+                // ganhar VP9 com bitrate bem maior que o avc1 de
+                // 1080p no re-encode; 60 fps é o teto do YouTube.
+                if (id === 'youtube') setSettings({ outputResolution: '2560x1440', fps: 60, quality: 'alta', graphicsQuality: 'alta' })
+                else if (id === 'maxima') setSettings({ fps: 120, quality: 'maxima', graphicsQuality: 'alta' })
                 else if (id === 'leve') setSettings({ fps: 30, quality: 'leve' })
                 else setSettings({ fps: 60, quality: 'alta', graphicsQuality: 'alta' })
               }
@@ -2105,11 +2111,11 @@ export default function App() {
               return (
               <>
               <Presets selected={videoPreset} onPick={pickVideoPreset}
-                options={[['padrao', 'Meu padrão'], ['maxima', 'Qualidade máxima'], ['leve', 'Leve']]} />
+                options={[['padrao', 'Meu padrão'], ['youtube', 'YouTube (1440p)'], ['maxima', 'Qualidade máxima'], ['leve', 'Leve']]} />
               <div className="cfg-grid">
                 <div className="cfg-col">
                   <CfgCard title="Resolução"
-                    help="Gravação é como o CS2 abre para gravar (pode ser a resolução que você joga). Saída é o tamanho do vídeo final, com upscale de qualidade. O YouTube classifica pela altura: saída 1920×1080 libera 1080p mesmo gravando em 1280×960.">
+                    help="Gravação é como o CS2 abre para gravar (pode ser a resolução que você joga). Saída é o tamanho do vídeo final, com upscale de qualidade. O YouTube re-encoda tudo e classifica pela altura: em 1080p ele costuma entregar codec avc1 de bitrate baixo; em 1440p, VP9 com bitrate bem maior — por isso o preset YouTube usa saída 2560×1440 mesmo gravando em 1280×960. O upscale não inventa detalhe; quem melhora é o re-encode. Arquivo e tempo de render sobem.">
                     <CfgRow label="Gravação">
                       <div className="cfg-chips">
                         {recPresets.map(([v, l, r]) => (
@@ -2237,7 +2243,7 @@ export default function App() {
                       options={[['team', 'Só o time'], ['off', 'Original da demo']]} />
                   </CfgRow>
                   <p className="muted">HUD POV (mirv_pov experimental): usa o mirv_pov do fork aberto WangChuDi/advancedfx (baseado em MulNX_CS2), que troca a HUD de demo pela HUD/radar/voz de POV de verdade. É código de terceiros sob licença AGPL-3.0-only: ao ligar e salvar, rode o setup para o app baixar a DLL direto do GitHub do fork (hash SHA-256 conferido, pasta separada, sem tocar no HLAE oficial) — a fonte correspondente fica em github.com/WangChuDi/advancedfx/releases. Só reprodução de demo com -insecure, nunca em partida; pode quebrar com atualizações do CS2. Se algo falhar, desligue e renderize de novo pelo caminho padrão.</p>
-                  <p className="muted">Gravação x saída: a resolução de gravação abre o CS2 daquele tamanho para gravar; a de saída é o tamanho do MP4 final, obtido com upscale de qualidade (lanczos) no encode — gravar em 1280×960 e sair em 1920×1080 não inventa detalhe, mas libera o 1080p (e o bitrate maior) no YouTube, que classifica pela altura do vídeo. Enquadramento só importa quando os formatos diferem (ex. gravação 4:3 para saída 16:9): barras laterais preservam a imagem inteira, esticar preenche a tela distorcendo (como o stretched no monitor) e crop preenche cortando topo/base (pode cortar HUD). Qualidade gráfica da gravação: em Alta, o app semeia um cs2_video.txt de qualidade máxima (sombras, textura, shader, partículas, AO, MSAA 8x, anisotrópico 16x, HDR qualidade, FSR desligado) só na pasta isolada da sessão de gravação — suas configurações pessoais do CS2 para jogar não são tocadas nem salvas por cima. Resolução de gravação personalizada: largura/altura livres (ajustadas para números pares ao salvar). Modo janela grava na resolução escolhida sem tomar a tela toda. FPS/resoluções maiores = arquivo e tempo de render maiores. Encoder de GPU só funciona se sua placa suportar; na dúvida, x264. Salve para aplicar.</p>
+                  <p className="muted">Gravação x saída: a resolução de gravação abre o CS2 daquele tamanho para gravar; a de saída é o tamanho do MP4 final, obtido com upscale de qualidade (lanczos) no encode — gravar em 1280×960 e sair maior não inventa detalhe, mas muda o re-encode do YouTube, que classifica pela altura: 1080p costuma cair no avc1 de bitrate baixo e 1440p ganha VP9 com bitrate bem maior — é o preset YouTube (1440p) acima. Com barras, 25% do quadro é preto (o jogo 4:3 ocupa 1920×1440 dentro de 2560×1440); crop preenche cortando topo/base e esticar distorce. Enquadramento só importa quando os formatos diferem (ex. gravação 4:3 para saída 16:9): barras laterais preservam a imagem inteira, esticar preenche a tela distorcendo (como o stretched no monitor) e crop preenche cortando topo/base (pode cortar HUD). Qualidade gráfica da gravação: em Alta, o app semeia um cs2_video.txt de qualidade máxima (sombras, textura, shader, partículas, AO, MSAA 8x, anisotrópico 16x, HDR qualidade, FSR desligado) só na pasta isolada da sessão de gravação — suas configurações pessoais do CS2 para jogar não são tocadas nem salvas por cima. Resolução de gravação personalizada: largura/altura livres (ajustadas para números pares ao salvar). Modo janela grava na resolução escolhida sem tomar a tela toda. FPS/resoluções maiores = arquivo e tempo de render maiores. Encoder de GPU só funciona se sua placa suportar; na dúvida, x264. Salve para aplicar.</p>
                 </div>
               </details>
               <div className="row">

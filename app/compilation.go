@@ -316,7 +316,12 @@ func normalizeCompilation(req CompilationRequest, s Settings) CompilationRequest
 
 // compilationSize: 16:9 sempre. Usa a resolução de SAÍDA do vídeo
 // quando ela já é 16:9 (ex.: gravação 1280x960 com saída
-// 1920x1080 compila em 1080p); senão 1920x1080 (alvo YouTube).
+// 1920x1080 compila em 1080p); senão 1920x1080. Para o
+// YouTube o preset recomendado é saída 2560x1440: upload
+// 1440p costuma ganhar VP9 com bitrate bem maior que o avc1
+// de 1080p, então a qualidade percebida sobe mesmo com fonte
+// 1280x960 (upscale não inventa detalhe; quem melhora é o
+// re-encode do YouTube).
 func compilationSize(s Settings) (int, int) {
 	ow, oh := outputSize(s)
 	if ow > 0 && oh > 0 && ow*9 == oh*16 {
@@ -471,7 +476,7 @@ func compilationFilterComplex(req CompilationRequest, s Settings, plan compilati
 				"[vr%dc]trim=start=%s:end=%s,setpts=PTS-STARTPTS[vr%d3]",
 				i, fnum(post[0]), fnum(post[1]), i))
 			g = append(g, fmt.Sprintf(
-				"[vr%d1][vr%d2][vr%d3]concat=n=3:v=1:a=0,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,fps=%d,format=yuv420p[v%d]",
+				"[vr%d1][vr%d2][vr%d3]concat=n=3:v=1:a=0,scale=%d:%d:force_original_aspect_ratio=increase:flags=lanczos,crop=%d:%d,setsar=1,fps=%d,format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709[v%d]",
 				i, i, i, outW, outH, outW, outH, fps, i))
 		} else {
 			vTrim := ""
@@ -480,7 +485,7 @@ func compilationFilterComplex(req CompilationRequest, s Settings, plan compilati
 					fnum(cs.TrimStart), fnum(cs.TrimEnd))
 			}
 			g = append(g, fmt.Sprintf(
-				"[%d:v]%sscale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,fps=%d,format=yuv420p[v%d]",
+				"[%d:v]%sscale=%d:%d:force_original_aspect_ratio=increase:flags=lanczos,crop=%d:%d,setsar=1,fps=%d,format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709[v%d]",
 				i, vTrim, outW, outH, outW, outH, fps, i))
 		}
 		switch {
@@ -634,7 +639,10 @@ func compilationFilterComplex(req CompilationRequest, s Settings, plan compilati
 			cur, i, fnum(start), fnum(start+cardDurSec), i))
 		cur = fmt.Sprintf("[vcard%d]", i)
 	}
-	g = append(g, cur+"null[v]")
+	// Saída sempre yuv420p BT.709: o xfade (transição blur)
+	// promove o grafo para yuv444p e o encode saía em High 4:4:4
+	// (compatibilidade pior no YouTube/player) sem ninguém pedir.
+	g = append(g, cur+"format=yuv420p,"+colorParamsFilter+"[v]")
 
 	// Música contínua + loudnorm.
 	if plan.MusicPath == "" {
