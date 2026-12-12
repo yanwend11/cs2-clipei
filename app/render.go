@@ -1563,12 +1563,15 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 				a.jobLog(jobs[0], "Troca de skin LIGADA, mas nenhuma troca funcionou; renderizando a demo ORIGINAL.")
 			} else {
 				defer func() {
-					for i := range slots {
-						os.Remove(filepath.Join(dir, fmt.Sprintf("demo-skin-%d.dem", i+1)))
+					// Uma cópia por passo (finish e/ou stickers/charm
+					// por arma): apaga todas as demo-skin-*.dem.
+					copies, _ := filepath.Glob(filepath.Join(dir, "demo-skin-*.dem"))
+					for _, c := range copies {
+						os.Remove(c)
 					}
 				}()
 				demoPath = copyPath
-				a.jobLog(jobs[0], "Troca de skin LIGADA: "+strings.Join(details, "; ")+" numa cópia temporária da demo. A original não foi tocada; as cópias são apagadas no fim. Só funciona se o item já tinha skin na demo.")
+				a.jobLog(jobs[0], "Troca de skin LIGADA: "+strings.Join(details, "; ")+" numa cópia temporária da demo. A original não foi tocada; as cópias são apagadas no fim. Finish só funciona se o item já tinha skin na demo; stickers/charm entram na arma do jogador.")
 			}
 		}
 	}

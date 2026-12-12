@@ -26,6 +26,10 @@ import (
 // A demo original nunca é tocada; falha numa troca = as outras
 // seguem, aviso no job.log. Subconjunto honesto: arma/luva só
 // finish de item que já tem skin, mesmo modelo; sem agentes.
+// Stickers (5 slots + wear) e charm (troca ou adição com posição
+// padrão conhecida por arma) entraram na v0.41.0, provados em
+// parse na demo de referência; o visual no CS2 só o PC do usuário
+// confirma.
 // Catálogo de nomes/paints: ByMykel/CSGO-API (MIT), baixado em
 // runtime com cache local — nenhum asset da Valve no app/repo.
 
@@ -39,9 +43,11 @@ func sha256Hex(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-const skinSidecarSHA256 = "ed1969a5e4fdb18d5781f3bcad614cbb1539a510d1cc36b4ae18e53f1b46739f"
+const skinSidecarSHA256 = "4e39ca1ee6aa88943e0dd5974ee11a7b9bc6e14ee9740b1ce84a49c7dfe72c7c"
 
 const skinCatalogURL = "https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en/skins.json"
+const stickerCatalogURL = "https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en/stickers.json"
+const charmCatalogURL = "https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en/keychains.json"
 
 // weaponDefByName mapeia o nome da arma no catálogo para o
 // defindex do item no jogo (só armas/facas cujo finish dá para
@@ -123,32 +129,42 @@ func parseSkinCatalog(b []byte) ([]SkinOption, error) {
 	return out, nil
 }
 
-// ListSkinCatalog baixa (com cache de 7 dias) o catálogo público de
-// skins e devolve só as trocáveis pelo subconjunto suportado.
-func (a *App) ListSkinCatalog() ([]SkinOption, error) {
-	cache := filepath.Join(dataDir(), "skins-catalog.json")
+// fetchCatalog baixa um catálogo público com cache local de 7
+// dias (mesma disciplina p/ skins, stickers e charms).
+func fetchCatalog(url, cacheName, label string) ([]byte, error) {
+	cache := filepath.Join(dataDir(), cacheName)
 	if fi, err := os.Stat(cache); err == nil && time.Since(fi.ModTime()) < 7*24*time.Hour {
-		if b, err := os.ReadFile(cache); err == nil {
-			if out, err := parseSkinCatalog(b); err == nil && len(out) > 0 {
-				return out, nil
-			}
+		if b, err := os.ReadFile(cache); err == nil && len(b) > 0 {
+			return b, nil
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, skinCatalogURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("baixar catálogo de skins: %w", err)
+		return nil, fmt.Errorf("baixar catálogo de %s: %w", label, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("baixar catálogo de skins: HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("baixar catálogo de %s: HTTP %d", label, resp.StatusCode)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	if err != nil {
+		return nil, err
+	}
+	_ = os.MkdirAll(dataDir(), 0o755)
+	_ = os.WriteFile(cache, b, 0o644)
+	return b, nil
+}
+
+// ListSkinCatalog baixa (com cache de 7 dias) o catálogo público de
+// skins e devolve só as trocáveis pelo subconjunto suportado.
+func (a *App) ListSkinCatalog() ([]SkinOption, error) {
+	b, err := fetchCatalog(skinCatalogURL, "skins-catalog.json", "skins")
 	if err != nil {
 		return nil, err
 	}
@@ -156,8 +172,66 @@ func (a *App) ListSkinCatalog() ([]SkinOption, error) {
 	if err != nil {
 		return nil, fmt.Errorf("catálogo de skins inválido: %w", err)
 	}
-	_ = os.MkdirAll(dataDir(), 0o755)
-	_ = os.WriteFile(cache, b, 0o644)
+	return out, nil
+}
+
+// DecorOption é um sticker ou charm do catálogo público. O ID é o
+// def_index do item — o mesmo número que vai p/ a demo (bits-int).
+type DecorOption struct {
+	ID    int    `json:"id"`
+	Name  string `json:"name"`
+	Image string `json:"image"` // URL no catálogo (baixada em runtime pela UI)
+}
+
+type decorCatalogEntry struct {
+	Name     string `json:"name"`
+	DefIndex string `json:"def_index"`
+	Image    string `json:"image"`
+}
+
+func parseDecorCatalog(b []byte) ([]DecorOption, error) {
+	var entries []decorCatalogEntry
+	if err := json.Unmarshal(b, &entries); err != nil {
+		return nil, err
+	}
+	seen := map[int]bool{}
+	var out []DecorOption
+	for _, e := range entries {
+		id, err := strconv.Atoi(e.DefIndex)
+		if err != nil || id <= 0 || seen[id] || e.Name == "" {
+			continue
+		}
+		seen[id] = true
+		out = append(out, DecorOption{ID: id, Name: e.Name, Image: e.Image})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// ListStickerCatalog baixa (com cache) o catálogo de stickers.
+func (a *App) ListStickerCatalog() ([]DecorOption, error) {
+	b, err := fetchCatalog(stickerCatalogURL, "stickers-catalog.json", "stickers")
+	if err != nil {
+		return nil, err
+	}
+	out, err := parseDecorCatalog(b)
+	if err != nil {
+		return nil, fmt.Errorf("catálogo de stickers inválido: %w", err)
+	}
+	return out, nil
+}
+
+// ListCharmCatalog baixa (com cache) o catálogo de charms
+// (keychains no nome do catálogo público).
+func (a *App) ListCharmCatalog() ([]DecorOption, error) {
+	b, err := fetchCatalog(charmCatalogURL, "charms-catalog.json", "charms")
+	if err != nil {
+		return nil, err
+	}
+	out, err := parseDecorCatalog(b)
+	if err != nil {
+		return nil, fmt.Errorf("catálogo de charms inválido: %w", err)
+	}
 	return out, nil
 }
 
@@ -188,13 +262,31 @@ func skinSlotKey(sl SkinSlot) string {
 	return sl.Slot
 }
 
-// activeSkinSlots devolve os slots preenchidos (paint > 0): todas
-// as armas escolhidas (uma por defindex), depois faca e luva.
+// hasDecoration diz se o slot de arma tem sticker ou charm
+// escolhido (v0.41.0) — vale mesmo sem troca de paint.
+func hasDecoration(sl SkinSlot) bool {
+	if sl.Slot != "arma" {
+		return false
+	}
+	if sl.Charm.ID > 0 {
+		return true
+	}
+	for _, st := range sl.Stickers {
+		if st.ID > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// activeSkinSlots devolve os slots preenchidos (paint > 0 ou
+// stickers/charm): todas as armas escolhidas (uma por defindex),
+// depois faca e luva.
 func activeSkinSlots(s Settings) []SkinSlot {
 	seen := map[string]bool{}
 	var armas, resto []SkinSlot
 	for _, sl := range s.SkinSlots {
-		if sl.DefIndex <= 0 || sl.Paint <= 0 || seen[skinSlotKey(sl)] {
+		if sl.DefIndex <= 0 || (sl.Paint <= 0 && !hasDecoration(sl)) || seen[skinSlotKey(sl)] {
 			continue
 		}
 		seen[skinSlotKey(sl)] = true
@@ -210,26 +302,154 @@ func activeSkinSlots(s Settings) []SkinSlot {
 }
 
 // rewriteDemoSkins aplica todas as trocas em cadeia sobre cópias
-// temporárias (demo-skin-1.dem, demo-skin-2.dem...). Falha numa
-// troca não derruba as outras: segue com a última cópia boa e
-// registra o aviso. Devolve (caminho final ou "", detalhes, avisos).
+// temporárias (demo-skin-1.dem, demo-skin-2.dem...): por arma,
+// primeiro o finish (se escolhido), depois stickers/charm (se
+// escolhidos). Falha numa troca não derruba as outras: segue com
+// a última cópia boa e registra o aviso. Devolve (caminho final
+// ou "", detalhes, avisos).
 func rewriteDemoSkins(ctx context.Context, demoPath, playerSteamID, dir string, slots []SkinSlot) (string, []string, []string) {
 	cur := demoPath
+	step := 0
 	var details, warnings []string
-	for i, sl := range slots {
-		outPath := filepath.Join(dir, fmt.Sprintf("demo-skin-%d.dem", i+1))
-		detail, err := rewriteDemoSkin(ctx, cur, playerSteamID, outPath, sl)
-		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("%s: %v", skinSlotSummary(sl), err))
-			continue
+	next := func() string {
+		step++
+		return filepath.Join(dir, fmt.Sprintf("demo-skin-%d.dem", step))
+	}
+	for _, sl := range slots {
+		if sl.Paint > 0 {
+			outPath := next()
+			detail, err := rewriteDemoSkin(ctx, cur, playerSteamID, outPath, sl)
+			if err != nil {
+				warnings = append(warnings, fmt.Sprintf("%s: %v", skinSlotSummary(sl), err))
+			} else {
+				details = append(details, skinSlotSummary(sl)+" ("+detail+")")
+				cur = outPath
+			}
 		}
-		details = append(details, skinSlotSummary(sl)+" ("+detail+")")
-		cur = outPath
+		if hasDecoration(sl) {
+			outPath := next()
+			detail, warn, err := rewriteDemoDecor(ctx, cur, playerSteamID, outPath, sl)
+			if err != nil {
+				warnings = append(warnings, fmt.Sprintf("%s: %v", decorSummary(sl), err))
+			} else {
+				details = append(details, decorSummary(sl)+" ("+detail+")")
+				cur = outPath
+				if warn != "" {
+					warnings = append(warnings, warn)
+				}
+			}
+		}
 	}
 	if cur == demoPath {
 		return "", details, warnings
 	}
 	return cur, details, warnings
+}
+
+// charmDefaultPos: posição padrão p/ ADICIONAR charm numa arma
+// que não tem um na demo, colhida de exemplos reais por defindex
+// (scan da demo de referência, v0.41.0). Arma fora da tabela não
+// tem posição conhecida: o charm só entra se a arma já tiver um
+// na demo (troca mantendo a posição dela); senão é pulado com
+// aviso no log — nunca inventar posição.
+var charmDefaultPos = map[int][3]float64{
+	4:  {5.928234, 0.4693784, 2.5481195},   // Glock-18
+	7:  {24.765503, 0.22683391, 1.8393131}, // AK-47
+	9:  {40.331223, 0.502287, 8.546623},    // AWP
+	16: {15.829429, 0.6759739, 14.857732},  // M4A4
+	60: {32.501526, 0.68744254, 4.3132124}, // M4A1-S
+	61: {19.213531, 0.757686, 4.301},       // USP-S
+}
+
+// decorSpec monta a spec do sidecar ("113=i75,114=f0,299=i7,..."):
+// sticker slot i -> id 113+4i (bits-int) + wear 114+4i (float);
+// charm -> 299 (bits-int) + pattern 306 (bits-int) e, quando há
+// posição padrão conhecida p/ a arma, 300/301/302 (o sidecar só
+// usa a posição ao adicionar; na troca mantém a da demo).
+func decorSpec(sl SkinSlot) string {
+	var parts []string
+	for i, st := range sl.Stickers {
+		if i > 4 || st.ID <= 0 {
+			continue
+		}
+		parts = append(parts,
+			fmt.Sprintf("%d=i%d", 113+4*i, st.ID),
+			fmt.Sprintf("%d=f%s", 114+4*i, strconv.FormatFloat(st.Wear, 'f', -1, 64)))
+	}
+	if sl.Charm.ID > 0 {
+		parts = append(parts,
+			fmt.Sprintf("299=i%d", sl.Charm.ID),
+			fmt.Sprintf("306=i%d", sl.Charm.Pattern))
+		if pos, ok := charmDefaultPos[sl.DefIndex]; ok {
+			for j, v := range pos {
+				parts = append(parts, fmt.Sprintf("%d=f%s", 300+j,
+					strconv.FormatFloat(v, 'f', -1, 64)))
+			}
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
+// rewriteDemoDecor gera a cópia temporária da demo com os
+// stickers/charm do slot aplicados. Devolve (detalhe, aviso, erro):
+// aviso = charm pulado por falta de posição conhecida (stickers
+// aplicados mesmo assim).
+func rewriteDemoDecor(ctx context.Context, demoPath, playerSteamID, outPath string, sl SkinSlot) (string, string, error) {
+	account := accountID(playerSteamID)
+	if account == "" {
+		return "", "", fmt.Errorf("SteamID do jogador inválido para aplicar stickers/charm")
+	}
+	exe, err := ensureSkinSidecar()
+	if err != nil {
+		return "", "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		return "", "", err
+	}
+	cmd := exec.CommandContext(ctx, exe, "decorate", demoPath, outPath,
+		strconv.Itoa(sl.DefIndex), account, decorSpec(sl))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", "", fmt.Errorf("sidecar de skins: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	if fi, err := os.Stat(outPath); err != nil || fi.Size() == 0 {
+		return "", "", fmt.Errorf("sidecar de skins não gerou a cópia da demo")
+	}
+	detail := strings.TrimSpace(string(out))
+	warn := ""
+	if sl.Charm.ID > 0 && !strings.Contains(detail, "charm_skipped_updates=0") {
+		warn = fmt.Sprintf("charm da %s pulado: a arma não tem charm nesta demo e não há posição padrão conhecida p/ ela (stickers aplicados normalmente)",
+			weaponLabel(sl))
+	}
+	return detail, warn, nil
+}
+
+func weaponLabel(sl SkinSlot) string {
+	if sl.WeaponName != "" {
+		return sl.WeaponName
+	}
+	return fmt.Sprintf("arma def %d", sl.DefIndex)
+}
+
+func decorSummary(sl SkinSlot) string {
+	var bits []string
+	n := 0
+	for _, st := range sl.Stickers {
+		if st.ID > 0 {
+			n++
+		}
+	}
+	if n > 0 {
+		bits = append(bits, fmt.Sprintf("%d sticker(s)", n))
+	}
+	if sl.Charm.ID > 0 {
+		name := sl.Charm.Name
+		if name == "" {
+			name = fmt.Sprintf("charm %d", sl.Charm.ID)
+		}
+		bits = append(bits, name)
+	}
+	return weaponLabel(sl) + ": " + strings.Join(bits, " + ")
 }
 
 // rewriteDemoSkin gera a cópia temporária da demo com o finish de

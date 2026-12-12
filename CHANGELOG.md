@@ -5,6 +5,32 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.41.0] - 2026-12-12
+
+### Adicionado
+
+- **Stickers e charm nas armas** (Configurações → Skins): cada
+  arma ganha 5 slots visuais de sticker (com wear) e 1 slot de
+  charm (com pattern), com busca e imagem do catálogo público
+  (ByMykel/CSGO-API, baixado em runtime com cache). Vale junto
+  com a troca de skin ou sozinho, sem trocar o finish: tudo é
+  aplicado na mesma cópia temporária da demo, e a original nunca
+  é tocada. Charm troca mantendo a posição que já está na demo;
+  adicionar charm novo usa posição padrão conhecida só em
+  Glock-18, AK-47, AWP, M4A4, M4A1-S e USP-S (colhida de
+  exemplos reais) — nas outras armas, se a arma não tem charm na
+  demo, ele é pulado e o log avisa (os stickers seguem). Sem
+  rotação/offset de sticker e sem agentes nesta versão. Provado
+  na leitura da demo reescrita (trocar/adicionar sticker, trocar
+  charm mantendo a posição, adicionar charm, isolamento dos
+  outros jogadores); o visual dentro do CS2 ainda é a
+  confirmação no PC do usuário.
+- **Aba Skins redesenhada — direção C "Foco na arma"**: lista de
+  slots à esquerda (arma/faca/luva, com ponto de troca escolhida)
+  e a skin grande à direita, wear em slider com as faixas
+  Factory New → Battle-Scarred, seed com Sortear, busca/grade do
+  catálogo e limpar slot — sem perder nenhuma função.
+
 ## [0.40.0] - 2026-12-12
 
 ### Corrigido

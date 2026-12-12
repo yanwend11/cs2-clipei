@@ -83,6 +83,16 @@ export async function listSkinCatalog() {
   return backend().ListSkinCatalog()
 }
 
+export async function listStickerCatalog() {
+  if (!isDesktop()) return []
+  return backend().ListStickerCatalog()
+}
+
+export async function listCharmCatalog() {
+  if (!isDesktop()) return []
+  return backend().ListCharmCatalog()
+}
+
 export async function listFaceitMatches(nickname, apiKey) {
   if (!isDesktop()) throw new Error('FACEIT disponível no app desktop.')
   return backend().ListFaceitMatches(nickname, apiKey)

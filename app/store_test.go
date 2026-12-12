@@ -42,3 +42,29 @@ func TestSettingsAntigosComCamposRemovidos(t *testing.T) {
 		}
 	}
 }
+
+// Settings da v0.40.0 (slots sem stickers/charm) carregam na
+// v0.41.0 com decoração vazia e o resto intacto.
+func TestSettingsV040SemStickers(t *testing.T) {
+	old := []byte(`{
+		"skinSwap": true,
+		"skinSlots": [
+			{"slot":"arma","name":"AK-47 | Slate","weaponName":"AK-47",
+			 "defIndex":7,"paint":1035,"seed":42,"wear":0.01}
+		]
+	}`)
+	s := defaultSettings()
+	if err := json.Unmarshal(old, &s); err != nil {
+		t.Fatalf("settings v0.40 não carregaram: %v", err)
+	}
+	s = normalizeSettings(s)
+	if len(s.SkinSlots) != 1 || s.SkinSlots[0].Paint != 1035 {
+		t.Fatalf("slot antigo quebrou: %+v", s.SkinSlots)
+	}
+	if hasDecoration(s.SkinSlots[0]) {
+		t.Fatal("decoração devia vir vazia em settings antigos")
+	}
+	if len(activeSkinSlots(s)) != 1 {
+		t.Fatal("slot antigo devia continuar ativo")
+	}
+}

@@ -305,6 +305,50 @@ func normalizeSettings(s Settings) Settings {
 		if len(sl.Image) > 500 {
 			sl.Image = ""
 		}
+		// Stickers/charm (v0.41.0): só arma tem; valida e corta
+		// em 5 slots. Settings antigos vêm sem os campos (vazios).
+		if sl.Slot != "arma" {
+			sl.Stickers = nil
+			sl.Charm = CharmChoice{}
+		} else {
+			if len(sl.Stickers) > 5 {
+				sl.Stickers = sl.Stickers[:5]
+			}
+			for i := range sl.Stickers {
+				st := &sl.Stickers[i]
+				if st.ID < 0 || st.ID > 1000000 {
+					*st = StickerChoice{}
+					continue
+				}
+				if st.Wear < 0 {
+					st.Wear = 0
+				}
+				if st.Wear > 1 {
+					st.Wear = 1
+				}
+				if len(st.Name) > 120 {
+					st.Name = st.Name[:120]
+				}
+				if len(st.Image) > 500 {
+					st.Image = ""
+				}
+			}
+			if sl.Charm.ID < 0 || sl.Charm.ID > 1000000 {
+				sl.Charm = CharmChoice{}
+			}
+			if sl.Charm.Pattern < 0 {
+				sl.Charm.Pattern = 0
+			}
+			if sl.Charm.Pattern > 10000000 {
+				sl.Charm.Pattern = 10000000
+			}
+			if len(sl.Charm.Name) > 120 {
+				sl.Charm.Name = sl.Charm.Name[:120]
+			}
+			if len(sl.Charm.Image) > 500 {
+				sl.Charm.Image = ""
+			}
+		}
 		slots = append(slots, sl)
 	}
 	s.SkinSlots = slots

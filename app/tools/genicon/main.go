@@ -64,11 +64,11 @@ func run(args []string) error {
 			Name:    "com.wails.cs2-clipei",
 			Version: v,
 		},
-		Description:          "Clips locais a partir de demos do CS2",
-		Compatibility:        winres.Win10AndAbove,
-		DPIAwareness:         winres.DPIPerMonitorV2,
-		UseCommonControlsV6:  true,
-		LongPathAware:        true,
+		Description:         "Clips locais a partir de demos do CS2",
+		Compatibility:       winres.Win10AndAbove,
+		DPIAwareness:        winres.DPIPerMonitorV2,
+		UseCommonControlsV6: true,
+		LongPathAware:       true,
 	})
 	vi := version.Info{FileVersion: v, ProductVersion: v}
 	vi.Set(0x0409, "CompanyName", "cs2-clipei")

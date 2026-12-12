@@ -130,57 +130,377 @@ const CfgRow = ({ label, children }) => (
   </div>
 )
 
-// Slot visual de skin (arma/faca/luva): busca no catálogo, grade com
-// imagem, seed/wear e limpar. Imagens vêm da URL do catálogo em
-// runtime — nada redistribuído no app.
-function SkinSlotCard({ title, icon, slot, weaponName, value, catalog, onChange }) {
+// Skins — direção C "Foco na arma" (preview aprovado pelo Yan):
+// lista de slots à esquerda, skin grande à direita, wear em slider
+// com as faixas Factory New → Battle-Scarred e seed com Sortear.
+// Stickers (5 slots visuais + wear) e charm (pattern) entraram na
+// v0.41.0 no mesmo painel: clicar no slot troca o picker p/ o
+// catálogo correspondente. Imagens vêm da URL do catálogo em
+// runtime — nada redistribuído no app; sem imagem, fallback é o nome.
+// O catálogo não traz raridade, então nenhum selo de raridade é
+// inventado: o ponto da lista só marca slot preenchido/vazio.
+const WEAR_BANDS = [
+  [0, 0.07, 'Factory New', 'fn'], [0.07, 0.15, 'Minimal Wear', 'mw'],
+  [0.15, 0.38, 'Field-Tested', 'ft'], [0.38, 0.45, 'Well-Worn', 'ww'],
+  [0.45, 1, 'Battle-Scarred', 'bs'],
+]
+const wearLabel = (w) =>
+  (WEAR_BANDS.find(([lo, hi]) => w >= lo && (w < hi || hi === 1)) || WEAR_BANDS[0])[2]
+const finishOf = (name) => (name || '').replace(/^[^|]+\|\s*/, '')
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : lo))
+
+function SkinImg({ src, alt, className, fallback }) {
+  const [broken, setBroken] = useState(false)
+  useEffect(() => { setBroken(false) }, [src])
+  if (!src || broken) return <span className={`${className} skin-img-fallback`}>{fallback}</span>
+  return <img className={className} src={src} alt={alt} loading="lazy"
+    draggable={false} onError={() => setBroken(true)} />
+}
+
+const EMPTY_CHARM = { id: 0, name: '', image: '', pattern: 0 }
+// defindex por arma (espelho do mapa do backend): permite criar o
+// slot só de stickers/charm antes de carregar o catálogo.
+const WEAPON_DEF = {
+  'Desert Eagle': 1, 'Dual Berettas': 2, 'Five-SeveN': 3, 'Glock-18': 4,
+  'AK-47': 7, AUG: 8, AWP: 9, FAMAS: 10, G3SG1: 11, 'Galil AR': 13,
+  M249: 14, M4A4: 16, 'MAC-10': 17, P90: 19, 'MP5-SD': 23, 'UMP-45': 24,
+  XM1014: 25, 'PP-Bizon': 26, 'MAG-7': 27, Negev: 28, 'Sawed-Off': 29,
+  'Tec-9': 30, P2000: 32, 'MP7': 33, 'MP9': 34, Nova: 35, P250: 36,
+  'SCAR-20': 38, 'SG 553': 39, 'SSG 08': 40, 'M4A1-S': 60, 'USP-S': 61,
+  'CZ75-Auto': 63, 'R8 Revolver': 64,
+}
+const stickersOf = (value) => Array.from({ length: 5 },
+  (_, i) => (value?.stickers || [])[i] || { id: 0, name: '', image: '', wear: 0 })
+const charmOf = (value) => value?.charm?.id > 0 ? value.charm : EMPTY_CHARM
+const decoCount = (value) => stickersOf(value).filter((s) => s.id > 0).length
+  + (charmOf(value).id > 0 ? 1 : 0)
+
+function SkinsFocus({ slots, catalog, stickerCatalog, charmCatalog, catalogBusy,
+  onLoadCatalog, addableWeapons, onAddWeapon, skinSwap, onSkinSwap, onSave }) {
+  const [selectedKey, setSelectedKey] = useState(null)
   const [search, setSearch] = useState('')
+  const [pickerMode, setPickerMode] = useState('skin') // skin|sticker|charm
+  const [stickerIdx, setStickerIdx] = useState(0)
+  const current = slots.find((s) => s.key === selectedKey)
+    || slots.find((s) => s.value?.paint > 0 || decoCount(s.value) > 0) || slots[0]
+  const { title, slot, weaponName, value, onChange } = current
+  const isWeapon = slot === 'arma'
+  const filled = value?.paint > 0
+  const stickers = stickersOf(value)
+  const charm = charmOf(value)
+  const hasDeco = isWeapon && decoCount(value) > 0
+  const wear = clamp(value?.wear ?? 0.01, 0, 1)
+  const mode = isWeapon ? pickerMode : 'skin'
   const results = catalog
-    .filter((o) => o.slot === slot && (!weaponName || o.weaponName === weaponName) && (!search || o.name.toLowerCase().includes(search.toLowerCase())))
+    .filter((o) => o.slot === slot && (!weaponName || o.weaponName === weaponName)
+      && (!search || o.name.toLowerCase().includes(search.toLowerCase())))
     .slice(0, 24)
+  const decorResults = (mode === 'charm' ? charmCatalog : stickerCatalog)
+    .filter((o) => !search || o.name.toLowerCase().includes(search.toLowerCase()))
+    .slice(0, 24)
+  const pickSlot = (key) => { setSelectedKey(key); setSearch(''); setPickerMode('skin') }
+  const pickMode = (m, idx) => {
+    setPickerMode(m); setSearch('')
+    if (idx !== undefined) setStickerIdx(idx)
+  }
+  // Slot só de decoração (sem paint) também existe: cria o valor
+  // com paint 0 e o defindex da arma.
+  const baseValue = () => value || {
+    slot, name: '', weaponName: weaponName || title, image: '',
+    defIndex: WEAPON_DEF[weaponName] || catalog.find((o) => o.weaponName === weaponName)?.defIndex || 0,
+    paint: 0, seed: 0, wear: 0.01, stickers: [], charm: EMPTY_CHARM,
+  }
+  const setSticker = (i, choice) => {
+    const next = stickersOf(value)
+    next[i] = choice || { id: 0, name: '', image: '', wear: 0 }
+    onChange({ ...baseValue(), stickers: next, charm })
+  }
+  const setCharm = (choice) => onChange({
+    ...baseValue(), stickers, charm: choice || EMPTY_CHARM,
+  })
+  const selSticker = stickers[stickerIdx]
   return (
-    <div className="skin-slot">
-      <div className="skin-slot-head"><span>{icon}</span><strong>{title}</strong>
-        {value?.paint > 0 && <button className="small" onClick={() => onChange(null)}>Limpar</button>}
+    <>
+      <div className="skins-head">
+        <h2>Skins</h2>
+        <ToggleRow on={!!skinSwap} onChange={onSkinSwap}>Trocar skins na demo</ToggleRow>
+        <span className="cfg-expchip">experimental</span>
+        <div className="skins-head-actions">
+          <button type="button" className="ghost" onClick={onLoadCatalog} disabled={catalogBusy}>
+            {catalogBusy ? 'Carregando…'
+              : catalog.length ? `Catálogo carregado (${catalog.length})` : 'Carregar catálogo'}
+          </button>
+          <button type="button" className="primary" onClick={onSave}>Salvar skins</button>
+        </div>
       </div>
-      {value?.paint > 0 ? (
-        <div className="skin-chosen">
-          {value.image && <img src={value.image} alt="" />}
-          <div>
-            <strong>{value.name}</strong>
-            <div className="row skin-nums">
-              <label>Seed
-                <input type="number" min="0" max="1000" value={value.seed || 0}
-                  onChange={(e) => onChange({ ...value, seed: Number(e.target.value) })} />
-              </label>
-              <label>Wear
-                <input type="number" min="0" max="1" step="0.01" value={value.wear ?? 0.01}
-                  onChange={(e) => onChange({ ...value, wear: Number(e.target.value) })} />
-              </label>
+      <div className="skins-layout">
+        <div className="skin-list" role="group" aria-label="Slots de skin">
+          {slots.map((s) => {
+            const hasPaint = s.value?.paint > 0
+            const nDeco = s.slot === 'arma' ? decoCount(s.value) : 0
+            const has = hasPaint || nDeco > 0
+            const nStickers = stickersOf(s.value).filter((x) => x.id > 0).length
+            const label = hasPaint ? finishOf(s.value.name)
+              : nDeco > 0
+                ? [nStickers ? `${nStickers} sticker${nStickers > 1 ? 's' : ''}` : '',
+                  charmOf(s.value).id > 0 ? 'Charm' : ''].filter(Boolean).join(' + ')
+                : 'Sem troca'
+            return (
+              <button key={s.key} type="button" aria-pressed={s.key === current.key}
+                className={s.key === current.key ? 'skin-row sel' : 'skin-row'}
+                onClick={() => pickSlot(s.key)}>
+                <SkinImg className="skin-row-thumb" src={hasPaint ? s.value.image : ''}
+                  alt="" fallback={s.value?.weaponName || s.title} />
+                <span className="skin-row-meta">
+                  <span className="skin-row-weapon">{s.value?.weaponName || s.title}</span>
+                  <strong className={has ? '' : 'skin-row-empty'}>{label}</strong>
+                </span>
+                <span className={has ? 'skin-dot on' : 'skin-dot'}
+                  title={has ? 'Troca escolhida' : 'Mantém a da demo'} />
+              </button>
+            )
+          })}
+          {addableWeapons.length > 0 && (
+            <select className="skin-add" defaultValue="" aria-label="Adicionar arma"
+              onChange={(e) => {
+                if (e.target.value) { onAddWeapon(e.target.value); pickSlot(`arma:${e.target.value}`) }
+                e.target.value = ''
+              }}>
+              <option value="">+ Adicionar arma</option>
+              {addableWeapons.map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          )}
+        </div>
+        <div className="skin-detail">
+          <div className="skin-detail-head">
+            <div className="skin-detail-titles">
+              <span className="skin-detail-weapon">{value?.weaponName || title}</span>
+              <h3>{filled ? value.name : title}</h3>
             </div>
+            {filled && (
+              <button type="button" className="small"
+                onClick={() => onChange(hasDeco
+                  ? { ...value, name: '', image: '', paint: 0 } : null)}>
+                Limpar skin
+              </button>
+            )}
+            {!filled && value && !hasDeco && (
+              <button type="button" className="small" onClick={() => onChange(null)}>
+                Remover
+              </button>
+            )}
+          </div>
+          <div className="skin-stage">
+            {filled
+              ? <SkinImg className="skin-stage-img" src={value.image} alt={value.name}
+                  fallback={value.name} />
+              : <span className="skin-stage-empty">Mantém a skin da demo.<br />
+                  Escolha uma skin, stickers ou charm abaixo.</span>}
+          </div>
+          {filled && (
+            <>
+              <div className="skin-wear-head">
+                <span className="skin-ctl-label">Wear</span>
+                <span className="skin-wear-value">{wear.toFixed(3)}</span>
+                <span className="muted">{wearLabel(wear)}</span>
+                <input className="skin-wear-num" type="number" min="0" max="1" step="0.001"
+                  aria-label="Wear exato" value={value.wear ?? 0.01}
+                  onChange={(e) => onChange({ ...value, wear: clamp(Number(e.target.value), 0, 1) })} />
+              </div>
+              <div className="skin-wear-track">
+                <div className="skin-wear-bands" aria-hidden="true">
+                  {WEAR_BANDS.map(([lo, hi, label, id]) => (
+                    <span key={id} className={`skin-band ${id}`} title={label}
+                      style={{ width: `${(hi - lo) * 100}%` }} />
+                  ))}
+                </div>
+                <input className="skin-wear-slider" type="range" min="0" max="1" step="0.001"
+                  aria-label={`Wear: ${wear.toFixed(3)}, ${wearLabel(wear)}`} value={wear}
+                  onChange={(e) => onChange({ ...value, wear: clamp(Number(e.target.value), 0, 1) })} />
+              </div>
+              <div className="skin-wear-ticks" aria-hidden="true">
+                {[0, 0.07, 0.15, 0.38, 0.45, 1].map((t) => (
+                  <span key={t} style={{ left: `${t * 100}%` }}>{t.toFixed(2)}</span>
+                ))}
+              </div>
+              <div className="skin-seed-row">
+                <label className="skin-ctl-label" htmlFor="skin-seed">Seed</label>
+                <input id="skin-seed" className="skin-seed-num" type="number"
+                  min="0" max="1000" value={value.seed || 0}
+                  onChange={(e) => onChange({
+                    ...value, seed: Math.round(clamp(Number(e.target.value), 0, 1000)),
+                  })} />
+                <button type="button" className="small skin-roll"
+                  onClick={() => onChange({ ...value, seed: Math.floor(Math.random() * 1001) })}>
+                  Sortear
+                </button>
+                <span className="muted">padrão da pintura na arma</span>
+              </div>
+            </>
+          )}
+          {isWeapon && (
+            <div className="deco">
+              <div className="deco-groups">
+                <div className="deco-group">
+                  <span className="skin-ctl-label">Stickers</span>
+                  <div className="deco-slots" role="group" aria-label="Slots de sticker">
+                    {stickers.map((st, i) => (
+                      <button key={i} type="button"
+                        aria-pressed={mode === 'sticker' && stickerIdx === i}
+                        aria-label={st.id > 0 ? `Sticker ${i + 1}: ${st.name}` : `Sticker ${i + 1}: vazio`}
+                        title={st.id > 0 ? st.name : `Slot ${i + 1} vazio`}
+                        className={'deco-slot'
+                          + (st.id > 0 ? ' filled' : '')
+                          + (mode === 'sticker' && stickerIdx === i ? ' sel' : '')}
+                        onClick={() => pickMode('sticker', i)}>
+                        {st.id > 0
+                          ? <SkinImg className="deco-slot-img" src={st.image} alt=""
+                              fallback={finishOf(st.name)} />
+                          : <span className="deco-slot-num">{i + 1}</span>}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="deco-group">
+                  <span className="skin-ctl-label">Charm</span>
+                  <div className="deco-slots">
+                    <button type="button" aria-pressed={mode === 'charm'}
+                      aria-label={charm.id > 0 ? `Charm: ${charm.name}` : 'Charm: vazio'}
+                      title={charm.id > 0 ? charm.name : 'Sem charm'}
+                      className={'deco-slot'
+                        + (charm.id > 0 ? ' filled' : '')
+                        + (mode === 'charm' ? ' sel' : '')}
+                      onClick={() => pickMode('charm')}>
+                      {charm.id > 0
+                        ? <SkinImg className="deco-slot-img" src={charm.image} alt=""
+                            fallback={finishOf(charm.name)} />
+                        : <span className="deco-slot-num">+</span>}
+                    </button>
+                  </div>
+                </div>
+              </div>
+              {mode === 'sticker' && selSticker.id > 0 && (
+                <div className="deco-ctl">
+                  <span className="deco-name" title={selSticker.name}>
+                    {finishOf(selSticker.name)}
+                  </span>
+                  <label className="skin-ctl-label" htmlFor="sticker-wear">Wear</label>
+                  <input id="sticker-wear" className="deco-wear" type="range"
+                    min="0" max="1" step="0.01" value={clamp(selSticker.wear || 0, 0, 1)}
+                    aria-label={`Wear do sticker: ${clamp(selSticker.wear || 0, 0, 1).toFixed(2)}`}
+                    onChange={(e) => setSticker(stickerIdx,
+                      { ...selSticker, wear: clamp(Number(e.target.value), 0, 1) })} />
+                  <span className="deco-wear-value">
+                    {clamp(selSticker.wear || 0, 0, 1).toFixed(2)}
+                  </span>
+                  <button type="button" className="small"
+                    onClick={() => setSticker(stickerIdx, null)}>
+                    Limpar slot
+                  </button>
+                </div>
+              )}
+              {mode === 'charm' && charm.id > 0 && (
+                <div className="deco-ctl">
+                  <span className="deco-name" title={charm.name}>{finishOf(charm.name)}</span>
+                  <label className="skin-ctl-label" htmlFor="charm-pattern">Pattern</label>
+                  <input id="charm-pattern" className="skin-seed-num" type="number"
+                    min="0" max="10000000" value={charm.pattern || 0}
+                    onChange={(e) => setCharm({
+                      ...charm,
+                      pattern: Math.round(clamp(Number(e.target.value), 0, 10000000)),
+                    })} />
+                  <button type="button" className="small skin-roll"
+                    onClick={() => setCharm(
+                      { ...charm, pattern: Math.floor(Math.random() * 1000000) })}>
+                    Sortear
+                  </button>
+                  <button type="button" className="small" onClick={() => setCharm(null)}>
+                    Limpar charm
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+          <div className="skin-picker">
+            {isWeapon && (
+              <div className="skin-mode" role="group" aria-label="O que escolher">
+                {[['skin', 'Skin'], ['sticker', 'Stickers'], ['charm', 'Charm']].map(([m, label]) => (
+                  <button key={m} type="button" aria-pressed={mode === m}
+                    className={mode === m ? 'skin-mode-btn sel' : 'skin-mode-btn'}
+                    onClick={() => pickMode(m)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+            <input className="skin-search" type="text"
+              placeholder={mode === 'skin' ? `Buscar ${title}…`
+                : mode === 'sticker' ? `Buscar sticker p/ o slot ${stickerIdx + 1}…`
+                  : 'Buscar charm…'}
+              aria-label={mode === 'skin' ? `Buscar skin de ${title}`
+                : mode === 'sticker' ? 'Buscar sticker' : 'Buscar charm'}
+              value={search} onChange={(e) => setSearch(e.target.value)} />
+            {(mode === 'skin' ? catalog : mode === 'sticker' ? stickerCatalog : charmCatalog).length === 0
+              ? (
+                <p className="muted small-text">
+                  Carregue o catálogo para buscar.{' '}
+                  <button type="button" className="small" onClick={onLoadCatalog}
+                    disabled={catalogBusy}>
+                    {catalogBusy ? 'Carregando…' : 'Carregar catálogo'}
+                  </button>
+                </p>
+              ) : mode === 'skin' ? (
+                <div className="skin-grid">
+                  {results.map((o) => {
+                    const sel = filled && o.defIndex === value.defIndex && o.paint === value.paint
+                    return (
+                      <button key={`${o.defIndex}|${o.paint}|${o.name}`} type="button"
+                        className={sel ? 'skin-item sel' : 'skin-item'} title={o.name}
+                        aria-pressed={sel}
+                        onClick={() => onChange({ ...baseValue(), slot, name: o.name,
+                          weaponName: o.weaponName, image: o.image,
+                          defIndex: o.defIndex, paint: o.paint,
+                          seed: value?.seed || 0, wear: value?.wear ?? 0.01,
+                          stickers, charm })}>
+                        <SkinImg className="skin-item-img" src={o.image} alt=""
+                          fallback={finishOf(o.name)} />
+                        <span>{finishOf(o.name)}</span>
+                      </button>
+                    )
+                  })}
+                  {results.length === 0 && <p className="muted small-text">Nada encontrado.</p>}
+                </div>
+              ) : (
+                <div className="skin-grid">
+                  {decorResults.map((o) => {
+                    const sel = mode === 'sticker'
+                      ? selSticker.id === o.id : charm.id === o.id
+                    return (
+                      <button key={o.id} type="button"
+                        className={sel ? 'skin-item sel' : 'skin-item'} title={o.name}
+                        aria-pressed={sel}
+                        onClick={() => (mode === 'sticker'
+                          ? setSticker(stickerIdx, {
+                            id: o.id, name: o.name, image: o.image,
+                            wear: selSticker.id === o.id ? selSticker.wear || 0 : 0,
+                          })
+                          : setCharm({
+                            id: o.id, name: o.name, image: o.image,
+                            pattern: charm.id === o.id ? charm.pattern || 0 : 0,
+                          }))}>
+                        <SkinImg className="skin-item-img" src={o.image} alt=""
+                          fallback={finishOf(o.name)} />
+                        <span>{finishOf(o.name)}</span>
+                      </button>
+                    )
+                  })}
+                  {decorResults.length === 0 && <p className="muted small-text">Nada encontrado.</p>}
+                </div>
+              )}
           </div>
         </div>
-      ) : <p className="muted small-text">Nenhuma troca — mantém a da demo.</p>}
-      <input className="skin-search" type="text" placeholder={`Buscar ${title.toLowerCase()}…`}
-        value={search} onChange={(e) => setSearch(e.target.value)} />
-      {catalog.length === 0
-        ? <p className="muted small-text">Carregue o catálogo para buscar.</p>
-        : (
-          <div className="skin-grid">
-            {results.map((o) => (
-              <button key={`${o.defIndex}|${o.paint}|${o.name}`} className="skin-item"
-                title={o.name}
-                onClick={() => onChange({ slot, name: o.name, weaponName: o.weaponName,
-                  image: o.image, defIndex: o.defIndex, paint: o.paint,
-                  seed: value?.seed || 0, wear: value?.wear ?? 0.01 })}>
-                {o.image && <img src={o.image} alt="" loading="lazy" />}
-                <span>{o.name.replace(/^[^|]+\|\s*/, '')}</span>
-              </button>
-            ))}
-            {results.length === 0 && <p className="muted small-text">Nada encontrado.</p>}
-          </div>
-        )}
-    </div>
+      </div>
+    </>
   )
 }
 
@@ -1505,6 +1825,8 @@ export default function App() {
   const [minRoundKills, setMinRoundKills] = useState(0)
   const [minClipKills, setMinClipKills] = useState(0)
   const [skinCatalog, setSkinCatalog] = useState([])
+  const [stickerCatalog, setStickerCatalog] = useState([])
+  const [charmCatalog, setCharmCatalog] = useState([])
   const [configTab, setConfigTab] = useState('setup')
   const [showCustomRes, setShowCustomRes] = useState(false)
   const [extraWeapons, setExtraWeapons] = useState([]) // slots de arma vazios adicionados
@@ -2495,43 +2817,35 @@ export default function App() {
               )
             })()}
             {configTab === 'skins' && (
-            <section className="card">
-              <h2>Skins na demo</h2>
-              <div className="row between">
-                <label className="inline-field">
-                  <input type="checkbox" checked={!!state.settings.skinSwap}
-                    onChange={(e) => setSettings({ skinSwap: e.target.checked })} />
-                  Trocar skins (experimental)
-                </label>
-                <button className="ghost" onClick={() => run('skins', async () => setSkinCatalog(await api.listSkinCatalog()))}>
-                  {skinCatalog.length ? `Catálogo carregado (${skinCatalog.length})` : 'Carregar catálogo'}
-                </button>
-              </div>
-              <div className="skin-slots">
-                {shownWeapons.map((name) => (
-                  <SkinSlotCard key={name} title={name} icon="" slot="arma" weaponName={name}
-                    catalog={skinCatalog}
-                    value={weaponSlots.find((x) => x.weaponName === name) || null}
-                    onChange={(v) => setWeaponSlot(name, v)} />
-                ))}
-                <SkinSlotCard title="Faca" icon="" slot="faca" catalog={skinCatalog}
-                  value={skinSlot('faca')} onChange={(v) => setSkinSlot('faca', v)} />
-                <SkinSlotCard title="Luva" icon="" slot="luva" catalog={skinCatalog}
-                  value={skinSlot('luva')} onChange={(v) => setSkinSlot('luva', v)} />
-              </div>
-              {addableWeapons.length > 0 && (
-                <div className="row">
-                  <select className="skin-add" defaultValue=""
-                    onChange={(e) => { if (e.target.value) setExtraWeapons((w) => [...w, e.target.value]); e.target.value = '' }}>
-                    <option value="">+ Adicionar arma (M4, AWP, Desert Eagle…)</option>
-                    {addableWeapons.map((n) => <option key={n} value={n}>{n}</option>)}
-                  </select>
-                </div>
-              )}
+            <section className="skins-section">
+              <SkinsFocus
+                slots={[
+                  ...shownWeapons.map((name) => ({
+                    key: `arma:${name}`, title: name, slot: 'arma', weaponName: name,
+                    value: weaponSlots.find((x) => x.weaponName === name) || null,
+                    onChange: (v) => setWeaponSlot(name, v),
+                  })),
+                  { key: 'faca', title: 'Faca', slot: 'faca',
+                    value: skinSlot('faca'), onChange: (v) => setSkinSlot('faca', v) },
+                  { key: 'luva', title: 'Luva', slot: 'luva',
+                    value: skinSlot('luva'), onChange: (v) => setSkinSlot('luva', v) },
+                ]}
+                catalog={skinCatalog} stickerCatalog={stickerCatalog}
+                charmCatalog={charmCatalog} catalogBusy={busy === 'skins'}
+                onLoadCatalog={() => run('skins', async () => {
+                  const [skins, stickers, charms] = await Promise.all([
+                    api.listSkinCatalog(), api.listStickerCatalog(), api.listCharmCatalog(),
+                  ])
+                  setSkinCatalog(skins); setStickerCatalog(stickers); setCharmCatalog(charms)
+                })}
+                addableWeapons={addableWeapons}
+                onAddWeapon={(name) => setExtraWeapons((w) => [...w, name])}
+                skinSwap={state.settings.skinSwap}
+                onSkinSwap={(on) => setSettings({ skinSwap: on })}
+                onSave={saveSettings} />
               <Details>
-                <p className="muted">Reescreve uma cópia temporária da demo com os finishes novos (a original nunca é tocada; a cópia é apagada depois). Várias trocas de uma vez; se uma falhar, as outras seguem e o log avisa. A faca troca até de modelo (ex.: Classic → Butterfly Doppler). Arma e luva: só finish de item que já tinha skin na demo, mesmo modelo; sem agentes nesta versão. Catálogo e imagens: ByMykel/CSGO-API (MIT), baixados em runtime com cache local.</p>
+                <p className="muted">Reescreve uma cópia temporária da demo com os finishes novos (a original nunca é tocada; a cópia é apagada depois). Várias trocas de uma vez; se uma falhar, as outras seguem e o log avisa. A faca troca até de modelo (ex.: Classic → Butterfly Doppler). Arma e luva: só finish de item que já tinha skin na demo, mesmo modelo; sem agentes nesta versão. Stickers (5 slots, com wear) e charm entram na arma mesmo sem troca de skin: charm troca mantendo a posição da demo; adicionar charm novo usa posição padrão conhecida só em Glock-18, AK-47, AWP, M4A4, M4A1-S e USP-S — nas outras armas, sem charm na demo ele é pulado e o log avisa. Provado na leitura da demo reescrita; o visual no CS2 é a confirmação no seu PC. Catálogo e imagens: ByMykel/CSGO-API (MIT), baixados em runtime com cache local.</p>
               </Details>
-              <button className="primary" onClick={saveSettings}>Salvar skins</button>
             </section>)}
             {configTab === 'saida' && (
             <section className="card">

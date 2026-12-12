@@ -244,6 +244,29 @@ type SkinSlot struct {
 	Paint      int     `json:"paint"`
 	Seed       int     `json:"seed"` // 0..1000
 	Wear       float64 `json:"wear"` // 0..1
+	// Stickers/Charm (v0.41.0, só slot "arma"): até 5 stickers
+	// (posição = índice) e 1 charm, aplicados na mesma cópia da
+	// demo. Vazios = comportamento de antes; settings antigos
+	// sem os campos carregam com os dois vazios.
+	Stickers []StickerChoice `json:"stickers"`
+	Charm    CharmChoice     `json:"charm"`
+}
+
+// StickerChoice é um sticker escolhido p/ um slot da arma.
+// ID 0 = slot vazio (mantém o da demo).
+type StickerChoice struct {
+	ID    int     `json:"id"`    // def_index do catálogo de stickers
+	Name  string  `json:"name"`  // rótulo do catálogo (exibição/log)
+	Image string  `json:"image"` // URL da imagem no catálogo (runtime)
+	Wear  float64 `json:"wear"`  // 0..1 (0 = novo)
+}
+
+// CharmChoice é o charm escolhido p/ a arma. ID 0 = sem troca.
+type CharmChoice struct {
+	ID      int    `json:"id"`      // def_index do catálogo de keychains
+	Name    string `json:"name"`    // rótulo do catálogo (exibição/log)
+	Image   string `json:"image"`   // URL da imagem no catálogo (runtime)
+	Pattern int    `json:"pattern"` // seed do charm
 }
 
 type ToolStatus struct {

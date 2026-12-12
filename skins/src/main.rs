@@ -16,6 +16,10 @@
 //   spike rewrite <in.dem> <out.dem> <defindex> <account_id> <paint> <seed> <wear>
 //   spike rewrite-knife <in.dem> <out.dem> <steamid64> <novo_def> <paint> <seed> <wear>
 //   spike verify  <demo.dem> <steamid64> <defindex>   (imprime finishes segurados)
+//   spike decorate <in.dem> <out.dem> <defindex> <account_id> <spec>
+//     spec = lista "attr=valor" separada por vírgula; valor "i<id>"
+//     (int nos bits do float: sticker/charm/pattern) ou "f<float>".
+//     Ex.: 113=i75,114=f0,299=i7,306=i12345
 
 use source2_demo::prelude::*;
 use source2_demo::writer::*;
@@ -177,9 +181,18 @@ struct Painter {
 /// alcança nada e a troca falhava com changed_fields=0 (demo de
 /// Cache do Yan, AK paint 801 = baseline).
 fn finish_fields_at(e: &Entity, attrs: &str, paint: u32, seed: u32, wear: f32) -> Vec<(String, FieldValue)> {
+    attr_fields_at(e, attrs, &[(6, paint as f32), (7, seed as f32), (8, wear)])
+}
+
+/// Campos p/ a lista de atributos econ passar a ter os valores
+/// pedidos: troca os slots existentes que diferem e acrescenta os
+/// que faltam (com o tamanho do vetor). O valor já vem codificado
+/// como f32 final: paint/seed/wear são valor float; ids de
+/// sticker/charm e pattern são INT NOS BITS do float
+/// (f32::from_bits(id)) — provado na demo de referência.
+fn attr_fields_at(e: &Entity, attrs: &str, want: &[(u16, f32)]) -> Vec<(String, FieldValue)> {
     let vector = attrs.trim_end_matches('.');
     let count = prop_u32(e, vector).unwrap_or(0);
-    let want = [(6u16, paint as f32), (7, seed as f32), (8, wear)];
     let (mut out, mut have) = (Vec::new(), HashSet::new());
     for i in 0..count {
         let Some(def) = prop_u32(e, &format!("{attrs}{i:04}.m_iAttributeDefinitionIndex"))
@@ -192,7 +205,7 @@ fn finish_fields_at(e: &Entity, attrs: &str, paint: u32, seed: u32, wear: f32) -
         }
     }
     let mut n = count;
-    for (def, v) in want {
+    for &(def, v) in want {
         if have.contains(&def) { continue; }
         let values = [
             FieldValue::Unsigned16(def),
@@ -387,6 +400,217 @@ fn rewrite(input: String, output: String, def: u16, account: u32, paint: u32, se
     })
 }
 
+// --- decorate: stickers + charm (v0.41.0) ---
+//
+// Stickers e charm são atributos econ na MESMA lista dinâmica do
+// paint (m_NetworkedDynamicAttributes). Mapa provado em parse na
+// demo de referência (trocar/adicionar sticker, trocar charm,
+// adicionar charm, com isolamento dos outros jogadores):
+//   sticker slot 0-4: id 113/117/121/125/129 (bits-int),
+//     wear 114/118/122/126/130, rotação 116/120/124/128/132,
+//     offset x/y 278/279 .. 286/287 (floats)
+//   charm: id 299 (bits-int), posição 300/301/302 (float
+//     absoluto por arma), pattern 306 (bits-int)
+// Atributos desconhecidos (290-294, 314, 317 etc.) NUNCA são
+// tocados: a whitelist abaixo é a única porta de escrita.
+// Baseline da classe fica intacta (como na prova): o add força
+// os campos nas instâncias do dono.
+
+/// Codificação esperada do atributo: Some(true) = bits-int,
+/// Some(false) = float, None = fora da whitelist (recusar).
+fn decor_attr_kind(attr: u16) -> Option<bool> {
+    match attr {
+        113 | 117 | 121 | 125 | 129 | 299 | 306 => Some(true),
+        114 | 118 | 122 | 126 | 130 | 116 | 120 | 124 | 128 | 132 => Some(false),
+        278..=287 | 300 | 301 | 302 => Some(false),
+        _ => None,
+    }
+}
+
+/// "113=i75,114=f0.12,299=i7" -> [(113, bits(75)), (114, 0.12), ...]
+fn parse_decor_spec(spec: &str) -> Result<Vec<(u16, f32)>, String> {
+    let mut out: Vec<(u16, f32)> = Vec::new();
+    for part in spec.split(',').filter(|p| !p.trim().is_empty()) {
+        let (attr_s, val_s) = part.split_once('=')
+            .ok_or_else(|| format!("spec inválida: {part:?} (esperado attr=i<id> ou attr=f<float>)"))?;
+        let attr: u16 = attr_s.trim().parse()
+            .map_err(|_| format!("atributo inválido na spec: {attr_s:?}"))?;
+        let bits_int = decor_attr_kind(attr)
+            .ok_or_else(|| format!("atributo {attr} fora da whitelist de stickers/charm; recusando"))?;
+        if out.iter().any(|(a, _)| *a == attr) {
+            return Err(format!("atributo {attr} duplicado na spec"));
+        }
+        let v = if let Some(id_s) = val_s.strip_prefix('i') {
+            if !bits_int {
+                return Err(format!("atributo {attr} é float; use f<valor>, não i<id>"));
+            }
+            let id: u32 = id_s.trim().parse()
+                .map_err(|_| format!("id inválido na spec: {val_s:?}"))?;
+            f32::from_bits(id)
+        } else if let Some(f_s) = val_s.strip_prefix('f') {
+            if bits_int {
+                return Err(format!("atributo {attr} é id (bits-int); use i<id>, não f<valor>"));
+            }
+            f_s.trim().parse::<f32>()
+                .map_err(|_| format!("float inválido na spec: {val_s:?}"))?
+        } else {
+            return Err(format!("valor sem prefixo i/f na spec: {val_s:?}"));
+        };
+        out.push((attr, v));
+    }
+    if out.is_empty() {
+        return Err("spec vazia: nenhum atributo de sticker/charm".into());
+    }
+    Ok(out)
+}
+
+#[derive(Default)]
+struct Decorator {
+    def: u16,
+    account: u32,
+    plan: Vec<(u16, f32)>,
+    changed: u64,
+    added_updates: u64,
+    charm_applied_updates: u64,
+    charm_skipped_updates: u64,
+}
+
+impl Decorator {
+    fn mine(&self, e: &Entity) -> bool {
+        prop_u32(e, ITEM_DEF) == Some(self.def as u32)
+            && prop_u32(e, ACCOUNT) == Some(self.account)
+    }
+    fn has_attr(e: &Entity, attr: u32) -> bool {
+        let count = prop_u32(e, ATTRS.trim_end_matches('.')).unwrap_or(0);
+        (0..count).any(|i| {
+            prop_u32(e, &format!("{ATTRS}{i:04}.m_iAttributeDefinitionIndex")) == Some(attr)
+        })
+    }
+    /// Plano efetivo p/ esta instância. Charm sem posição no plano
+    /// (300/301/302 ausentes) só entra se a arma JÁ tem charm na
+    /// demo (troca mantendo a posição dela); sem charm e sem
+    /// posição conhecida, 299/306 são pulados — nunca inventar
+    /// posição. Stickers seguem normalmente.
+    fn effective_plan(&self, e: &Entity) -> Vec<(u16, f32)> {
+        let wants_charm = self.plan.iter().any(|(a, _)| *a == 299);
+        if !wants_charm {
+            return self.plan.clone();
+        }
+        if Self::has_attr(e, 299) {
+            // Troca: mantém a posição que já está na demo.
+            return self.plan.iter().copied()
+                .filter(|(a, _)| !matches!(a, 300 | 301 | 302)).collect();
+        }
+        let has_position = self.plan.iter().any(|(a, _)| matches!(a, 300 | 301 | 302));
+        if !has_position {
+            return self.plan.iter().copied()
+                .filter(|(a, _)| !matches!(a, 299 | 306)).collect();
+        }
+        self.plan.clone()
+    }
+}
+
+impl DemoRewriter for Decorator {
+    fn interests(&self) -> RewriteInterests {
+        RewriteInterests::ENTITY_FIELDS
+    }
+    fn should_rewrite_entity(&mut self, _: &Context, _: EntityEvents, e: &Entity) -> bool {
+        is_weapon(e.class().name())
+    }
+    fn replace_entity_field(&mut self, _: &Context, _: EntityEvents, e: &Entity, name: &str, _v: &FieldValue) -> Option<FieldValue> {
+        if e.index() == 0 && e.handle() == 0 { return None; } // baseline intacta
+        if !self.mine(e) { return None; }
+        let rest = name.strip_prefix(ATTRS)?;
+        let (slot, field) = rest.split_once('.')?;
+        if field != "m_iRawValue32" && field != "m_flInitialValue" { return None; }
+        let adef = prop_u32(e, &format!("{ATTRS}{slot}.m_iAttributeDefinitionIndex"))?;
+        let plan = self.effective_plan(e);
+        let v = plan.iter().find(|(a, _)| *a as u32 == adef).map(|(_, v)| *v)?;
+        self.changed += 1;
+        Some(FieldValue::Float(v))
+    }
+    fn add_entity_fields(&mut self, _: &Context, _: EntityEvents, e: &Entity) -> Vec<(String, FieldValue)> {
+        if e.index() == 0 && e.handle() == 0 { return Vec::new(); }
+        if !self.mine(e) { return Vec::new(); }
+        let plan = self.effective_plan(e);
+        if self.plan.iter().any(|(a, _)| *a == 299) {
+            if plan.iter().any(|(a, _)| *a == 299) {
+                self.charm_applied_updates += 1;
+            } else {
+                self.charm_skipped_updates += 1;
+            }
+        }
+        let out = attr_fields_at(e, ATTRS, &plan);
+        if !out.is_empty() {
+            self.added_updates += 1;
+            self.changed += out.len() as u64;
+        }
+        out
+    }
+}
+
+fn decorate(input: String, output: String, def: u16, account: u32, spec: String) -> Result<String, String> {
+    let plan = parse_decor_spec(&spec)?;
+    big_stack(move || {
+        // pré-scan: a arma do jogador existe nesta demo?
+        let scan = {
+            let file = File::open(&input).map_err(|e| e.to_string())?;
+            let mut parser = Parser::from_reader(BufReader::new(file)).map_err(|e| e.to_string())?;
+            let t = parser.register_observer::<TargetScan>();
+            { let mut t = t.borrow_mut(); t.def = def; t.account = account; t.gloves = false; }
+            parser.run_to_end().map_err(|e| e.to_string())?;
+            let x = std::mem::take(&mut *t.borrow_mut()); x
+        };
+        if !scan.found {
+            return Err(format!(
+                "arma def {def} do jogador não encontrada nesta demo; stickers/charm só entram em arma que ele usa na partida"));
+        }
+        let inp = BufReader::new(File::open(&input).map_err(|e| e.to_string())?);
+        let out = BufWriter::new(File::create(&output).map_err(|e| e.to_string())?);
+        let mut writer = DemoWriter::from_reader(inp, out).map_err(|e| e.to_string())?;
+        let p = writer.register_rewriter::<Decorator>();
+        {
+            let mut p = p.borrow_mut();
+            p.def = def; p.account = account; p.plan = plan.clone();
+        }
+        writer.run().map_err(|e| e.to_string())?;
+        let p = p.borrow();
+        if p.changed == 0 && p.charm_skipped_updates > 0 {
+            return Err(format!(
+                "charm não aplicado: a arma def {def} não tem charm nesta demo e nenhuma posição padrão conhecida foi informada (stickers, se havia, já estavam como pedidos)"));
+        }
+        let attrs: Vec<String> = plan.iter().map(|(a, _)| a.to_string()).collect();
+        Ok(format!(
+            "changed_fields={} added_updates={} charm_applied_updates={} charm_skipped_updates={} attrs={}",
+            p.changed, p.added_updates, p.charm_applied_updates, p.charm_skipped_updates,
+            attrs.join(",")))
+    })
+}
+
+#[cfg(test)]
+mod decor_tests {
+    use super::*;
+
+    #[test]
+    fn spec_bits_int_vs_float() {
+        let plan = parse_decor_spec("113=i75,114=f0.12,299=i7,306=i12345,300=f24.5").unwrap();
+        assert_eq!(plan[0], (113, f32::from_bits(75)));
+        assert_eq!(plan[1], (114, 0.12));
+        assert_eq!(plan[2], (299, f32::from_bits(7)));
+        assert_eq!(plan[3], (306, f32::from_bits(12345)));
+        assert_eq!(plan[4], (300, 24.5));
+    }
+
+    #[test]
+    fn spec_recusa_fora_da_whitelist_e_codificacao_errada() {
+        // attrs desconhecidos e do paint nunca entram por aqui
+        for bad in ["290=i1", "291=i1", "314=i1", "317=i1", "6=f801", "113=f75",
+                    "114=i3", "299=f7", "113=i75,113=i76", "", "113=75"] {
+            assert!(parse_decor_spec(bad).is_err(), "devia recusar: {bad}");
+        }
+    }
+}
+
 #[derive(Default)]
 struct Dumper {
     steamid: u64,
@@ -470,6 +694,16 @@ fn main() {
                 knife::Finish { paint, seed, wear }).unwrap_or_else(|e| die(&e));
             println!("{msg} -> def={new_def} paint={paint} seed={seed} wear={wear}");
         }
+        Some("decorate") => {
+            let (input, output) = (args[2].clone(), args[3].clone());
+            let def: u16 = args[4].parse().unwrap_or_else(|_| die("def inválido"));
+            let account: u32 = args[5].parse().unwrap_or_else(|_| die("account inválido"));
+            let spec = args[6].clone();
+            if input == output { die("in == out: recusando sobrescrever a original"); }
+            let msg = decorate(input, output, def, account, spec)
+                .unwrap_or_else(|e| die(&e));
+            println!("{msg}");
+        }
         Some("verify") => {
             let (path, steamid) = (args[2].clone(), args[3].parse::<u64>().unwrap_or_else(|_| die("steamid inválido")));
             let def: u16 = args[4].parse().unwrap_or_else(|_| die("def inválido"));
@@ -498,7 +732,7 @@ fn main() {
                 Ok(())
             }).unwrap_or_else(|e: String| die(&e));
         }
-        _ => die("uso: spike scan|rewrite|verify|dump ..."),
+        _ => die("uso: spike scan|rewrite|rewrite-knife|decorate|verify|dump ..."),
     }
 }
 
