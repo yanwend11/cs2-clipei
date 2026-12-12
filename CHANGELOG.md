@@ -5,6 +5,25 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.37.1] - 2026-12-12
+
+### Corrigido
+
+- **Input overlay atrasado**: as teclas acendiam 0–40 ms depois do
+  input (1–2 frames a 60 fps, até ~10 frames a 240 fps) e estados
+  de 1 frame podiam sumir do vídeo. A causa não era a leitura da
+  demo — conferido na demo de referência, o clique do mouse cai no
+  tick exato do tiro — e sim a composição: a lista de imagens do
+  overlay não declarava o fps, o FFmpeg assumia 25 fps e
+  quantizava os tempos dos estados numa grade de 40 ms. Agora cada
+  estado entra no fps do clip e a tecla troca no frame certo
+  (provado com QA de frames: flash de 1 frame aparece no frame
+  exato). O ajuste **Atraso** das configurações também passou a
+  valer em ms de verdade (antes era truncado para tick inteiro e
+  passos de 10 ms quase não mudavam nada); positivo adianta as
+  teclas, negativo atrasa. **Quem tinha compensado o atraso nesse
+  ajuste deve voltar para 0 ms.**
+
 ## [0.37.0] - 2026-12-12
 
 ### Adicionado
