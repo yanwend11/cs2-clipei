@@ -14,6 +14,8 @@ via jogando e entrega os MP4 prontos — e, se quiser, monta o fragmovie
 
 ## Veja em ação
 
+[![Assista à apresentação do cs2-clipei no YouTube](assets/video-thumb.png)](https://www.youtube.com/watch?v=acaumsLfRvU)
+
 **Um clique e ele grava:** o app abre o CS2 em modo de reprodução de
 demo, busca cada momento, grava com POV HUD, overlay de teclas e
 motion blur opcionais, e fecha o jogo no fim. Os clips saem com som,
