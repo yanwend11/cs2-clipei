@@ -207,12 +207,13 @@ func TestEditTextEscaping(t *testing.T) {
 
 func TestEditNormalizeSettings(t *testing.T) {
 	s := editTestSettings()
-	s.EditVertical = "diagonal"
+	s.EditVertical = "blur"
+	s.EditIntro, s.EditOutro, s.EditKillTexts, s.EditProgressBar = true, true, true, true
 	s.EditCardSec = 99
 	s.EditMusicVolume = 500
 	s.EditTitle = strings.Repeat("x", 200)
 	s = normalizeSettings(s)
-	if s.EditVertical != "" || s.EditCardSec != 3 || s.EditMusicVolume != 100 || len(s.EditTitle) != 80 {
+	if s.EditVertical != "" || s.EditIntro || s.EditOutro || s.EditKillTexts || s.EditProgressBar || editEnabled(s) || s.EditCardSec != 3 || s.EditMusicVolume != 100 || len(s.EditTitle) != 80 {
 		t.Fatalf("normalize da edição errado: %+v", s)
 	}
 	// Settings antigos (campos ausentes) ganham os padrões desligados.

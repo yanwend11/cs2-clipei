@@ -6,16 +6,16 @@ package main
 // com o FFmpeg do setup — normalização de resolução/fps, cortes
 // secos ou transições curtas (fade/hblur via xfade + acrossfade),
 // música contínua do usuário com ducking sob o áudio do jogo e
-// fade in/out, texto estilizado pontual (título/canal), intro/outro
-// curtos opcionais e loudness consistente (loudnorm -14 LUFS, alvo
+// fade in/out, intro desenhada sobreposta (preset limpo/
+// fragmovie; texto/cartões básicos removidos na v0.27.0) e
+// loudness consistente (loudnorm -14 LUFS, alvo
 // do YouTube). Referência de formato: fragmovies POV tipo
 // "XANTARES - VIRTUAL INSANITY" — entra direto no gameplay, música
 // contínua sobre os clips, cortes entre jogadas/mapas.
 //
 // A compilação é um arquivo NOVO na pasta de saída; os clips
 // originais nunca são tocados, e falha vira erro no job sem apagar
-// nada. O vertical 9:16 da edição automática continua existindo
-// como opção secundária por clip (Configurações → Edição).
+// nada. O vertical 9:16 por clip foi removido na v0.27.0.
 
 import (
 	"bufio"
@@ -220,14 +220,13 @@ type CompilationRequest struct {
 	MusicPath     string   `json:"musicPath"` // "" = sem música
 	MusicVolume   int      `json:"musicVolume"`
 	MusicDucking  bool     `json:"musicDucking"`
-	TextPosition  string   `json:"textPosition"` // inicio|meio|nenhum
-	Intro         bool     `json:"intro"`
-	Outro         bool     `json:"outro"`
-	// Preset de edição (v0.26.0): ""|desligado = comportamento
-	// atual; "limpo" = intro sobreposta + cortes; "fragmovie" =
-	// intro + kill/corte sincronizados com a batida + flash na
-	// kill. Com preset ligado, texto/cartões antigos são
-	// substituídos pela intro sobreposta.
+	TextPosition  string   `json:"textPosition"` // legado, ignorado (v0.27.0)
+	Intro         bool     `json:"intro"`        // legado, ignorado
+	Outro         bool     `json:"outro"`        // legado, ignorado
+	// Preset de edição (v0.26.0): "desligado" = só juntar os
+	// clips; "limpo" = intro sobreposta + cortes; "fragmovie"
+	// (padrão) = intro + kill/corte sincronizados com a batida +
+	// flash na kill. A única intro é a desenhada sobreposta.
 	Preset       string  `json:"preset"`
 	BeatBPM      float64 `json:"beatBpm"`      // 0 = detectar; >0 = manual
 	BeatOffsetMs int     `json:"beatOffsetMs"` // ajuste fino da grade
@@ -248,15 +247,19 @@ func normalizeCompilation(req CompilationRequest, s Settings) CompilationRequest
 	if req.TransitionSec > 2 {
 		req.TransitionSec = 2
 	}
-	switch req.TextPosition {
-	case "inicio", "meio", "nenhum":
-	default:
-		req.TextPosition = "inicio"
-	}
+	// Texto/cartões básicos removidos na v0.27.0: pedidos antigos
+	// (settings/cliente velho) são neutralizados aqui — nunca
+	// desenhar drawtext básico nem cartão, em nenhum preset.
+	req.TextPosition = "nenhum"
+	req.Intro = false
+	req.Outro = false
 	switch req.Preset {
-	case "", "desligado", "limpo", "fragmovie":
+	case "desligado", "limpo", "fragmovie":
 	default:
-		req.Preset = ""
+		// "" (padrão antigo) e valores inválidos viram fragmovie:
+		// era o caminho que saía sem intro desenhada e com o
+		// texto básico duplicado que o usuário rejeitou.
+		req.Preset = "fragmovie"
 	}
 	if req.BeatBPM < 0 || req.BeatBPM > 300 {
 		req.BeatBPM = 0
@@ -304,8 +307,6 @@ type compilationPlan struct {
 	Durations  []float64
 	HasAudio   []bool
 	MusicPath  string
-	FontPath   string
-	TitleFile  string // "" = sem texto/cartões
 	TotalSec   float64
 	OutputPath string
 	// Fragmovie (v0.26.0): trims por clip, deslocamento da
@@ -318,22 +319,14 @@ type compilationPlan struct {
 
 // compilationTotal: soma dos trechos menos o que as transições
 // sobrepõem (xfade/acrossfade consomem TransitionSec por junção).
+// Cartões de intro/outro não existem mais (v0.27.0).
 func compilationTotal(durations []float64, req CompilationRequest, cardSec float64) float64 {
 	total := 0.0
-	n := len(durations)
 	for _, d := range durations {
 		total += d
 	}
-	if req.Intro {
-		total += cardSec
-		n++
-	}
-	if req.Outro {
-		total += cardSec
-		n++
-	}
-	if req.Transition != "corte" && n > 1 {
-		total -= req.TransitionSec * float64(n-1)
+	if req.Transition != "corte" && len(durations) > 1 {
+		total -= req.TransitionSec * float64(len(durations)-1)
 	}
 	if total < 0 {
 		total = 0
@@ -344,7 +337,7 @@ func compilationTotal(durations []float64, req CompilationRequest, cardSec float
 // compilationFilterComplex monta o grafo: cada clip normalizado
 // (scale+crop 16:9, fps, SAR 1; áudio 48kHz estéreo, silêncio se o
 // clip não tiver áudio), junções por concat (corte seco) ou
-// xfade/acrossfade (fade/hblur), texto estilizado pontual, música
+// xfade/acrossfade (fade/hblur), intro desenhada sobreposta, música
 // contínua com ducking e loudnorm final.
 func compilationFilterComplex(req CompilationRequest, s Settings, plan compilationPlan) string {
 	outW, outH := compilationSize(s)
@@ -352,36 +345,10 @@ func compilationFilterComplex(req CompilationRequest, s Settings, plan compilati
 	if fps <= 0 {
 		fps = 60
 	}
-	cardSec := s.EditCardSec
-	if cardSec <= 0 {
-		cardSec = 1.2
-	}
 	audioFmt := "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo"
 	var g []string
 	var segs []compSegment
 
-	card := func(label string) compSegment {
-		titleSize := outW * 56 / 1000
-		if titleSize < 36 {
-			titleSize = 36
-		}
-		if titleSize > 96 {
-			titleSize = 96
-		}
-		g = append(g, fmt.Sprintf(
-			"color=c=0x0a0a0b:s=%dx%d:r=%d:d=%s,drawbox=x=0:y=h*0.62:w=iw:h=6:color=0xff7a1a:t=fill,%s,format=yuv420p[v%s]",
-			outW, outH, fps, fnum(cardSec),
-			drawTextFilter(plan.FontPath, plan.TitleFile, titleSize, "(w-text_w)/2", "(h-text_h)/2", ""),
-			label))
-		g = append(g, fmt.Sprintf(
-			"anullsrc=channel_layout=stereo:sample_rate=48000,atrim=0:%s,asetpts=PTS-STARTPTS,%s[a%s]",
-			fnum(cardSec), audioFmt, label))
-		return compSegment{duration: cardSec, vLabel: "[v" + label + "]", aLabel: "[a" + label + "]"}
-	}
-
-	if req.Intro && plan.TitleFile != "" && plan.IntroPattern == "" {
-		segs = append(segs, card("intro"))
-	}
 	for i := range plan.Clips {
 		segDur := plan.Durations[i]
 		vTrim, aTrim := "", ""
@@ -410,9 +377,6 @@ func compilationFilterComplex(req CompilationRequest, s Settings, plan compilati
 			vLabel:   fmt.Sprintf("[v%d]", i),
 			aLabel:   fmt.Sprintf("[a%d]", i),
 		})
-	}
-	if req.Outro && plan.TitleFile != "" && plan.IntroPattern == "" {
-		segs = append(segs, card("outro"))
 	}
 
 	// Junções.
@@ -487,21 +451,6 @@ func compilationFilterComplex(req CompilationRequest, s Settings, plan compilati
 		} else {
 			g = append(g, cur+"null"+vFinal)
 		}
-	} else if plan.TitleFile != "" && req.TextPosition != "nenhum" {
-		start := 0.5
-		if req.TextPosition == "meio" {
-			start = plan.TotalSec / 2
-		}
-		size := outW * 44 / 1000
-		if size < 32 {
-			size = 32
-		}
-		if size > 84 {
-			size = 84
-		}
-		enable := fmt.Sprintf("between(t,%s,%s)", fnum(start), fnum(start+3))
-		g = append(g, "[vjoin]"+drawTextFilter(plan.FontPath, plan.TitleFile, size,
-			"(w-text_w)/2", "h*0.82", enable)+vFinal)
 	} else {
 		g = append(g, "[vjoin]null"+vFinal)
 	}
@@ -718,28 +667,6 @@ func (a *App) runCompilation(ctx context.Context, cancel context.CancelFunc, job
 			a.jobLog(job, "Intro sobreposta gerada (logo, título animado com blur de entrada) sobre os primeiros segundos.")
 		}
 		req.Intro, req.Outro = false, false
-	}
-
-	needText := !presetOn && req.Title != "" && (req.TextPosition != "nenhum" || req.Intro || req.Outro)
-	if needText {
-		plan.FontPath = findEditFont()
-		if plan.FontPath == "" {
-			fail(fmt.Errorf("nenhuma fonte do sistema encontrada para o texto (procuradas Arial/Segoe UI em C:\\Windows\\Fonts)"))
-			return
-		}
-		dir := filepath.Join(dataDir(), "jobs", job.ID, "compilacao")
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			fail(err)
-			return
-		}
-		plan.TitleFile = filepath.Join(dir, "title.txt")
-		if err := os.WriteFile(plan.TitleFile, []byte(req.Title), 0o644); err != nil {
-			fail(err)
-			return
-		}
-	} else if !presetOn {
-		req.Intro, req.Outro = false, false
-		plan.TotalSec = compilationTotal(plan.Durations, req, s.EditCardSec)
 	}
 
 	if err := os.MkdirAll(s.OutputDir, 0o755); err != nil {

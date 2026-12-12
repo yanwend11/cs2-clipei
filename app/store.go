@@ -77,9 +77,9 @@ func defaultSettings() Settings {
 		OutputDir: defaultOutputDir(), Pre: 5, Post: 3, MultiGap: 8, MergeGap: 2,
 		HudPreset: "pov", Killfeed: true, Xray: false,
 		Width: 1920, Height: 1080, FPS: 60, Quality: "equilibrada", Encoder: "x264", DisplayMode: "fullscreen",
-		Concat: true, InputOverlayX: 85, InputOverlayY: 85,
+		Concat: true, InputOverlayX: 85, InputOverlayY: 85, GraphicsQuality: "alta",
 		EditCardSec: 1.2, EditMusicVolume: 18,
-		CompTransition: "fade", CompTransitionSec: 0.4, CompTextPosition: "inicio",
+		CompTransition: "fade", CompTransitionSec: 0.4, CompTextPosition: "nenhum", CompPreset: "fragmovie",
 	}
 }
 
@@ -143,6 +143,13 @@ func normalizeSettings(s Settings) Settings {
 	case "fullscreen", "windowed", "borderless":
 	default:
 		s.DisplayMode = d.DisplayMode
+	}
+	switch s.GraphicsQuality {
+	case "alta", "como-esta":
+	default:
+		// Settings antigos: o pedido é gravar em alta sem mexer
+		// nas configs de jogar — padrão "alta", desligável na UI.
+		s.GraphicsQuality = "alta"
 	}
 	switch s.FPS {
 	case 30, 60, 120, 240:
@@ -296,12 +303,15 @@ func normalizeSettings(s Settings) Settings {
 		slots = append(slots, sl)
 	}
 	s.SkinSlots = slots
-	// Edição automática: valor fora da lista vira desligado.
-	switch s.EditVertical {
-	case "", "crop", "blur":
-	default:
-		s.EditVertical = ""
-	}
+	// Edição automática por clip removida na v0.27.0: settings
+	// antigos com vertical/intro/outro/textos ligados são limpos
+	// aqui, para nunca gerar arquivo -vertical/-editado nem
+	// cartão de texto básico de novo. Música fica (Compilação).
+	s.EditVertical = ""
+	s.EditIntro = false
+	s.EditOutro = false
+	s.EditKillTexts = false
+	s.EditProgressBar = false
 	if len(s.EditTitle) > 80 {
 		s.EditTitle = s.EditTitle[:80]
 	}
@@ -338,18 +348,24 @@ func normalizeSettings(s Settings) Settings {
 	if s.CompTransitionSec > 2 {
 		s.CompTransitionSec = 2
 	}
-	switch s.CompTextPosition {
-	case "inicio", "meio", "nenhum":
-	default:
-		s.CompTextPosition = d.CompTextPosition
-	}
+	// Texto/cartões básicos da compilação removidos na v0.27.0:
+	// a única intro é a desenhada sobreposta (preset limpo/
+	// fragmovie). Settings antigos são limpos na migração.
+	s.CompTextPosition = "nenhum"
+	s.CompIntro = false
+	s.CompOutro = false
 	if len(s.CompTitle) > 80 {
 		s.CompTitle = s.CompTitle[:80]
 	}
 	switch s.CompPreset {
-	case "", "desligado", "limpo", "fragmovie":
+	case "desligado", "limpo", "fragmovie":
+	case "":
+		// Settings de antes da v0.27.0: o padrão era desligado e
+		// a compilação saía com texto básico duplicado. Migra
+		// para fragmovie (intro desenhada + sincronia).
+		s.CompPreset = "fragmovie"
 	default:
-		s.CompPreset = ""
+		s.CompPreset = "fragmovie"
 	}
 	if s.CompBeatBPM < 0 || s.CompBeatBPM > 300 {
 		s.CompBeatBPM = 0

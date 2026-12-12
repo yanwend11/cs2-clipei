@@ -52,6 +52,7 @@ func (a *App) GetState() AppState {
 		jobs = append(jobs, *j)
 	}
 	return AppState{
+		Version:  appVersion,
 		Library:  a.store.library,
 		Settings: a.store.settings,
 		Setup:    a.setupStatus(),
@@ -60,6 +61,18 @@ func (a *App) GetState() AppState {
 }
 
 func (a *App) GetSetupStatus() SetupStatus { return a.setupStatus() }
+
+// OpenExternal abre um link conhecido do projeto no navegador
+// padrão (aba Sobre). Lista fechada: nunca URL vinda de fora.
+func (a *App) OpenExternal(which string) {
+	urls := map[string]string{
+		"github":  "https://github.com/yanwend11/cs2-clipei",
+		"youtube": "https://youtu.be/acaumsLfRvU",
+	}
+	if u, ok := urls[which]; ok && a.ctx != nil {
+		runtime.BrowserOpenURL(a.ctx, u)
+	}
+}
 
 // ImportDemoDialog opens a file picker for a .dem and imports it.
 func (a *App) ImportDemoDialog() (LibraryEntry, error) {

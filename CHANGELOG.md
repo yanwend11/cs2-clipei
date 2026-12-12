@@ -5,6 +5,46 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.27.0] - 2026-12-11
+
+### Corrigido
+
+- **Intro da compilação sem texto básico duplicado.** Com o preset
+  de edição desligado (padrão antigo) e o texto/cartões da v0.20
+  ligados, o começo do vídeo saía com o título em texto branco
+  básico duplicado (cartão + texto pontual), sem a intro desenhada
+  da v0.26.0. O caminho antigo foi removido de vez: não existe
+  mais texto/cartão básico em nenhum preset, settings/pedidos
+  antigos são neutralizados na migração, o preset **Fragmovie**
+  virou o padrão (desligado explícito continua respeitado) e, se a
+  geração da intro desenhada falhar, o log avisa e a compilação
+  sai sem intro — nunca com texto básico.
+
+### Adicionado
+
+- **Qualidade gráfica alta só na gravação** (Configurações →
+  Vídeo e HUD, padrão Alta): sombras/textura/shader/partículas/AO
+  no máximo, MSAA 8x, anisotrópico 16x, HDR qualidade e FSR
+  desligado, aplicados via `cs2_video.txt` semeado apenas na
+  pasta isolada da sessão (`USRLOCALCSGO` +
+  `-afxDisableSteamStorage`). As configurações pessoais do CS2
+  para jogar não são tocadas. Opção "Como está" desliga o preset.
+  As opções de Vídeo Avançado do CS2 não são convars de console,
+  por isso o preset entra pelo arquivo isolado lido na abertura
+  do jogo, não por comandos inventados.
+- **Sobre com a versão atual** do app, slogan, crédito e links
+  (GitHub/YouTube). As capturas de tela e a gravação de tela
+  durante a renderização foram para a nova sub-aba **Opções do
+  desenvolvedor**.
+
+### Removido
+
+- **Aba de vídeo curto/vertical** (Edição automática 9:16):
+  removida da interface e desativada na migração de settings
+  antigos (vertical/intro/outro/textos de kill/barra de progresso
+  não geram mais arquivo adicional). A música configurada
+  continua valendo para a Compilação.
+
 ## [0.26.0] - 2026-12-11
 
 ### Adicionado

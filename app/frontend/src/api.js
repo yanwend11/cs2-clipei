@@ -7,6 +7,7 @@ const backend = () => window.go?.main?.App
 export const isDesktop = () => Boolean(backend())
 
 const sampleState = {
+  version: '0.27.0',
   library: [],
   settings: { outputDir: '', cs2Path: '', pre: 5, post: 3, multiGap: 8, mergeGap: 2, hudPreset: 'pov', killfeed: true, xray: false, width: 1920, height: 1080, fps: 60, quality: 'equilibrada', encoder: 'x264', displayMode: 'fullscreen', concat: true },
   setup: {
@@ -201,4 +202,8 @@ export function setWindowSize(w, h) {
 export function onEvent(name, cb) {
   if (window.runtime?.EventsOn) return window.runtime.EventsOn(name, cb)
   return () => {}
+}
+
+export async function openExternal(which) {
+  if (isDesktop()) return backend().OpenExternal(which)
 }

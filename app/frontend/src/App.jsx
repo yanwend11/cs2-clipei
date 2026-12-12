@@ -689,10 +689,7 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
       musicPath: settings.editMusicPath || '',
       musicVolume: settings.editMusicVolume ?? 18,
       musicDucking: !!settings.editMusicDucking,
-      textPosition: settings.compTextPosition || 'inicio',
-      intro: !!settings.compIntro,
-      outro: !!settings.compOutro,
-      preset: settings.compPreset || '',
+      preset: settings.compPreset || 'fragmovie',
       beatBpm: settings.compBeatBpm || 0,
       beatOffsetMs: settings.compBeatOffsetMs || 0,
     })
@@ -764,7 +761,7 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
         ))}
 
         <div className="nums">
-          <label className="field">Título / nome do canal (texto no vídeo)
+          <label className="field">Título da intro / nome do canal
             <input type="text" maxLength={80} placeholder="Ex.: MEU CANAL"
               value={settings.compTitle || ''}
               onChange={(e) => onSettings({ compTitle: e.target.value })} />
@@ -775,26 +772,6 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
               <option value="corte">Corte seco</option>
               <option value="fade">Fade curto</option>
               <option value="blur">Blur curto</option>
-            </select>
-          </label>
-          <label className="field">Texto estilizado
-            <select value={settings.compTextPosition || 'inicio'}
-              onChange={(e) => onSettings({ compTextPosition: e.target.value })}>
-              <option value="inicio">No início (~3s)</option>
-              <option value="meio">No meio (~3s)</option>
-              <option value="nenhum">Sem texto</option>
-            </select>
-          </label>
-          <label className="field">Intro / outro curtos
-            <select value={settings.compIntro && settings.compOutro ? 'ambos' : settings.compIntro ? 'intro' : settings.compOutro ? 'outro' : 'nenhum'}
-              onChange={(e) => onSettings({
-                compIntro: e.target.value === 'intro' || e.target.value === 'ambos',
-                compOutro: e.target.value === 'outro' || e.target.value === 'ambos',
-              })}>
-              <option value="nenhum">Sem cartões — entra direto no gameplay</option>
-              <option value="intro">Só intro</option>
-              <option value="outro">Só outro</option>
-              <option value="ambos">Intro e outro</option>
             </select>
           </label>
         </div>
@@ -826,9 +803,9 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
         </div>
         <div className="nums">
           <label className="field">Edição automática
-            <select value={settings.compPreset || ''}
+            <select value={settings.compPreset || 'fragmovie'}
               onChange={(e) => onSettings({ compPreset: e.target.value })}>
-              <option value="">Desligada — só juntar os clips</option>
+              <option value="desligado">Desligada — só juntar os clips</option>
               <option value="limpo">Limpo — intro animada sobre o gameplay + cortes</option>
               <option value="fragmovie">Fragmovie — intro + kill e corte na batida da música</option>
             </select>
@@ -863,8 +840,8 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
             </label>
           </div>
         )}
-        {settings.compPreset && (
-          <p className="muted">Com a edição ligada, a intro animada (logo + título) entra sobre os primeiros segundos do primeiro clip, substituindo texto e cartões. No Fragmovie, a kill principal de cada clip é alinhada a uma batida forte da música, os cortes caem na batida e o drop da música é posicionado na melhor jogada — usando os tempos exatos das kills da demo. Clips renderizados a partir desta versão trazem o selo “sincronizável”; clips antigos usam o pico de áudio como aproximação.</p>
+        {settings.compPreset !== 'desligado' && (
+          <p className="muted">Com a edição ligada, a intro animada (logo + título) entra sobre os primeiros segundos do primeiro clip, No Fragmovie, a kill principal de cada clip é alinhada a uma batida forte da música, os cortes caem na batida e o drop da música é posicionado na melhor jogada — usando os tempos exatos das kills da demo. Clips renderizados a partir desta versão trazem o selo “sincronizável”; clips antigos usam o pico de áudio como aproximação.</p>
         )}
         <Details>
           <p className="muted">Saída 16:9 (1920×1080 ou sua resolução de saída 16:9 configurada), fps normalizado, loudness em -14 LUFS (alvo do YouTube), arquivo novo na pasta de saída — os clips originais não são tocados. A música repete se for mais curta que o vídeo e tem fade in/out; use só arquivos seus e confira os direitos antes de postar. Acompanhe o progresso na Fila.</p>
@@ -1475,8 +1452,8 @@ export default function App() {
             <header className="head"><div><h1>Configurações</h1><p>Setup das ferramentas e preferências dos clips.</p></div></header>
             <div className="config-tabs" role="tablist">
               {[['setup', 'Setup'], ['video', 'Vídeo e HUD'], ['efeitos', 'Efeitos visuais'],
-                ['skins', 'Skins'], ['edicao', 'Edição automática'], ['saida', 'Clips e saída'],
-                ['sobre', 'Sobre']].map(([id, label]) => (
+                ['skins', 'Skins'], ['saida', 'Clips e saída'],
+                ['sobre', 'Sobre'], ['dev', 'Opções do desenvolvedor']].map(([id, label]) => (
                 <button key={id} role="tab" aria-selected={configTab === id}
                   className={configTab === id ? 'config-tab active' : 'config-tab'}
                   onClick={() => setConfigTab(id)}>{label}</button>
@@ -1597,6 +1574,13 @@ export default function App() {
                     <option value="qsv">Quick Sync (Intel)</option>
                   </select>
                 </label>
+                <label className="field">Qualidade gráfica da gravação
+                  <select value={state.settings.graphicsQuality || 'alta'}
+                    onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, graphicsQuality: e.target.value } }))}>
+                    <option value="alta">Alta — só ao gravar (não altera seu jogo)</option>
+                    <option value="como-esta">Como está — usar as configs atuais</option>
+                  </select>
+                </label>
                 <label className="field">HUD do clipe
                   <select value={state.settings.hudPreset}
                     onChange={(e) => setState((prev) => ({ ...prev, settings: { ...prev.settings, hudPreset: e.target.value } }))}>
@@ -1644,7 +1628,7 @@ export default function App() {
               <Details>
               <p className="muted">HUD POV (mirv_pov experimental): usa o mirv_pov do fork aberto WangChuDi/advancedfx (baseado em MulNX_CS2), que troca a HUD de demo pela HUD/radar/voz de POV de verdade. É código de terceiros sob licença AGPL-3.0-only: ao ligar e salvar, rode o setup para o app baixar a DLL direto do GitHub do fork (hash SHA-256 conferido, pasta separada, sem tocar no HLAE oficial) — a fonte correspondente fica em github.com/WangChuDi/advancedfx/releases. Só reprodução de demo com -insecure, nunca em partida; pode quebrar com atualizações do CS2. Se algo falhar, desligue e renderize de novo pelo caminho padrão.</p>
               <p className="muted">Plugin POV experimental: injeta a DLL própria do cs2-clipei no CS2 (junto do HLAE) para, nas próximas etapas, trocar a HUD de demo pela do POV. Nesta etapa ela registra o comando cs2clipei_pov {'<0|1|status>'} no console do CS2 e guarda o estado — ainda não muda a HUD. Só funciona em reprodução de demo com -insecure, nunca em partida; pode quebrar com atualizações do CS2 e antivírus pode implicar com a DLL. Se algo falhar, desligue e renderize de novo.</p>
-              <p className="muted">Gravação x saída: a resolução de gravação abre o CS2 daquele tamanho para gravar; a de saída é o tamanho do MP4 final, obtido com upscale de qualidade (lanczos) no encode — gravar em 1280×960 e sair em 1920×1080 não inventa detalhe, mas libera o 1080p (e o bitrate maior) no YouTube, que classifica pela altura do vídeo. Enquadramento só importa quando os formatos diferem (ex. gravação 4:3 para saída 16:9): barras laterais preservam a imagem inteira, esticar preenche a tela distorcendo (como o stretched no monitor) e crop preenche cortando topo/base (pode cortar HUD). Resolução de gravação personalizada: largura/altura livres (ajustadas para números pares ao salvar). Modo janela grava na resolução escolhida sem tomar a tela toda. FPS/resoluções maiores = arquivo e tempo de render maiores. Encoder de GPU só funciona se sua placa suportar; na dúvida, x264. Salve para aplicar.</p>
+              <p className="muted">Gravação x saída: a resolução de gravação abre o CS2 daquele tamanho para gravar; a de saída é o tamanho do MP4 final, obtido com upscale de qualidade (lanczos) no encode — gravar em 1280×960 e sair em 1920×1080 não inventa detalhe, mas libera o 1080p (e o bitrate maior) no YouTube, que classifica pela altura do vídeo. Enquadramento só importa quando os formatos diferem (ex. gravação 4:3 para saída 16:9): barras laterais preservam a imagem inteira, esticar preenche a tela distorcendo (como o stretched no monitor) e crop preenche cortando topo/base (pode cortar HUD). Qualidade gráfica da gravação: em Alta, o app semeia um cs2_video.txt de qualidade máxima (sombras, textura, shader, partículas, AO, MSAA 8x, anisotrópico 16x, HDR qualidade, FSR desligado) só na pasta isolada da sessão de gravação — suas configurações pessoais do CS2 para jogar não são tocadas nem salvas por cima. Resolução de gravação personalizada: largura/altura livres (ajustadas para números pares ao salvar). Modo janela grava na resolução escolhida sem tomar a tela toda. FPS/resoluções maiores = arquivo e tempo de render maiores. Encoder de GPU só funciona se sua placa suportar; na dúvida, x264. Salve para aplicar.</p>
               </Details>
               <button className="primary" onClick={() => run('save', async () => {
                 const s = await api.saveSettings(state.settings)
@@ -1768,91 +1752,6 @@ export default function App() {
               </Details>
               <button className="primary" onClick={saveSettings}>Salvar efeitos</button>
             </section>)}
-            {configTab === 'edicao' && (
-            <section className="card">
-              <h2>Edição automática</h2>
-              <div className="row between">
-                <span className="muted small-text">Opção secundária por clip. Para vídeo longo 16:9 estilo fragmovie, use a aba Compilação.</span>
-                <button className="small" onClick={() => setSettings({ editVertical: 'blur', editKillTexts: true })}>Pronto para postar</button>
-              </div>
-              <div className="field">Formato vertical 9:16 (TikTok / Reels / Shorts)
-                <div className="edit-vertical-picker">
-                  {[['', 'Desligado', 'edit-thumb-off'], ['crop', 'Crop central', 'edit-thumb-crop'], ['blur', 'Fundo desfocado', 'edit-thumb-blur']].map(([v, label, cls]) => (
-                    <button key={v || 'off'} type="button"
-                      className={`edit-thumb ${cls}${(state.settings.editVertical || '') === v ? ' active' : ''}`}
-                      onClick={() => setSettings({ editVertical: v })}>
-                      <span className="edit-thumb-frame"><span className="edit-thumb-inner" /></span>
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="nums">
-                <label className="field">Textos de kill no vídeo
-                  <select value={state.settings.editKillTexts ? '1' : '0'}
-                    onChange={(e) => setSettings({ editKillTexts: e.target.value === '1' })}>
-                    <option value="0">Desligado</option>
-                    <option value="1">Ligado — quem eliminou quem, no momento da kill</option>
-                  </select>
-                </label>
-                <label className="field">Intro
-                  <select value={state.settings.editIntro ? '1' : '0'}
-                    onChange={(e) => setSettings({ editIntro: e.target.value === '1' })}>
-                    <option value="0">Desligada</option>
-                    <option value="1">Ligada — cartão inicial com seu nome/canal</option>
-                  </select>
-                </label>
-                <label className="field">Outro
-                  <select value={state.settings.editOutro ? '1' : '0'}
-                    onChange={(e) => setSettings({ editOutro: e.target.value === '1' })}>
-                    <option value="0">Desligada</option>
-                    <option value="1">Ligada — cartão final com seu nome/canal</option>
-                  </select>
-                </label>
-                <label className="field">Nome do jogador / canal (intro e outro)
-                  <input type="text" maxLength={80} placeholder="Vazio = nome do jogador da demo"
-                    value={state.settings.editTitle || ''}
-                    onChange={(e) => setSettings({ editTitle: e.target.value })} />
-                </label>
-                <label className="field">Barra de progresso do clip
-                  <select value={state.settings.editProgressBar ? '1' : '0'}
-                    onChange={(e) => setSettings({ editProgressBar: e.target.value === '1' })}>
-                    <option value="0">Desligada</option>
-                    <option value="1">Ligada — barrinha laranja na base</option>
-                  </select>
-                </label>
-              </div>
-              <label className="field">Música de fundo
-                <div className="row">
-                  <input readOnly placeholder="Nenhuma (clique em Escolher…)"
-                    value={state.settings.editMusicPath || ''} />
-                  <button className="ghost" onClick={() => run('music', async () => {
-                    const path = await api.chooseMusicFile()
-                    if (path) setSettings({ editMusicPath: path })
-                  })}>Escolher…</button>
-                  {state.settings.editMusicPath && (
-                    <button className="ghost" onClick={() => setSettings({ editMusicPath: '' })}>Remover</button>
-                  )}
-                </div>
-              </label>
-              <div className="nums">
-                <label className="field">Volume da música ({state.settings.editMusicVolume ?? 18}%)
-                  <input type="range" min="1" max="100" value={state.settings.editMusicVolume ?? 18}
-                    onChange={(e) => setSettings({ editMusicVolume: Number(e.target.value) })} />
-                </label>
-                <label className="field">Ducking (abaixar sob o som do jogo)
-                  <select value={state.settings.editMusicDucking ? '1' : '0'}
-                    onChange={(e) => setSettings({ editMusicDucking: e.target.value === '1' })}>
-                    <option value="0">Desligado — volume fixo</option>
-                    <option value="1">Ligado — música abaixa nos tiros/voz</option>
-                  </select>
-                </label>
-              </div>
-              <Details>
-                <p className="muted">Tudo desligado por padrão. Ligado, cada clip renderizado ganha um arquivo adicional ao lado do original — <code>-vertical.mp4</code> (1080×1920) ou <code>-editado.mp4</code> — com o que você ligou aqui; o clip original e o vídeo único continuam iguais. “Pronto para postar” liga vertical com fundo desfocado + textos de kill de uma vez. A música toca só sob o clip (intro/outro em silêncio), repete se for curta e usa só arquivos seus — confira os direitos antes de postar. Se a edição falhar, o clip original é entregue igual e o aviso fica no log do job. Salve para aplicar.</p>
-              </Details>
-              <button className="primary" onClick={saveSettings}>Salvar edição</button>
-            </section>)}
             {configTab === 'skins' && (
             <section className="card">
               <h2>Skins na demo</h2>
@@ -1921,8 +1820,20 @@ export default function App() {
             {configTab === 'sobre' && (
             <section className="card">
               <h2>Sobre</h2>
-              <p className="muted">cs2-clipei — da demo do CS2 ao fragmovie, tudo local, sem conta.</p>
-              <h3>Vídeo de apresentação</h3>
+              <p><strong>cs2-clipei</strong> <span className="muted">versão {state.version || '—'}</span></p>
+              <p className="muted">Da demo do CS2 ao fragmovie, sem editor. Tudo local, sem conta,
+                sem telemetria. Feito por Yan Wendling.</p>
+              <div className="row">
+                <button className="ghost" onClick={() => api.openExternal('github')}>GitHub do projeto</button>
+                <button className="ghost" onClick={() => api.openExternal('youtube')}>Vídeo de apresentação</button>
+              </div>
+              <p className="muted">Para gravar clips, o app usa HLAE + FFmpeg baixados no Setup e
+                abre o CS2 só em reprodução de demo (-insecure), nunca em partida.</p>
+            </section>)}
+            {configTab === 'dev' && (
+            <section className="card">
+              <h2>Opções do desenvolvedor</h2>
+              <h3>Capturas das telas (print)</h3>
               <p className="muted">Gera capturas em alta resolução das telas com os seus dados
                 reais (Biblioteca, Momentos de kill, Downloads, Skins, Efeitos e Compilação),
                 numa pasta pronta para enviar a quem vai montar o vídeo. O app navega sozinho

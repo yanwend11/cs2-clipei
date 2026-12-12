@@ -96,7 +96,12 @@ type Settings struct {
 	Encoder          string `json:"encoder"` // x264|nvenc|amf|qsv
 	// DisplayMode: "fullscreen" | "windowed" | "borderless".
 	DisplayMode string `json:"displayMode"`
-	Concat      bool   `json:"concat"` // gerar também vídeo único no batch
+	// GraphicsQuality (v0.27.0): "alta" (padrão) semeia um
+	// cs2_video.txt de qualidade alta só na pasta isolada da
+	// sessão de gravação; "como-esta" não mexe. Nunca toca nas
+	// configurações pessoais do jogo. Ver graphics.go.
+	GraphicsQuality string `json:"graphicsQuality"`
+	Concat          bool   `json:"concat"` // gerar também vídeo único no batch
 	// PovPlugin: injeta a DLL própria (etapa 2: comando
 	// cs2clipei_pov no console) como 2º -hookDllPath. Experimental, desligado
 	// por padrão; só reprodução de demo com -insecure.
@@ -155,11 +160,11 @@ type Settings struct {
 	FaceitNickname    string `json:"faceitNickname"`
 	FaceitAPIKey      string `json:"faceitApiKey"`
 	FaceitDownloadDir string `json:"faceitDownloadDir"` // pasta monitorada ("" = ~/Downloads)
-	// Edição automática (v0.14.0): pós-produção FFmpeg sobre cada
-	// clip já gerado, gerando arquivo ADICIONAL (-vertical.mp4 ou
-	// -editado.mp4); o clip original e o vídeo único não mudam.
-	// Tudo desligado por padrão: desligado, nenhum FFmpeg extra roda
-	// e o pipeline é idêntico ao de antes (travado por teste).
+	// Edição automática por clip (v0.14.0) foi REMOVIDA da UI na
+	// v0.27.0 a pedido do usuário (vídeo curto/vertical fora).
+	// Campos legados ficam só para settings antigos carregarem;
+	// normalizeSettings os limpa e o pipeline nunca roda. Os
+	// campos de música continuam vivos: a Compilação os reusa.
 	EditVertical     string  `json:"editVertical"`     // ""|crop|blur (9:16 1080x1920)
 	EditIntro        bool    `json:"editIntro"`        // cartão inicial com o título
 	EditOutro        bool    `json:"editOutro"`        // cartão final com o título
@@ -176,12 +181,14 @@ type Settings struct {
 	CompTransition    string  `json:"compTransition"`    // corte|fade|blur
 	CompTransitionSec float64 `json:"compTransitionSec"` // duração da transição (s)
 	CompTitle         string  `json:"compTitle"`         // texto estilizado (título/canal)
-	CompTextPosition  string  `json:"compTextPosition"`  // inicio|meio|nenhum
-	CompIntro         bool    `json:"compIntro"`
-	CompOutro         bool    `json:"compOutro"`
-	// Preset de edição da compilação (v0.26.0): ""|desligado =
-	// atual; "limpo" = intro sobreposta + cortes; "fragmovie" =
-	// intro + kill/corte na batida + flash. BeatBPM 0 = detectar.
+	CompTextPosition  string  `json:"compTextPosition"`  // legado (texto básico removido na v0.27.0)
+	CompIntro         bool    `json:"compIntro"`         // legado (cartões removidos na v0.27.0)
+	CompOutro         bool    `json:"compOutro"`         // legado
+	// Preset de edição da compilação (v0.26.0): "desligado" = só
+	// juntar; "limpo" = intro sobreposta + cortes; "fragmovie"
+	// (padrão desde a v0.27.0) = intro + kill/corte na batida +
+	// flash. "" em settings antigos migra para "fragmovie".
+	// BeatBPM 0 = detectar.
 	CompPreset       string  `json:"compPreset"`
 	CompBeatBPM      float64 `json:"compBeatBpm"`
 	CompBeatOffsetMs int     `json:"compBeatOffsetMs"`
@@ -230,6 +237,7 @@ type SetupStatus struct {
 }
 
 type AppState struct {
+	Version  string         `json:"version"` // versão atual do app (aba Sobre)
 	Library  []LibraryEntry `json:"library"`
 	Settings Settings       `json:"settings"`
 	Setup    SetupStatus    `json:"setup"`

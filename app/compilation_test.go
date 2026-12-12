@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -33,17 +32,26 @@ func TestCompilationTotal(t *testing.T) {
 	if got := compilationTotal(durs, fade, 1.2); got != 59 {
 		t.Errorf("fade: %v", got)
 	}
+	// Cartões legados não somam mais tempo (removidos na v0.27.0).
 	withCards := CompilationRequest{Transition: "fade", TransitionSec: 0.5, Intro: true, Outro: true}
-	if got := compilationTotal(durs, withCards, 1.2); got < 60.39 || got > 60.41 {
-		t.Errorf("cards: %v", got)
+	if got := compilationTotal(durs, withCards, 1.2); got != 59 {
+		t.Errorf("cards legados deveriam ser ignorados: %v", got)
 	}
 }
 
 func TestNormalizeCompilation(t *testing.T) {
 	s := defaultSettings()
-	req := normalizeCompilation(CompilationRequest{Transition: "xpto", TextPosition: "lado"}, s)
-	if req.Transition != "fade" || req.TextPosition != "inicio" || req.TransitionSec != 0.4 {
-		t.Errorf("defaults: %+v", req)
+	req := normalizeCompilation(CompilationRequest{Transition: "xpto", TextPosition: "inicio", Intro: true, Outro: true}, s)
+	if req.Transition != "fade" || req.TextPosition != "nenhum" || req.Intro || req.Outro || req.TransitionSec != 0.4 {
+		t.Errorf("defaults/legado: %+v", req)
+	}
+	// Preset vazio (padrão antigo) migra para fragmovie; desligado
+	// explícito é respeitado.
+	if req.Preset != "fragmovie" {
+		t.Errorf("preset vazio deveria virar fragmovie: %q", req.Preset)
+	}
+	if got := normalizeCompilation(CompilationRequest{Preset: "desligado"}, s).Preset; got != "desligado" {
+		t.Errorf("desligado explícito: %q", got)
 	}
 	req = normalizeCompilation(CompilationRequest{Transition: "blur", TransitionSec: 9}, s)
 	if req.TransitionSec != 2 {
@@ -51,7 +59,7 @@ func TestNormalizeCompilation(t *testing.T) {
 	}
 }
 
-func TestCompilationFilterFadeMusicText(t *testing.T) {
+func TestCompilationFilterFadeMusicSemTextoBasico(t *testing.T) {
 	s := defaultSettings()
 	req := CompilationRequest{
 		Title: "MEU CANAL", Transition: "fade", TransitionSec: 0.4,
@@ -60,7 +68,6 @@ func TestCompilationFilterFadeMusicText(t *testing.T) {
 	plan := compilationPlan{
 		Clips: []string{"a.mp4", "b.mp4"}, Durations: []float64{10, 12},
 		HasAudio: []bool{true, false}, MusicPath: "musica.mp3",
-		FontPath: "C:\\Windows\\Fonts\\arialbd.ttf", TitleFile: "title.txt",
 		TotalSec: 21.6,
 	}
 	fc := compilationFilterComplex(req, s, plan)
@@ -68,14 +75,18 @@ func TestCompilationFilterFadeMusicText(t *testing.T) {
 		"scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080",
 		"xfade=transition=fade:duration=0.400:offset=9.600",
 		"acrossfade=d=0.400",
-		"anullsrc",            // clip sem áudio ganha silêncio
+		"anullsrc",                          // clip sem áudio ganha silêncio
 		"[2:a]atrim=start=0.000:end=21.600", // música é a entrada depois dos clips
 		"sidechaincompress", "loudnorm=I=-14",
-		"drawtext=", "between(t,0.500,3.500)",
 	} {
 		if !strings.Contains(fc, want) {
 			t.Errorf("filtro sem %q:\n%s", want, fc)
 		}
+	}
+	// Regressão v0.27.0: nenhum drawtext básico, mesmo com título
+	// e TextPosition legado ligados no pedido.
+	if strings.Contains(fc, "drawtext") {
+		t.Errorf("filtro com drawtext básico:\n%s", fc)
 	}
 	args := compilationArgs(req, s, plan, "out.mp4")
 	joined := strings.Join(args, " ")
@@ -152,13 +163,6 @@ func TestCompilationSynthetic(t *testing.T) {
 		plan.HasAudio = append(plan.HasAudio, info.hasAudio)
 	}
 	plan.TotalSec = compilationTotal(plan.Durations, req, s.EditCardSec)
-	if font := findEditFont(); font != "" {
-		plan.FontPath = font
-		plan.TitleFile = filepath.Join(dir, "title.txt")
-		_ = os.WriteFile(plan.TitleFile, []byte("TESTE"), 0o644)
-	} else {
-		req.TextPosition = "nenhum"
-	}
 	out := filepath.Join(dir, "compilacao.mp4")
 	args := compilationArgs(req, s, plan, out)
 	cmd := exec.Command(ffmpeg, args...)

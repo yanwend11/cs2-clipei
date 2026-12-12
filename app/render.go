@@ -847,6 +847,12 @@ func prepareBatchRender(batchID, demoPath, playerName, playerSteamID string, pla
 			return renderPlan{}, err
 		}
 	}
+	// Qualidade gráfica alta só nesta sessão isolada (v0.27.0):
+	// cs2_video.txt semeado no mmcfg do job, nunca na pasta
+	// pessoal do jogador. Falha aqui não derruba o render.
+	if graphicsHighActive(s) {
+		_, _ = writeHighGraphicsCfg(cfgRoot, s)
+	}
 	cfg := buildBatchRenderCfg(demoPath, playerName, playerSteamID, playerEntityID, recordName, sorted, s)
 	parts := splitCfg(cfg, 9000)
 	cfgPath := filepath.Join(cfgDir, "cs2clipei_render.cfg")
@@ -1397,6 +1403,9 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		a.setJobStatus(job, "recording", 10)
 	}
 	a.jobLog(jobs[0], "Plano da sessão: "+plan.JobDir+" (cfg em "+plan.CfgPath+")")
+	if graphicsHighActive(s) {
+		a.jobLog(jobs[0], "Qualidade gráfica da gravação: ALTA (sombras/textura/shader/partículas/AO no máximo, MSAA 8x, anisotrópico 16x, HDR qualidade, FSR desligado) via cs2_video.txt só na pasta isolada desta sessão ("+filepath.Join(plan.CfgRoot, "cfg", "cs2_video.txt")+"). Suas configurações pessoais do CS2 não são tocadas.")
+	}
 	a.jobLog(jobs[0], "Pasta de gravação (onde o HLAE escreve e o app coleta): "+plan.RecordDir+" (record name relativo no cfg: "+plan.RecordCfgPath+")")
 	a.jobLog(jobs[0], "FFmpeg do HLAE: "+hlaeFFmpegPath)
 	if editEnabled(s) {
