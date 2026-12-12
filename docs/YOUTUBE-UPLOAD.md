@@ -30,9 +30,18 @@ Cloud e ficam só no seu PC.
 
 - Upload **resumível** oficial, em partes, com progresso na Fila e
   cancelamento; queda de rede retoma do ponto confirmado.
-- Título, descrição, tags e visibilidade são seus. O padrão é
-  **privado** — confira o vídeo no YouTube Studio e mude a
+- Título, descrição e tags nascem **pré-preenchidos dos dados
+  reais da partida** (mapa, placar, seu K/D/A e a melhor jogada,
+  vindos do metadado dos clips) e são editáveis antes de enviar;
+  dado que não existe não é inventado. A visibilidade padrão é
+  **privada** — confira o vídeo no YouTube Studio e mude a
   visibilidade quando quiser.
+- A **miniatura automática** da compilação (PNG 1280×720 ao lado
+  do MP4, frame da melhor kill) é enviada junto via
+  `thumbnails.set`, com o mesmo escopo já concedido. Se o
+  YouTube recusar — canal sem verificação para miniatura
+  personalizada é o caso comum — o vídeo sobe mesmo assim e o
+  PNG pode ser aplicado manualmente no YouTube Studio.
 - Categoria enviada: **Gaming (20)**.
 - Cota gratuita da API: 10.000 unidades/dia; cada upload consome
   ~1.600, ou seja, cerca de **6 uploads por dia** no projeto

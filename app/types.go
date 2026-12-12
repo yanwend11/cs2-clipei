@@ -126,8 +126,20 @@ type Settings struct {
 	ElementColors   string `json:"elementColors"`   // preset smoke/trails/glow/teamid
 	Dof             string `json:"dof"`             // ""|suave|forte
 	Fog             string `json:"fog"`             // preset de fog/tint
-	CameraCleanup   bool   `json:"cameraCleanup"`   // view_punch_decay + sem bob novo
-	ColorGrade      string `json:"colorGrade"`      // preset FFmpeg eq no encode
+	// SkyColor (v0.31.0): preset de cor de céu/nuvens via
+	// mirv_sky do HLAE oficial ("" = céu do mapa, sem comando).
+	SkyColor      string `json:"skyColor"`
+	CameraCleanup bool   `json:"cameraCleanup"` // view_punch_decay + sem bob novo
+	ColorGrade    string `json:"colorGrade"`    // preset FFmpeg eq no encode
+	// ReShade experimental (v0.31.0): injeta o ReShade oficial
+	// (build full add-on support, baixado no setup com hash
+	// pinado, pasta separada tools/reshade) + addon
+	// ReShade_advancedfx do advancedfx como DLL adicional só na
+	// sessão de gravação de demo, com o preset .ini do usuário.
+	// Desligado por padrão; falha degrada para render sem
+	// ReShade. Ver reshade.go.
+	Reshade           bool   `json:"reshade"`
+	ReshadePresetPath string `json:"reshadePresetPath"` // preset .ini do usuário ("" = nenhum)
 	// MotionBlur (v0.11.0): fps de amostragem do sampler do
 	// mirv_streams (0=desligado, 300/600/900). O clip sai no FPS
 	// configurado; o custo de render multiplica ~amostragem/FPS.
@@ -242,6 +254,7 @@ type SetupStatus struct {
 	HLAE     ToolStatus `json:"hlae"`
 	FFmpeg   ToolStatus `json:"ffmpeg"`
 	MirvPov  ToolStatus `json:"mirvPov"`
+	Reshade  ToolStatus `json:"reshade"`
 	DataDir  string     `json:"dataDir"`
 	ToolsDir string     `json:"toolsDir"`
 }

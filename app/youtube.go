@@ -16,6 +16,7 @@ package main
 // avisa. Passo a passo em docs/YOUTUBE-UPLOAD.md.
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -23,6 +24,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/jpeg"
+	_ "image/png"
 	"io"
 	"net"
 	"net/http"
@@ -42,6 +46,9 @@ var (
 	youtubeTokenURL  = "https://oauth2.googleapis.com/token"
 	youtubeAPIBase   = "https://www.googleapis.com/youtube/v3"
 	youtubeUploadURL = "https://www.googleapis.com/upload/youtube/v3/videos"
+	// thumbnails.set aceita o mesmo escopo youtube.upload já
+	// concedido — conectar de novo não é necessário (v0.30.0).
+	youtubeThumbnailURL = "https://www.googleapis.com/upload/youtube/v3/thumbnails/set"
 )
 
 const youtubeScope = "https://www.googleapis.com/auth/youtube.upload"
@@ -353,6 +360,10 @@ type YoutubeUploadRequest struct {
 	Description string `json:"description"`
 	Tags        string `json:"tags"`    // separadas por vírgula
 	Privacy     string `json:"privacy"` // private|unlisted|public
+	// ThumbnailPath: PNG gerado ao lado da compilação (v0.30.0);
+	// "" = sem miniatura personalizada. Enviada via
+	// thumbnails.set depois do vídeo, com degradação graciosa.
+	ThumbnailPath string `json:"thumbnailPath"`
 }
 
 func normalizeYoutubeUpload(req YoutubeUploadRequest) (YoutubeUploadRequest, []string, error) {
@@ -380,6 +391,43 @@ func normalizeYoutubeUpload(req YoutubeUploadRequest) (YoutubeUploadRequest, []s
 		}
 	}
 	return req, tags, nil
+}
+
+// YoutubeSuggestion é o pré-preenchimento do formulário de
+// upload a partir dos dados reais da compilação (v0.30.0):
+// título/descrição/tags editáveis + miniatura gerada. Sem
+// sidecar (compilação antiga), devolve o básico e a miniatura
+// ao lado do vídeo, se existir — nunca inventa placar/K-D.
+type YoutubeSuggestion struct {
+	Title            string `json:"title"`
+	Description      string `json:"description"`
+	Tags             string `json:"tags"`
+	ThumbnailPath    string `json:"thumbnailPath"`
+	ThumbnailPreview string `json:"thumbnailPreview"` // data URL jpeg ou ""
+}
+
+func (a *App) YoutubeSuggestion(videoPath string) YoutubeSuggestion {
+	var facts compilationFacts
+	thumbPath := ""
+	if meta, ok := readCompilationMeta(videoPath); ok {
+		facts = aggregateFacts(meta)
+		if meta.Thumbnail != "" {
+			candidate := filepath.Join(filepath.Dir(videoPath), meta.Thumbnail)
+			if fileExists(candidate) {
+				thumbPath = candidate
+			}
+		}
+	}
+	if thumbPath == "" && fileExists(thumbnailPathFor(videoPath)) {
+		thumbPath = thumbnailPathFor(videoPath)
+	}
+	title, description, tags := suggestYoutubeTexts(facts)
+	sug := YoutubeSuggestion{Title: title, Description: description, Tags: tags,
+		ThumbnailPath: thumbPath}
+	if thumbPath != "" {
+		sug.ThumbnailPreview = thumbnailPreviewDataURL(thumbPath)
+	}
+	return sug
 }
 
 // StartYoutubeUpload enfileira o upload como job (Fila, progresso,
@@ -448,6 +496,19 @@ func (a *App) runYoutubeUpload(ctx context.Context, cancel context.CancelFunc, j
 	}
 	job.Output = "https://www.youtube.com/watch?v=" + videoID
 	a.jobLog(job, "Upload concluído: "+job.Output+" (o YouTube ainda processa as qualidades por alguns minutos)")
+	// Miniatura gerada (v0.30.0): enviada depois do vídeo; se a
+	// API recusar (canal sem verificação para miniatura
+	// personalizada, cota etc.), o upload continua valendo e o
+	// log explica — degradação graciosa, nunca erro do job.
+	if req.ThumbnailPath != "" {
+		if !fileExists(req.ThumbnailPath) {
+			a.jobLog(job, "Miniatura não encontrada ("+req.ThumbnailPath+"); vídeo enviado sem miniatura personalizada.")
+		} else if err := uploadYoutubeThumbnail(ctx, access, videoID, req.ThumbnailPath); err != nil {
+			a.jobLog(job, "YouTube recusou a miniatura personalizada ("+err.Error()+"); o vídeo está no ar sem ela — dá para aplicar o PNG manualmente no YouTube Studio.")
+		} else {
+			a.jobLog(job, "Miniatura personalizada aplicada: "+filepath.Base(req.ThumbnailPath))
+		}
+	}
 	a.setJobStatus(job, "done", 100)
 	a.writeJobLog(job)
 	a.emit("youtube:uploaded", job.Output)
@@ -627,4 +688,67 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 	case <-t.C:
 		return true
 	}
+}
+
+// thumbnailUploadBytes lê a miniatura para envio: a API aceita
+// PNG/JPEG até 2 MB — frame fotográfico em PNG pode passar
+// disso, então acima do teto ele vira JPEG em memória (o PNG ao
+// lado do vídeo continua intacto).
+func thumbnailUploadBytes(path string) ([]byte, string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(b) == 0 {
+		return nil, "", fmt.Errorf("miniatura vazia")
+	}
+	const maxThumbBytes = 2_000_000
+	if len(b) <= maxThumbBytes {
+		ct := "image/png"
+		if strings.HasSuffix(strings.ToLower(path), ".jpg") ||
+			strings.HasSuffix(strings.ToLower(path), ".jpeg") {
+			ct = "image/jpeg"
+		}
+		return b, ct, nil
+	}
+	img, _, err := image.Decode(bytes.NewReader(b))
+	if err != nil {
+		return nil, "", fmt.Errorf("miniatura grande demais e ilegível para converter: %w", err)
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 88}); err != nil {
+		return nil, "", err
+	}
+	if buf.Len() > maxThumbBytes {
+		return nil, "", fmt.Errorf("miniatura continua acima de 2 MB mesmo em JPEG")
+	}
+	return buf.Bytes(), "image/jpeg", nil
+}
+
+// uploadYoutubeThumbnail aplica a miniatura via thumbnails.set
+// (upload simples de mídia, mesmo escopo youtube.upload).
+func uploadYoutubeThumbnail(ctx context.Context, accessToken, videoID, path string) error {
+	data, contentType, err := thumbnailUploadBytes(path)
+	if err != nil {
+		return err
+	}
+	url := youtubeThumbnailURL + "?videoId=" + videoID + "&uploadType=media"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("Content-Length", strconv.Itoa(len(data)))
+	client := &http.Client{Timeout: 2 * time.Minute}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	return nil
 }

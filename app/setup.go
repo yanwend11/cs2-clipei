@@ -116,13 +116,14 @@ func (a *App) setupStatus() SetupStatus {
 		st.FFmpeg.Detail = "Baixa do espelho oficial no GitHub (GyanD) ou do gyan.dev, com hash conferido."
 	}
 	st.MirvPov = mirvPovStatus()
+	st.Reshade = reshadeStatus()
 	return st
 }
 
 // installTools downloads and extracts HLAE and FFmpeg into the app's own
 // tools folder (no admin). Progress is reported via log callback and,
 // during downloads, via progress callback (may be nil).
-func installTools(logf func(string), progress func(DownloadProgress), withMirvPov bool) error {
+func installTools(logf func(string), progress func(DownloadProgress), withMirvPov, withReshade bool) error {
 	for _, t := range []pinnedTool{pinnedHLAE, pinnedFFmpeg} {
 		dest := filepath.Join(toolsDir(), strings.ToLower(t.Name))
 		if fileExists(filepath.Join(dest, t.ExeRel)) {
@@ -142,6 +143,13 @@ func installTools(logf func(string), progress func(DownloadProgress), withMirvPo
 	// separada) quando a opção está ligada nas Configurações.
 	if withMirvPov {
 		if err := installMirvPov(logf, progress); err != nil {
+			return err
+		}
+	}
+	// ReShade experimental: idem, só com a opção ligada
+	// (pasta separada tools/reshade, hashes pinados).
+	if withReshade {
+		if err := installReshade(logf, progress); err != nil {
 			return err
 		}
 	}
@@ -251,12 +259,43 @@ func downloadAndExtractMode(t pinnedTool, dest string, logf func(string), progre
 	return fmt.Errorf("não consegui baixar depois de %d tentativas: %w", downloadMaxAttempts, lastErr)
 }
 
-func downloadOnce(t pinnedTool, url, dest string, attempt int, logf func(string), progress func(DownloadProgress), overlay bool) error {
+// downloadPinnedBytes baixa o arquivo pinado (retry entre URLs,
+// watchdog de inatividade, teto de tamanho e SHA-256 conferido) e
+// devolve os bytes. Para arquivos que não são um zip instalável
+// direto (instalador do ReShade, zip do addon), quem chama extrai
+// o que precisa dos bytes já conferidos.
+func downloadPinnedBytes(t pinnedTool, logf func(string), progress func(DownloadProgress)) ([]byte, error) {
+	var lastErr error
+	for attempt := 1; attempt <= downloadMaxAttempts; attempt++ {
+		url := t.URLs[(attempt-1)%len(t.URLs)]
+		if attempt > 1 {
+			logf(fmt.Sprintf("Tentativa %d de %d para o %s: %s", attempt, downloadMaxAttempts, t.Name, url))
+			time.Sleep(downloadRetryBackoff)
+		}
+		tmpPath, err := downloadOnceToTemp(t, url, attempt, logf, progress)
+		if err == nil {
+			b, rerr := os.ReadFile(tmpPath)
+			_ = os.Remove(tmpPath)
+			if rerr == nil {
+				return b, nil
+			}
+			err = rerr
+		}
+		lastErr = err
+		logf(fmt.Sprintf("Download do %s falhou (tentativa %d/%d): %v", t.Name, attempt, downloadMaxAttempts, err))
+	}
+	return nil, fmt.Errorf("não consegui baixar depois de %d tentativas: %w", downloadMaxAttempts, lastErr)
+}
+
+// downloadOnceToTemp baixa uma tentativa para um arquivo temporário
+// e confere o SHA-256 pinado antes de devolver o caminho (quem
+// chama apaga). Hash errado = arquivo descartado, nunca instalado.
+func downloadOnceToTemp(t pinnedTool, url string, attempt int, logf func(string), progress func(DownloadProgress)) (string, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return err
+		return "", err
 	}
 	transport := &http.Transport{
 		ResponseHeaderTimeout: 30 * time.Second,
@@ -265,17 +304,16 @@ func downloadOnce(t pinnedTool, url, dest string, attempt int, logf func(string)
 	client := &http.Client{Transport: transport} // no total timeout: inactivity watchdog below
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download retornou HTTP %d", resp.StatusCode)
+		return "", fmt.Errorf("download retornou HTTP %d", resp.StatusCode)
 	}
 	tmp, err := os.CreateTemp("", "cs2clipei-*.zip")
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer os.Remove(tmp.Name())
 	pr := &progressReader{
 		r: resp.Body, tool: t.Name, total: resp.ContentLength,
 		attempt: attempt, maxAttempts: downloadMaxAttempts, emit: progress,
@@ -305,16 +343,27 @@ func downloadOnce(t pinnedTool, url, dest string, attempt int, logf func(string)
 	}
 	pr.emitFinal()
 	if copyErr != nil {
+		_ = os.Remove(tmp.Name())
 		if ctx.Err() != nil {
-			return fmt.Errorf("conexão ficou %s sem enviar dados (timeout de inatividade)", downloadInactivityTimeout)
+			return "", fmt.Errorf("conexão ficou %s sem enviar dados (timeout de inatividade)", downloadInactivityTimeout)
 		}
-		return copyErr
+		return "", copyErr
 	}
 	got := hex.EncodeToString(h.Sum(nil))
 	if !strings.EqualFold(got, t.SHA256) {
-		return fmt.Errorf("SHA-256 não confere (esperado %s, obtido %s); download descartado", t.SHA256, got)
+		_ = os.Remove(tmp.Name())
+		return "", fmt.Errorf("SHA-256 não confere (esperado %s, obtido %s); download descartado", t.SHA256, got)
 	}
 	logf(fmt.Sprintf("Hash SHA-256 do %s conferido.", t.Name))
+	return tmp.Name(), nil
+}
+
+func downloadOnce(t pinnedTool, url, dest string, attempt int, logf func(string), progress func(DownloadProgress), overlay bool) error {
+	tmpPath, err := downloadOnceToTemp(t, url, attempt, logf, progress)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmpPath)
 	// Extract to a staging folder first, so a failed extraction never
 	// leaves a half-installed tool behind. Normal mode swaps the
 	// whole folder in; overlay mode copies the staged files over the
@@ -322,7 +371,7 @@ func downloadOnce(t pinnedTool, url, dest string, attempt int, logf func(string)
 	// preserving everything else already there.
 	staging := dest + ".tmp"
 	_ = os.RemoveAll(staging)
-	if err := extractZip(tmp.Name(), staging, t.StripPrefix); err != nil {
+	if err := extractZip(tmpPath, staging, t.StripPrefix); err != nil {
 		_ = os.RemoveAll(staging)
 		return err
 	}

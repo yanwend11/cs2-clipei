@@ -37,6 +37,18 @@ type ClipMeta struct {
 	Round    int            `json:"round"`
 	Duration float64        `json:"duration"` // segundos (janela de ticks)
 	Kills    []ClipKillMeta `json:"kills"`
+	// Dados da partida (v0.30.0), para miniatura e título/descrição
+	// automáticos do YouTube. Campos opcionais: sidecar antigo sem
+	// eles continua válido (Has* = false, nada é inventado).
+	// TeamScore/OpponentScore são o placar final do time do
+	// jogador x adversário; Player* é o K/D/A final dele na demo.
+	HasScore       bool `json:"hasScore,omitempty"`
+	TeamScore      int  `json:"teamScore,omitempty"`
+	OpponentScore  int  `json:"opponentScore,omitempty"`
+	HasPlayerStats bool `json:"hasPlayerStats,omitempty"`
+	PlayerKills    int  `json:"playerKills,omitempty"`
+	PlayerDeaths   int  `json:"playerDeaths,omitempty"`
+	PlayerAssists  int  `json:"playerAssists,omitempty"`
 }
 
 func clipMetaPath(clipPath string) string {
@@ -59,6 +71,30 @@ func buildClipMeta(entry LibraryEntry, seq sequences.Sequence, playerSteamID, pl
 	nameOf := map[string]string{}
 	for _, p := range entry.Summary.Players {
 		nameOf[p.SteamID] = p.Name
+		if p.SteamID == playerSteamID {
+			meta.HasPlayerStats = true
+			meta.PlayerKills, meta.PlayerDeaths, meta.PlayerAssists = p.Kills, p.Deaths, p.Assists
+			// Placar final: WinnerTeam é team1 (terminou de CT) /
+			// team2 (terminou de T), e Player.Team também é o lado
+			// final — o placar sai do ponto de vista do jogador.
+			// Sem lado conhecido ou sem rounds decididos, sem
+			// placar (nunca inventar).
+			if p.Team == "CT" || p.Team == "T" {
+				mine, theirs := "team1", "team2"
+				if p.Team == "T" {
+					mine, theirs = "team2", "team1"
+				}
+				for _, r := range entry.Summary.Rounds {
+					switch r.WinnerTeam {
+					case mine:
+						meta.TeamScore++
+					case theirs:
+						meta.OpponentScore++
+					}
+				}
+				meta.HasScore = meta.TeamScore+meta.OpponentScore > 0
+			}
+		}
 	}
 	if meta.Player == "" {
 		meta.Player = nameOf[playerSteamID]

@@ -104,11 +104,56 @@ func visualCommands(s Settings) []string {
 			"fog_override_max_density "+fog.density,
 			"fog_override_exponent 1")
 	}
+	if sky, ok := skyPresets[s.SkyColor]; ok {
+		// Cores de céu/nuvens (v0.31.0) via mirv_sky do
+		// AfxHookSource2 oficial (adicionado no AfxHookSource2
+		// 0.37.0; sintaxe conferida no fonte oficial
+		// AfxHookSource2/SceneSystem.cpp, que é o que a wiki
+		// documenta):
+		//   mirv_sky color <R> <G> <B> <A>  (0-255; A/255 vira o
+		//     brightness scale do env_sky, RGB é o tint)
+		//   mirv_sky clouds color <R> <G> <B>
+		//   mirv_sky clouds draw 0|1
+		// "mirv_sky material" (skybox customizado) fica fora de
+		// propósito. A cor das nuvens precisa ser reaplicada se o
+		// mapa mudar (aviso do próprio comando) — aqui os comandos
+		// entram no mesmo conjunto reaplicado da HUD: cfg antes do
+		// playdemo, preparação de cada clip e tick do record
+		// start, nos dois modos (oficial e mirv_pov, que sincroniza
+		// o upstream). Desligado = comando nenhum.
+		if sky.color != "" {
+			cmds = append(cmds, "mirv_sky color "+sky.color)
+		}
+		if sky.clouds != "" {
+			cmds = append(cmds, "mirv_sky clouds color "+sky.clouds)
+		}
+		if sky.drawClouds != "" {
+			cmds = append(cmds, "mirv_sky clouds draw "+sky.drawClouds)
+		}
+	}
 	if s.CameraCleanup {
 		// Sem o "soco" da câmera ao atirar e sem o bob novo da arma.
 		cmds = append(cmds, "view_punch_decay 999", "cl_usenewbob 0")
 	}
 	return cmds
+}
+
+type skyPreset struct {
+	color      string // "R G B A" do mirv_sky color ("" = não mexer)
+	clouds     string // "R G B" do mirv_sky clouds color
+	drawClouds string // "0"|"1" do mirv_sky clouds draw ("" = padrão)
+}
+
+// Presets de céu: o tint multiplica o material do céu do mapa,
+// então valores perto de 255 tingem sem escurecer; o alfa abaixo
+// de 255 também baixa o brilho do céu (noite/tempestade).
+var skyPresets = map[string]skyPreset{
+	"por-do-sol": {"255 140 80 255", "255 180 140", ""},
+	"amanhecer":  {"255 170 190 255", "255 215 225", ""},
+	"noite":      {"70 95 160 190", "80 100 145", ""},
+	"tempestade": {"110 120 135 215", "85 95 110", ""},
+	"roxo":       {"175 115 255 255", "205 165 255", ""},
+	"sem-nuvens": {"", "", "0"},
 }
 
 // elementColorPresets: {cor T, cor CT} para smoke/trails/glow/teamid.
@@ -171,6 +216,12 @@ func visualSummary(s Settings) string {
 	}
 	if s.Fog != "" {
 		parts = append(parts, "fog "+s.Fog)
+	}
+	if s.SkyColor != "" {
+		parts = append(parts, "céu "+s.SkyColor+" (mirv_sky)")
+	}
+	if s.Reshade {
+		parts = append(parts, "ReShade experimental (preset do usuário)")
 	}
 	if s.CameraCleanup {
 		parts = append(parts, "limpeza de câmera")

@@ -56,7 +56,8 @@ tela jogando ou de caçar os momentos na mão.
   blur, FOV, cores de killfeed e smoke, correção de cor.
 - **Compilação 16:9** — clips de várias partidas num fragmovie com
   transições, música contínua com ducking e título estilizado, com
-  envio para o YouTube pela API oficial.
+  miniatura automática da melhor kill, título/descrição gerados
+  dos dados da partida e envio para o YouTube pela API oficial.
 
 ## Momentos de kill
 
@@ -87,7 +88,8 @@ alterada — e vale só para a gravação.
 
 POV HUD igual ao que você via jogando, overlay com as suas teclas em
 tempo real, motion blur, FOV da câmera, cores de killfeed, smoke e
-x-ray, profundidade de campo e correção de cor. Tudo desligado por
+x-ray, profundidade de campo, cores de céu (`mirv_sky`), correção
+de cor e ReShade experimental com o seu preset. Tudo desligado por
 padrão; você liga só o que quiser.
 
 ![Efeitos visuais: FOV, cores, overlay de teclas e motion blur](assets/efeitos-visuais.png)

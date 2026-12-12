@@ -226,3 +226,52 @@ func TestMotionBlurSamplerCfg(t *testing.T) {
 		t.Fatal("visualSummary sem motion blur")
 	}
 }
+
+// Céu (v0.31.0): mirv_sky color/clouds nos dois modos, reaplicado
+// por clip; desligado, cfg idêntico ao sem efeito.
+func TestSkyColorCommands(t *testing.T) {
+	for _, mirv := range []bool{false, true} {
+		s := normalizeSettings(Settings{SkyColor: "por-do-sol", MirvPov: mirv})
+		cfg := buildBatchRenderCfg("C:/demos/x.dem", "player", "76561198000000000", 6,
+			"cs2clipei-record/batch-1", mirvPovSeqs(), s)
+		for _, want := range []string{
+			"mirv_sky color 255 140 80 255",
+			"mirv_sky clouds color 255 180 140",
+		} {
+			if !strings.Contains(cfg, want) {
+				t.Fatalf("mirv=%v cfg sem %q", mirv, want)
+			}
+			if strings.Count(cfg, want) < 2 {
+				t.Fatalf("mirv=%v %q precisa reaplicar na preparação/record", mirv, want)
+			}
+		}
+		if strings.Contains(cfg, "mirv_sky material") {
+			t.Fatalf("mirv=%v skybox customizado fora do escopo", mirv)
+		}
+	}
+	// Sem nuvens: só o draw 0, sem tingir.
+	s := normalizeSettings(Settings{SkyColor: "sem-nuvens"})
+	cmds := strings.Join(visualCommands(s), "; ")
+	if cmds != "mirv_sky clouds draw 0" {
+		t.Fatalf("sem-nuvens = %q", cmds)
+	}
+	// Lixo vira desligado; padrão não tem mirv_sky nenhum.
+	if got := normalizeSettings(Settings{SkyColor: "neon; quit"}).SkyColor; got != "" {
+		t.Fatalf("skyColor lixo = %q", got)
+	}
+	cfg := buildBatchRenderCfg("C:/demos/x.dem", "player", "76561198000000000", 6,
+		"cs2clipei-record/batch-1", mirvPovSeqs(), normalizeSettings(Settings{}))
+	if strings.Contains(cfg, "mirv_sky") {
+		t.Fatal("cfg padrão contém mirv_sky")
+	}
+	// Todos os presets geram só comandos mirv_sky válidos (0-255).
+	for id := range skyPresets {
+		for _, c := range visualCommands(normalizeSettings(Settings{SkyColor: id})) {
+			if !strings.HasPrefix(c, "mirv_sky color ") &&
+				!strings.HasPrefix(c, "mirv_sky clouds color ") &&
+				!strings.HasPrefix(c, "mirv_sky clouds draw ") {
+				t.Fatalf("preset %s comando inesperado %q", id, c)
+			}
+		}
+	}
+}

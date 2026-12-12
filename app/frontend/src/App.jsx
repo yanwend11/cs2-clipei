@@ -741,7 +741,7 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
   const [dragIdx, setDragIdx] = useState(-1)
   const [yt, setYt] = useState(null)
   const [beatInfo, setBeatInfo] = useState(null)
-  const [upload, setUpload] = useState({ path: '', title: '', description: '', tags: 'cs2, fragmovie', privacy: 'private' })
+  const [upload, setUpload] = useState({ path: '', title: '', description: '', tags: 'cs2, fragmovie', privacy: 'private', thumbnailPath: '', thumbnailPreview: '', useThumbnail: true })
 
   const byPath = useMemo(() => {
     const m = { ...extra }
@@ -764,10 +764,28 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
       setUpload((u) => ({ ...u, url })))
     return () => { off?.(); offUp?.() }
   }, [])
+  // Compilação nova pronta: pré-preenche o upload com título,
+  // descrição e tags gerados dos dados reais da partida
+  // (mapa/placar/K-D dos clips) e a miniatura automática —
+  // tudo editável antes de enviar, visibilidade privada.
   useEffect(() => {
-    if (compJob?.status === 'done' && compJob.output && !upload.path) {
-      setUpload((u) => ({ ...u, path: compJob.output,
-        title: u.title || settings.compTitle || 'Fragmovie CS2' }))
+    if (compJob?.status === 'done' && compJob.output && upload.path !== compJob.output) {
+      const path = compJob.output
+      api.youtubeSuggestion(path).then((sug) => {
+        setUpload((u) => (u.path === path ? u : {
+          ...u, path,
+          title: sug?.title || settings.compTitle || 'Fragmovie CS2',
+          description: sug?.description || '',
+          tags: sug?.tags || u.tags,
+          thumbnailPath: sug?.thumbnailPath || '',
+          thumbnailPreview: sug?.thumbnailPreview || '',
+          useThumbnail: true,
+          privacy: 'private',
+        }))
+      }).catch(() => {
+        setUpload((u) => ({ ...u, path,
+          title: u.title || settings.compTitle || 'Fragmovie CS2' }))
+      })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [compJob?.status, compJob?.output])
@@ -1051,13 +1069,29 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
               onChange={(e) => setUpload({ ...upload, tags: e.target.value })} />
           </label>
         </div>
-        <label className="field">Descrição
-          <textarea rows={3} maxLength={5000} value={upload.description}
+        <label className="field">Descrição (gerada dos dados da partida — edite à vontade)
+          <textarea rows={6} maxLength={5000} value={upload.description}
             onChange={(e) => setUpload({ ...upload, description: e.target.value })} />
         </label>
+        {upload.thumbnailPreview && (
+          <div className="row" style={{ alignItems: 'flex-start', gap: 12 }}>
+            <img src={upload.thumbnailPreview} alt="Miniatura automática gerada da melhor jogada"
+              style={{ width: 256, maxWidth: '60%', borderRadius: 8, border: '1px solid var(--border, #333)' }} />
+            <label className="field" style={{ flex: 1 }}>
+              <span>Miniatura automática da melhor jogada (PNG 1280×720 ao lado do vídeo)</span>
+              <span className="row">
+                <input type="checkbox" checked={!!upload.useThumbnail}
+                  onChange={(e) => setUpload({ ...upload, useThumbnail: e.target.checked })} />
+                Enviar junto no upload
+              </span>
+              <span className="muted">Se o YouTube recusar (canal sem verificação para miniatura personalizada), o vídeo sobe mesmo assim e o PNG fica ao lado do MP4 para aplicar manualmente.</span>
+            </label>
+          </div>
+        )}
         <button className="primary" disabled={!yt?.connected || !upload.path}
           onClick={() => run('ytupload', async () => {
-            await api.startYoutubeUpload(upload)
+            await api.startYoutubeUpload({ ...upload,
+              thumbnailPath: upload.useThumbnail ? upload.thumbnailPath : '' })
           })}>
           Enviar para o YouTube
         </button>
@@ -1605,7 +1639,7 @@ export default function App() {
             {configTab === 'setup' && (
             <section className="card">
               <h2>Setup</h2>
-              {[state.setup.cs2, state.setup.hlae, state.setup.ffmpeg, state.setup.mirvPov].filter(Boolean).map((t) => (
+              {[state.setup.cs2, state.setup.hlae, state.setup.ffmpeg, state.setup.mirvPov, state.setup.reshade].filter(Boolean).map((t) => (
                 <div key={t.name} className="tool">
                   <span className={t.installed ? 'ok' : 'missing'}>{t.installed ? '✓' : '○'}</span>
                   <div>
@@ -1845,16 +1879,16 @@ export default function App() {
                 </div>
               )
               const allOff = !s.fov && !s.viewmodel && !s.killfeedColorT && !s.killfeedColorCT &&
-                !s.elementColors && !s.dof && !s.fog && !s.cameraCleanup && !s.inputOverlay &&
-                !s.motionBlur && !s.colorGrade
+                !s.elementColors && !s.dof && !s.fog && !s.skyColor && !s.cameraCleanup && !s.inputOverlay &&
+                !s.motionBlur && !s.colorGrade && !s.reshade
               const fxPreset = allOff ? 'off'
                 : (s.colorGrade === 'cinema' && s.dof) ? 'cinema'
                 : (s.cameraCleanup && !s.fog && !s.colorGrade && !s.motionBlur) ? 'limpo'
                 : (!s.fov && !s.viewmodel && !s.dof && !s.fog && !s.colorGrade && !s.cameraCleanup) ? 'padrao' : ''
               const pickFxPreset = (id) => {
                 if (id === 'off') setSettings({ fov: 0, viewmodel: '', killfeedColorT: '', killfeedColorCT: '',
-                  elementColors: '', dof: '', fog: '', cameraCleanup: false, inputOverlay: false,
-                  motionBlur: 0, colorGrade: '' })
+                  elementColors: '', dof: '', fog: '', skyColor: '', cameraCleanup: false, inputOverlay: false,
+                  motionBlur: 0, colorGrade: '', reshade: false })
                 else if (id === 'cinema') setSettings({ fov: 100, viewmodel: 'compacto', dof: 'suave',
                   fog: 'escuro', colorGrade: 'cinema', cameraCleanup: true })
                 else if (id === 'padrao') setSettings({ fov: 0, viewmodel: '', dof: '', fog: '',
@@ -1872,6 +1906,12 @@ export default function App() {
                 <Tile key={value || 'original'} sel={(s.colorGrade || '') === value} label={label} height={52}
                   onClick={() => setSettings({ colorGrade: value })}>
                   <Scene filter={filter} overlay={overlay} />
+                </Tile>
+              )
+              const ceuTile = (value, label, overlay) => (
+                <Tile key={value || 'mapa'} sel={(s.skyColor || '') === value} label={label} height={52}
+                  onClick={() => setSettings({ skyColor: value })}>
+                  <Scene overlay={overlay} />
                 </Tile>
               )
               return (
@@ -1923,7 +1963,7 @@ export default function App() {
                     </CfgRow>
                   </CfgCard>
                   <CfgCard title="Clima e cor"
-                    help="Clima é o fog/tint do mapa na gravação. Correção de cor é aplicada no vídeo inteiro no encode, incluindo a HUD.">
+                    help="Clima é o fog/tint do mapa na gravação. Céu tinge o céu e as nuvens do mapa (mirv_sky do HLAE). Correção de cor é aplicada no vídeo inteiro no encode, incluindo a HUD.">
                     <p className="cfg-sublabel">Clima</p>
                     <div className="cfg-tiles">
                       {climaTile('', 'Sem efeito', null)}
@@ -1940,6 +1980,16 @@ export default function App() {
                       {corTile('frio', 'Frio', null, 'rgba(90,140,200,.30)')}
                       {corTile('quente', 'Quente', null, 'rgba(230,140,60,.30)')}
                       {corTile('pb', 'P&B', 'grayscale(1) contrast(1.06)')}
+                    </div>
+                    <p className="cfg-sublabel">Céu</p>
+                    <div className="cfg-tiles">
+                      {ceuTile('', 'Do mapa', null)}
+                      {ceuTile('por-do-sol', 'Pôr do sol', 'linear-gradient(rgba(255,120,50,.55),rgba(255,150,80,.12) 62%,transparent)')}
+                      {ceuTile('amanhecer', 'Amanhecer', 'linear-gradient(rgba(255,150,180,.5),rgba(255,190,200,.12) 62%,transparent)')}
+                      {ceuTile('noite', 'Noite', 'linear-gradient(rgba(25,40,90,.62),rgba(30,50,100,.22) 62%,transparent)')}
+                      {ceuTile('tempestade', 'Tempestade', 'linear-gradient(rgba(70,80,95,.58),rgba(80,90,105,.2) 62%,transparent)')}
+                      {ceuTile('roxo', 'Roxo', 'linear-gradient(rgba(150,80,255,.5),rgba(170,110,255,.12) 62%,transparent)')}
+                      {ceuTile('sem-nuvens', 'Sem nuvens', null)}
                     </div>
                   </CfgCard>
                 </div>
@@ -2014,6 +2064,24 @@ export default function App() {
                       <span className="cfg-ms">{s.inputOverlayOffsetMs || 0} ms</span>
                     </CfgRow>
                   </CfgCard>
+                  <CfgCard title="ReShade (experimental)"
+                    help="Aplica o seu preset do ReShade na gravação, só na sessão de demo. O ReShade oficial e o addon do HLAE são baixados no setup, com hash conferido, numa pasta separada — nenhum arquivo vai para a pasta do CS2. Os shaders do preset são procurados na pasta do .ini (ou em reshade-shaders ao lado dele). Se algo falhar, o render segue sem ReShade e o log avisa."
+                    right={<span className="cfg-card-right">
+                      <Toggle on={s.reshade} label="ReShade experimental"
+                        onChange={(v) => setSettings({ reshade: v })} />
+                    </span>}>
+                    <div className="row">
+                      <input className="cfg-path-input" readOnly value={s.reshadePresetPath || ''} placeholder="Nenhum preset (.ini) escolhido" />
+                      <button className="ghost" onClick={async () => {
+                        const path = await api.chooseReshadePreset()
+                        if (path) setSettings({ reshadePresetPath: path })
+                      }}>Escolher preset…</button>
+                      {s.reshadePresetPath && (
+                        <button className="ghost" onClick={() => setSettings({ reshadePresetPath: '' })}>Remover</button>
+                      )}
+                    </div>
+                    <p className="muted small-text">Experimental: pode quebrar em updates do CS2/HLAE. Só demo, nunca em partida.</p>
+                  </CfgCard>
                 </div>
               </div>
               <div className="cfg-collapsed cfg-mais">
@@ -2032,7 +2100,7 @@ export default function App() {
                   <span className="cfg-chev">▾</span>
                 </summary>
                 <div className="cfg-collapsed-body">
-                  <p className="muted">Tudo desligado por padrão — com tudo no padrão, a gravação é idêntica à de antes. Os efeitos valem com ou sem o mirv_pov. Cores de smoke/trails só pegam em granadas lançadas depois que o clip começa. A correção de cor é aplicada no vídeo inteiro, incluindo a HUD. O input overlay lê as teclas dos usercmds da demo (WASD, mouse, Shift, Ctrl, Space — pulo no scroll acende com um flash) e é queimado no vídeo na pós-produção: cada clip é re-encodado (um pouco mais lento, barato no NVENC) e o vídeo único continua rápido. Se as teclas parecerem adiantadas/atrasadas, ajuste o offset em ms. Motion blur usa o sampler do HLAE: o CS2 renderiza a 300/600/900 FPS e mistura os frames gerando o clip no seu FPS — visual cinematográfico, mas o render fica ~5×/10×/15× mais lento (a 60 FPS) e a HUD também borra em movimentos rápidos. Comece com 300 num clip curto. Limpeza de câmera remove o soco da câmera e o balanço da arma.</p>
+                  <p className="muted">Tudo desligado por padrão — com tudo no padrão, a gravação é idêntica à de antes. Os efeitos valem com ou sem o mirv_pov. Cores de smoke/trails só pegam em granadas lançadas depois que o clip começa. A correção de cor é aplicada no vídeo inteiro, incluindo a HUD. O input overlay lê as teclas dos usercmds da demo (WASD, mouse, Shift, Ctrl, Space — pulo no scroll acende com um flash) e é queimado no vídeo na pós-produção: cada clip é re-encodado (um pouco mais lento, barato no NVENC) e o vídeo único continua rápido. Se as teclas parecerem adiantadas/atrasadas, ajuste o offset em ms. Motion blur usa o sampler do HLAE: o CS2 renderiza a 300/600/900 FPS e mistura os frames gerando o clip no seu FPS — visual cinematográfico, mas o render fica ~5×/10×/15× mais lento (a 60 FPS) e a HUD também borra em movimentos rápidos. Comece com 300 num clip curto. Limpeza de câmera remove o soco da câmera e o balanço da arma. Céu tinge o céu e as nuvens do mapa com o mirv_sky do HLAE (sem custo de render; “Sem nuvens” só esconde as nuvens). ReShade (experimental) injeta o ReShade oficial + o addon do HLAE só na sessão de gravação de demo, com o seu preset .ini — nada vai para a pasta do CS2, e se algo falhar o render segue sem ele e o log avisa.</p>
                 </div>
               </details>
               <div className="row">

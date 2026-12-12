@@ -5,6 +5,69 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.31.0] - 2026-12-12
+
+### Adicionado
+
+- **Cores de céu** (Configurações → Efeitos visuais → Clima e
+  cor → Céu), desligado por padrão: presets **Pôr do sol**,
+  **Amanhecer**, **Noite**, **Tempestade**, **Roxo** e **Sem
+  nuvens**, via `mirv_sky color`/`mirv_sky clouds color`/
+  `mirv_sky clouds draw` do HLAE oficial (sintaxe conferida no
+  fonte do AfxHookSource2). Vale nos dois modos (HLAE oficial e
+  mirv_pov), reaplicado na preparação e no início de cada clip,
+  sem custo de render. Skybox customizado (`mirv_sky material`)
+  continua fora.
+- **ReShade (experimental)** (Configurações → Efeitos visuais),
+  desligado por padrão: aplica o **preset .ini do usuário** na
+  gravação. O setup baixa o ReShade 6.8.0 oficial (build full
+  add-on support, do reshade.me) e o addon **ReShade_advancedfx
+  1.4.1** do advancedfx (conecta o ReShade à gravação do HLAE),
+  com versão e SHA-256 pinados e conferidos, numa pasta
+  separada (`tools/reshade`) — nada embutido/redistribuído e
+  nenhum arquivo na pasta do CS2. A DLL entra como
+  `-hookDllPath` adicional só na sessão de gravação de demo
+  (`-insecure`); os shaders são procurados na pasta do preset
+  (ou em `reshade-shaders` ao lado dele). Se algo falhar
+  (preset ausente, download/hash, config), o render segue
+  **sem** ReShade e o log avisa; o `ReShade.log` da sessão vai
+  para o `job.log` como evidência. Experimental de verdade:
+  pode quebrar em updates do CS2/HLAE/ReShade — desligar volta
+  ao caminho padrão idêntico.
+
+## [0.30.0] - 2026-12-12
+
+### Adicionado
+
+- **Miniatura automática da compilação**: ao terminar de gerar o
+  fragmovie, o app salva um PNG 1280×720 ao lado do MP4
+  (`<video>-miniatura.png`), no padrão da miniatura do README —
+  frame da **melhor kill** (multi-kill, headshot e arma pesam na
+  escolha pelo metadado dos clips; sem metadado, frame
+  representativo do clip mais longo), tipografia grande com
+  barra laranja (destaque tipo ACE/4K/AWP HEADSHOT + jogador),
+  logo do app e play laranja. Falha na miniatura não derruba a
+  compilação: o log avisa e o vídeo sai sem ela.
+- **Título e descrição automáticos no upload do YouTube**:
+  gerados dos dados reais da partida guardados nos clips —
+  mapa, placar final do seu time, seu K/D/A e a melhor jogada
+  (ex.: "jogador 4K no Mirage (13–9) | Fragmovie CS2") — e
+  pré-preenchidos no formulário, editáveis antes de enviar.
+  Clip antigo sem esses dados contribui só com o que o nome do
+  arquivo entrega; placar/K-D nunca são inventados. A
+  visibilidade continua **privada por padrão**.
+- **Miniatura enviada junto no upload** (prévia na tela, dá para
+  desligar): aplicada via `thumbnails.set` da API oficial com o
+  mesmo escopo já concedido — não precisa reconectar a conta.
+  Se o YouTube recusar (ex.: canal sem verificação para
+  miniatura personalizada), o vídeo sobe mesmo assim e o PNG
+  fica ao lado do MP4 para aplicar manualmente no Studio. PNG
+  acima de 2 MB (teto da API) é convertido para JPEG só no
+  envio.
+- O metadado de cada clip renderizado agora guarda também o
+  placar final e o K/D/A do jogador na demo (campos opcionais;
+  clips antigos continuam válidos).
+
 ## [0.29.0] - 2026-12-12
 
 ### Adicionado

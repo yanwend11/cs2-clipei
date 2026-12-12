@@ -7,7 +7,7 @@ const backend = () => window.go?.main?.App
 export const isDesktop = () => Boolean(backend())
 
 const sampleState = {
-  version: '0.28.0',
+  version: '0.31.0',
   library: [],
   settings: { outputDir: '', cs2Path: '', pre: 5, post: 3, multiGap: 8, mergeGap: 2, hudPreset: 'pov', killfeed: true, xray: false, width: 1920, height: 1080, fps: 60, quality: 'equilibrada', encoder: 'x264', displayMode: 'fullscreen', concat: true },
   setup: {
@@ -129,6 +129,11 @@ export async function chooseMusicFile() {
   return backend().ChooseMusicFile()
 }
 
+export async function chooseReshadePreset() {
+  if (!isDesktop()) return ''
+  return backend().ChooseReshadePreset()
+}
+
 export async function listRenderedClips() {
   if (!isDesktop()) return []
   return backend().ListRenderedClips()
@@ -162,6 +167,11 @@ export async function startYoutubeAuth() {
 export async function disconnectYoutube() {
   if (!isDesktop()) return youtubeStatus()
   return backend().DisconnectYoutube()
+}
+
+export async function youtubeSuggestion(path) {
+  if (!isDesktop()) return { title: '', description: '', tags: '', thumbnailPath: '', thumbnailPreview: '' }
+  return backend().YoutubeSuggestion(path)
 }
 
 export async function startYoutubeUpload(req) {

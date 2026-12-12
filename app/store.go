@@ -194,6 +194,12 @@ func normalizeSettings(s Settings) Settings {
 	if _, ok := fogPresets[s.Fog]; !ok {
 		s.Fog = ""
 	}
+	if _, ok := skyPresets[s.SkyColor]; !ok {
+		s.SkyColor = ""
+	}
+	if len(s.ReshadePresetPath) > 1024 {
+		s.ReshadePresetPath = ""
+	}
 	switch s.MotionBlur {
 	case 0, 300, 600, 900:
 	default:

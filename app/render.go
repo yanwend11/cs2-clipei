@@ -770,7 +770,7 @@ func consoleLogLinesContaining(plan renderPlan, since time.Time, needle string, 
 // are accepted by CS2 via the HLAE customLoader.
 // Per the official HLAE Interfaces wiki: parameters are case
 // sensitive; -noConfig avoids touching HLAE's own saved settings.
-func hlaeArgs(hookDLL, pluginDLL, cs2Exe, cfgRoot string, s Settings) []string {
+func hlaeArgs(reshadeDLLPath, hookDLL, pluginDLL, cs2Exe, cfgRoot string, s Settings) []string {
 	display := "-fullscreen"
 	switch s.DisplayMode {
 	case "windowed":
@@ -781,8 +781,19 @@ func hlaeArgs(hookDLL, pluginDLL, cs2Exe, cfgRoot string, s Settings) []string {
 	cmdLine := fmt.Sprintf("-steam -insecure +sv_lan 1 -console -condebug -novid %s -w %d -h %d -afxDisableSteamStorage +exec cs2clipei_render", display, s.Width, s.Height)
 	args := []string{
 		"-customLoader", "-noGui", "-autoStart", "-noConfig",
-		"-hookDllPath", hookDLL,
 	}
+	// ReShade experimental (v0.31.0): dxgi.dll da pasta separada
+	// como -hookDllPath adicional, ANTES do AfxHookSource2 — é a
+	// ordem do caminho testado pelo advancedfx (ReShade como
+	// proxy dxgi carrega na subida do processo, HLAE injeta
+	// depois; o addon ReShade_advancedfx conecta os dois na
+	// captura). Só nesta sessão demo-only; nenhum arquivo na
+	// pasta do jogo. Desligado (reshadeDLLPath == ""), a linha é
+	// idêntica à de antes.
+	if reshadeDLLPath != "" {
+		args = append(args, "-hookDllPath", reshadeDLLPath)
+	}
+	args = append(args, "-hookDllPath", hookDLL)
 	// Plugin POV experimental (etapa 2): 2º -hookDllPath, depois do
 	// AfxHookSource2 — mesmo caminho do pov_plugin do CS Chrono.
 	// Com a opção desligada (pluginDLL == ""), a linha é idêntica à
@@ -1484,7 +1495,22 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 			a.jobLog(jobs[0], fmt.Sprintf("Captura de tela LIGADA: gravando a tela a %d fps (largura máx. %dpx, sem áudio) em %s para o vídeo de apresentação. Nada sai do PC sozinho.", screenCaptureFPS, screenCaptureMaxWidth, sc.rawPath))
 		}
 	}
-	args := hlaeArgs(hookDLL, pluginDLL, st.CS2.Path, plan.CfgRoot, s)
+	// ReShade experimental (v0.31.0): valida preset + instalação
+	// (baixa com hash pinado se faltar) e grava o ReShade.ini da
+	// sessão. Qualquer falha aqui degrada: aviso no log e render
+	// SEM ReShade, pelo caminho padrão — nunca erro do render.
+	reshadeDLLPath := ""
+	if s.Reshade {
+		dllPath, err := prepareReshadeSession(s,
+			func(line string) { a.jobLog(jobs[0], line) }, nil)
+		if err != nil {
+			a.jobLog(jobs[0], "ReShade experimental LIGADO, mas não deu para preparar ("+err.Error()+"); renderizando SEM ReShade. Confira o preset em Configurações → Efeitos visuais → ReShade, ou desligue a opção.")
+		} else {
+			reshadeDLLPath = dllPath
+			a.jobLog(jobs[0], fmt.Sprintf("ReShade experimental LIGADO: %s (SHA-256 %s) + addon ReShade_advancedfx %s, injetado como DLL adicional só nesta sessão de demo (-insecure); nenhum arquivo na pasta do CS2. Preset do usuário: %s (shaders procurados na pasta dele). Se o CS2 fechar/crashar ou o vídeo sair sem o efeito, desligue \"ReShade (experimental)\" em Efeitos visuais e renderize de novo pelo caminho padrão.", dllPath, reshadeDLLSHA256, reshadeAddonVersion, s.ReshadePresetPath))
+		}
+	}
+	args := hlaeArgs(reshadeDLLPath, hookDLL, pluginDLL, st.CS2.Path, plan.CfgRoot, s)
 	a.jobLog(jobs[0], fmt.Sprintf("Lançando CS2 via HLAE uma única vez para %d clip(s) (somente demo, -insecure)…", len(plan.Sequences)))
 	// The HLAE loader normally exits right after injecting, but run
 	// it async anyway: monitoring/watchdogs must not depend on the
@@ -1693,6 +1719,16 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 			a.jobLog(jobs[0], "Nenhuma linha mirv_pov no console.log desta sessão — o comando pode não ter executado (DLL não carregou ou demo não chegou ao ponto de ligar). Se o vídeo saiu com HUD de demo, desligue \"HUD POV (mirv_pov experimental)\" e renderize pelo caminho padrão, e envie o job.log + console.log.")
 		}
 	}
+	if reshadeDLLPath != "" {
+		if tail := reshadeLogTail(15); tail != "" {
+			a.jobLog(jobs[0], "ReShade.log da sessão (fim):\n"+tail)
+		} else {
+			a.jobLog(jobs[0], "Nenhum ReShade.log nesta sessão — o ReShade pode não ter inicializado (DLL bloqueada por antivírus ou conflito com o AfxHook/mirv_pov). Se o vídeo saiu sem o efeito do preset, desligue \"ReShade (experimental)\" em Efeitos visuais e renderize pelo caminho padrão, e envie o job.log.")
+		}
+		if lines := consoleLogLinesContaining(plan, started, "reshade", 10); len(lines) > 0 {
+			a.jobLog(jobs[0], "Linhas do ReShade/mirv_reshade no console.log:\n"+strings.Join(lines, "\n"))
+		}
+	}
 	if pluginDLL != "" {
 		if lines := readPluginLogSince(pluginLogAt); len(lines) > 0 {
 			a.jobLog(jobs[0], "Plugin POV: DLL carregou no CS2 ✔ ("+strings.Join(lines, " | ")+")")
@@ -1730,6 +1766,9 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 			}
 			if s.MirvPov && !sawAny {
 				job.Error += " A sessão com mirv_pov não gravou nada: desligue \"HUD POV (mirv_pov experimental)\" em Configurações e renderize de novo pelo caminho padrão (HLAE oficial), que continua funcionando."
+			}
+			if reshadeDLLPath != "" && !sawAny {
+				job.Error += " A sessão com ReShade experimental não gravou nada: desligue \"ReShade (experimental)\" em Configurações → Efeitos visuais e renderize de novo pelo caminho padrão, que continua funcionando."
 			}
 			a.jobLog(job, "Erro: "+job.Error)
 			a.setJobStatus(job, "error", job.Progress)

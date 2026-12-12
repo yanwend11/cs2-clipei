@@ -683,6 +683,7 @@ input[type="range"] { accent-color: var(--accent); }
   background: radial-gradient(circle at 40% 40%,
     rgba(236,236,234,.95), rgba(236,236,234,.25) 70%); }
 .cfg-range-inline { max-width: 110px; flex: 1; min-width: 70px; }
+.cfg-path-input { flex: 1; min-width: 0; }
 .cfg-ms { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cfg-card .overlay-picker-wrap { margin-top: 16px; }
 .cfg-card .overlay-screen { max-width: 360px; }

@@ -15,11 +15,11 @@ import (
 // AfxHookSource2 e antes do -programPath.
 func TestHlaeArgsWithPovPlugin(t *testing.T) {
 	s := normalizeSettings(Settings{Width: 1280, Height: 720})
-	off := hlaeArgs(`C:\tools\hlae\x64\AfxHookSource2.dll`, "", `C:\Steam\cs2.exe`, `C:\jobs\mmcfg`, s)
+	off := hlaeArgs("", `C:\tools\hlae\x64\AfxHookSource2.dll`, "", `C:\Steam\cs2.exe`, `C:\jobs\mmcfg`, s)
 	if strings.Count(strings.Join(off, " "), "-hookDllPath") != 1 {
 		t.Errorf("sem plugin: esperado 1 -hookDllPath, args=%q", off)
 	}
-	on := hlaeArgs(`C:\tools\hlae\x64\AfxHookSource2.dll`, `C:\tools\plugin\cs2clipei_pov.dll`, `C:\Steam\cs2.exe`, `C:\jobs\mmcfg`, s)
+	on := hlaeArgs("", `C:\tools\hlae\x64\AfxHookSource2.dll`, `C:\tools\plugin\cs2clipei_pov.dll`, `C:\Steam\cs2.exe`, `C:\jobs\mmcfg`, s)
 	want := []string{
 		"-customLoader", "-noGui", "-autoStart", "-noConfig",
 		"-hookDllPath", `C:\tools\hlae\x64\AfxHookSource2.dll`,

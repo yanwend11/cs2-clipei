@@ -949,6 +949,22 @@ func (a *App) runCompilation(ctx context.Context, cancel context.CancelFunc, job
 		}
 		job.Output = out
 		a.jobLog(job, "Compilação pronta (16:9, pronta para o YouTube): "+out)
+		// Miniatura automática da melhor kill + sidecar com os
+		// dados da partida (v0.30.0): PNG 1280x720 ao lado do MP4
+		// e título/descrição do YouTube pré-preenchidos a partir
+		// dele. Falha aqui nunca derruba a compilação pronta.
+		thumbPath, pick, thumbErr := generateCompilationThumbnail(ctx, out, req.Title, req.Clips, plan.Durations)
+		if thumbErr != nil {
+			a.jobLog(job, "Miniatura automática falhou ("+thumbErr.Error()+"); o vídeo está pronto sem ela.")
+			thumbPath = ""
+		} else {
+			a.jobLog(job, fmt.Sprintf("Miniatura automática (melhor jogada: %s, clip %d) salva ao lado do vídeo: %s",
+				pick.Label, pick.ClipIndex+1, thumbPath))
+		}
+		if err := writeCompilationMeta(out, req.Title, req.Clips, thumbPath, pick,
+			time.Now().Format(time.RFC3339)); err != nil {
+			a.jobLog(job, "Não consegui gravar os dados da compilação para o título automático ("+err.Error()+").")
+		}
 		a.setJobStatus(job, "done", 100)
 		a.writeJobLog(job)
 		return
