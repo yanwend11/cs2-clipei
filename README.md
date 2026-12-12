@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/yanwend11/cs2-clipei/releases/latest">Baixar</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="docs/MVP.md">Documentação</a> ·
   <a href="docs/YOUTUBE-UPLOAD.md">Upload para o YouTube</a> ·
@@ -111,9 +112,11 @@ sua conta. Suas chaves ficam só no seu computador.
 
 ## Como usar
 
-1. Baixe o executável da versão mais recente e abra. Como ele ainda não
-   tem assinatura de código, o Windows SmartScreen pode avisar na
-   primeira vez: **Mais informações → Executar assim mesmo**.
+1. Baixe o zip da [release mais recente](https://github.com/yanwend11/cs2-clipei/releases/latest),
+   extraia e abra o executável. Como ele ainda não tem assinatura de
+   código, o Windows SmartScreen pode avisar na primeira vez:
+   **Mais informações → Executar assim mesmo**. Baixe só desta página
+   oficial e confira o SHA-256 publicado nas notas da release.
 2. Em **Configurações → Setup**, clique em instalar HLAE e FFmpeg. O
    CS2 é detectado automaticamente pela Steam.
 3. Na **Biblioteca**, importe uma demo (ou baixe uma na aba
@@ -135,6 +138,35 @@ O render abre o CS2 via HLAE em modo `-insecure` **somente para
 reproduzir a demo** e gravar os clips. Nunca entre em partida com o
 jogo aberto assim: HLAE é ferramenta de criação de vídeo e pode causar
 banimento se usado em servidor protegido por VAC.
+
+## Créditos e licenças de terceiros
+
+O cs2-clipei é distribuído sob a [licença MIT](LICENSE)
+(copyright Yan Wendling). Ele se apoia em projetos abertos de
+terceiros, cada um sob a própria licença:
+
+- [HLAE / advancedfx](https://github.com/advancedfx/advancedfx)
+  (MIT) — gravação frame a frame da demo; baixado das fontes
+  oficiais no setup, com hash conferido, não embutido no app.
+- [mirv_pov — fork WangChuDi/advancedfx](https://github.com/WangChuDi/advancedfx)
+  (AGPL-3.0-only) — POV HUD opcional e experimental, desligado por
+  padrão; baixado separadamente no setup, com hash conferido e as
+  licenças junto da DLL. Não é embutido nem redistribuído com o app;
+  o código-fonte correspondente está no repositório do fork.
+- [demoinfocs-golang](https://github.com/markus-wa/demoinfocs-golang)
+  (MIT) — leitura das demos `.dem`.
+- [FFmpeg](https://ffmpeg.org) (LGPL/GPL conforme a build) —
+  encode, áudio e edição dos vídeos; baixado no setup.
+- [Wails](https://github.com/wailsapp/wails) (MIT) — o app desktop
+  (Go + React + WebView2).
+- [source2-demo](https://crates.io/crates/source2-demo)
+  (MIT/Apache-2.0) e a abordagem do FragLight (MIT, com atribuição)
+  — reescrita temporária da demo para as skins.
+- [ByMykel/CSGO-API](https://github.com/ByMykel/CSGO-API) (MIT) —
+  catálogo e imagens das skins, baixados em tempo de execução.
+
+Counter-Strike 2 é marca da Valve; este projeto não é afiliado à
+Valve nem à FACEIT.
 
 ## Contato
 

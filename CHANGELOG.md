@@ -7,6 +7,12 @@ e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
 ## [0.35.0] - 2026-12-12
 
+### Publicação
+
+- **Primeira release pública (beta)**: licença MIT, guia de
+  instalação para novos usuários e download pela página de
+  Releases do GitHub.
+
 ### Removido
 
 - **ReShade (experimental)** (Configurações → Efeitos visuais),
