@@ -68,7 +68,7 @@ func TestHlaeArgsExactLaunchLine(t *testing.T) {
 		{"borderless", "-steam -insecure +sv_lan 1 -console -condebug -novid -sw -noborder -w 1280 -h 720 -afxDisableSteamStorage +exec cs2clipei_render"},
 	}
 	for _, tc := range cases {
-		args := hlaeArgs("", `C:\tools\hlae\x64\AfxHookSource2.dll`, "", `C:\Steam\cs2.exe`, `C:\jobs\mmcfg`,
+		args := hlaeArgs(`C:\tools\hlae\x64\AfxHookSource2.dll`, `C:\Steam\cs2.exe`, `C:\jobs\mmcfg`,
 			normalizeSettings(Settings{Width: 1280, Height: 720, DisplayMode: tc.mode}))
 		want := []string{
 			"-customLoader", "-noGui", "-autoStart", "-noConfig",
@@ -242,15 +242,15 @@ func TestBatchCfgSingleSession(t *testing.T) {
 }
 
 func TestDisplayModeAndCustomResolution(t *testing.T) {
-	win := strings.Join(hlaeArgs("", "h.dll", "", "cs2.exe", "cfg", normalizeSettings(Settings{Width: 1600, Height: 900, DisplayMode: "windowed"})), " ")
+	win := strings.Join(hlaeArgs("h.dll", "cs2.exe", "cfg", normalizeSettings(Settings{Width: 1600, Height: 900, DisplayMode: "windowed"})), " ")
 	if !strings.Contains(win, "-sw -w 1600 -h 900") || strings.Contains(win, "-fullscreen") {
 		t.Errorf("windowed args: %s", win)
 	}
-	bl := strings.Join(hlaeArgs("", "h.dll", "", "cs2.exe", "cfg", normalizeSettings(Settings{DisplayMode: "borderless"})), " ")
+	bl := strings.Join(hlaeArgs("h.dll", "cs2.exe", "cfg", normalizeSettings(Settings{DisplayMode: "borderless"})), " ")
 	if !strings.Contains(bl, "-sw -noborder") {
 		t.Errorf("borderless args: %s", bl)
 	}
-	fs := strings.Join(hlaeArgs("", "h.dll", "", "cs2.exe", "cfg", normalizeSettings(Settings{})), " ")
+	fs := strings.Join(hlaeArgs("h.dll", "cs2.exe", "cfg", normalizeSettings(Settings{})), " ")
 	if !strings.Contains(fs, "-fullscreen") {
 		t.Errorf("fullscreen args: %s", fs)
 	}

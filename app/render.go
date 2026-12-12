@@ -445,11 +445,6 @@ func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntit
 	// (duplicate-name error); edit re-points afxDefault at the
 	// preset created above.
 	fmt.Fprintf(&b, "mirv_cmd addAtTick 32 \"echo CS2CLIPEI_RECORD_SETUP; mirv_streams record screen enabled 1; mirv_streams record fps %d; mirv_streams record startMovieWav 1; mirv_streams settings edit afxDefault settings %s\"\n", recordFPS, afxPreset)
-	// Plugin POV 0.2.3 (modo seguro): a DLL nao registra comando
-	// nenhum — FindConCommand via ICvar deu AV deterministico no PC
-	// do Yan (2026-12-11 09:14/09:18) e capturar com VEH+longjmp
-	// travou o jogo. Nao consultar status no cfg ate haver mecanismo
-	// de registro comprovado.
 
 	mirvPovEnabled := false
 	for i, seq := range sorted {
@@ -689,40 +684,6 @@ func startupStalled(now, lastProgress time.Time, sawRecording, alive bool, conso
 	return alive && !sawRecording && consoleBytes > 0 && now.Sub(lastProgress) > 75*time.Second
 }
 
-// findConsoleLogLine returns the last line containing needle from
-// the freshest console.log candidate modified since the session
-// launched (stale logs from earlier CS2 runs never count), plus
-// where it was found. Used to confirm the POV plugin command
-// answered inside CS2 (etapa 2).
-func findConsoleLogLine(plan renderPlan, since time.Time, needle string) (line, found string) {
-	type cand struct {
-		path string
-		mod  time.Time
-	}
-	var cands []cand
-	for _, c := range consoleLogCandidates(plan) {
-		if st, err := os.Stat(c); err == nil && st.Size() > 0 && !st.ModTime().Before(since.Add(-10*time.Second)) {
-			cands = append(cands, cand{c, st.ModTime()})
-		}
-	}
-	sort.Slice(cands, func(i, j int) bool { return cands[i].mod.After(cands[j].mod) })
-	for _, c := range cands {
-		b, err := os.ReadFile(c.path)
-		if err != nil {
-			continue
-		}
-		for _, l := range strings.Split(string(b), "\n") {
-			if strings.Contains(l, needle) {
-				line, found = strings.TrimSpace(l), c.path
-			}
-		}
-		if line != "" {
-			return line, found
-		}
-	}
-	return "", ""
-}
-
 // consoleLogLinesContaining returns up to max lines containing
 // needle (case-insensitive) from the freshest console.log of this
 // session. Used to surface mirv_pov's own console output (enable
@@ -770,7 +731,7 @@ func consoleLogLinesContaining(plan renderPlan, since time.Time, needle string, 
 // are accepted by CS2 via the HLAE customLoader.
 // Per the official HLAE Interfaces wiki: parameters are case
 // sensitive; -noConfig avoids touching HLAE's own saved settings.
-func hlaeArgs(reshadeDLLPath, hookDLL, pluginDLL, cs2Exe, cfgRoot string, s Settings) []string {
+func hlaeArgs(hookDLL, cs2Exe, cfgRoot string, s Settings) []string {
 	display := "-fullscreen"
 	switch s.DisplayMode {
 	case "windowed":
@@ -782,25 +743,7 @@ func hlaeArgs(reshadeDLLPath, hookDLL, pluginDLL, cs2Exe, cfgRoot string, s Sett
 	args := []string{
 		"-customLoader", "-noGui", "-autoStart", "-noConfig",
 	}
-	// ReShade experimental (v0.31.0): dxgi.dll da pasta separada
-	// como -hookDllPath adicional, ANTES do AfxHookSource2 — é a
-	// ordem do caminho testado pelo advancedfx (ReShade como
-	// proxy dxgi carrega na subida do processo, HLAE injeta
-	// depois; o addon ReShade_advancedfx conecta os dois na
-	// captura). Só nesta sessão demo-only; nenhum arquivo na
-	// pasta do jogo. Desligado (reshadeDLLPath == ""), a linha é
-	// idêntica à de antes.
-	if reshadeDLLPath != "" {
-		args = append(args, "-hookDllPath", reshadeDLLPath)
-	}
 	args = append(args, "-hookDllPath", hookDLL)
-	// Plugin POV experimental (etapa 2): 2º -hookDllPath, depois do
-	// AfxHookSource2 — mesmo caminho do pov_plugin do CS Chrono.
-	// Com a opção desligada (pluginDLL == ""), a linha é idêntica à
-	// de antes do plugin existir.
-	if pluginDLL != "" {
-		args = append(args, "-hookDllPath", pluginDLL)
-	}
 	return append(args,
 		"-programPath", cs2Exe,
 		"-cmdLine", cmdLine,
@@ -1343,7 +1286,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		if s.MirvPovVoiceOff {
 			voice = "off (roteamento original)"
 		}
-		a.jobLog(jobs[0], fmt.Sprintf("HUD POV (mirv_pov experimental) LIGADO: fork WangChuDi/advancedfx %s, DLL %s (SHA-256 %s, AGPL-3.0-only, fonte correspondente em %s). Pasta separada %s; plugin próprio NÃO injetado neste modo. Voz: %s; buy menu/scoreboard desligados. Só demo com -insecure; pode quebrar em updates do CS2 — se falhar, desligue a opção e renderize pelo caminho padrão.", mirvPovVersion, hookDLL, mirvPovDLLSHA256, mirvPovSourceURL, hlaePovDir(), voice))
+		a.jobLog(jobs[0], fmt.Sprintf("HUD POV (mirv_pov experimental) LIGADO: fork WangChuDi/advancedfx %s, DLL %s (SHA-256 %s, AGPL-3.0-only, fonte correspondente em %s). Pasta separada %s. Voz: %s; buy menu/scoreboard desligados. Só demo com -insecure; pode quebrar em updates do CS2 — se falhar, desligue a opção e renderize pelo caminho padrão.", mirvPovVersion, hookDLL, mirvPovDLLSHA256, mirvPovSourceURL, hlaePovDir(), voice))
 	}
 	if err := ensureFFmpegIn(hlaeDir); err != nil {
 		failAll(fmt.Errorf("FFmpeg do HLAE ausente e não consegui copiar: %w (sem ele a gravação não gera arquivo)", err))
@@ -1459,25 +1402,6 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		failAll(fmt.Errorf("já existe um CS2 aberto; feche o CS2 e renderize de novo (a gravação precisa abrir a própria instância via HLAE)"))
 		return plan.RecordDir, true
 	}
-	// Plugin POV experimental (etapa 2): extrai/verifica a DLL e
-	// injeta como 2º -hookDllPath. Se a extração falhar, não lança
-	// nada e o erro manda desligar a opção — render sem plugin
-	// continua sendo o caminho padrão.
-	pluginDLL := ""
-	var pluginLogAt int64
-	if s.PovPlugin && s.MirvPov {
-		a.jobLog(jobs[0], "Plugin POV próprio ignorado nesta sessão: com o mirv_pov ligado, só a DLL do fork entra no CS2.")
-	}
-	if s.PovPlugin && !s.MirvPov {
-		path, hash, err := ensurePovPlugin()
-		if err != nil {
-			failAll(fmt.Errorf("plugin POV experimental: %w. Desligue a opção \"Plugin POV (experimental)\" em Configurações e renderize de novo", err))
-			return plan.RecordDir, true
-		}
-		pluginDLL = path
-		pluginLogAt = pluginLogOffset()
-		a.jobLog(jobs[0], fmt.Sprintf("Plugin POV experimental LIGADO (%s): %s (SHA-256 %s). Modo seguro: a DLL carrega e loga, sem chamar interfaces do jogo nem registrar comando (registro via ICvar deu AV e travou o jogo na 0.2.1); HUD nao muda.", povPluginVersion, path, hash))
-	}
 	// Captura automática da gravação (v0.23.0): com o toggle
 	// ligado, grava a tela do lançamento do CS2 até o fim da
 	// sessão para o vídeo de apresentação. Falha aqui é só aviso —
@@ -1495,22 +1419,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 			a.jobLog(jobs[0], fmt.Sprintf("Captura de tela LIGADA: gravando a tela a %d fps (largura máx. %dpx, sem áudio) em %s para o vídeo de apresentação. Nada sai do PC sozinho.", screenCaptureFPS, screenCaptureMaxWidth, sc.rawPath))
 		}
 	}
-	// ReShade experimental (v0.31.0): valida preset + instalação
-	// (baixa com hash pinado se faltar) e grava o ReShade.ini da
-	// sessão. Qualquer falha aqui degrada: aviso no log e render
-	// SEM ReShade, pelo caminho padrão — nunca erro do render.
-	reshadeDLLPath := ""
-	if s.Reshade {
-		dllPath, err := prepareReshadeSession(s,
-			func(line string) { a.jobLog(jobs[0], line) }, nil)
-		if err != nil {
-			a.jobLog(jobs[0], "ReShade experimental LIGADO, mas não deu para preparar ("+err.Error()+"); renderizando SEM ReShade. Confira o preset em Configurações → Efeitos visuais → ReShade, ou desligue a opção.")
-		} else {
-			reshadeDLLPath = dllPath
-			a.jobLog(jobs[0], fmt.Sprintf("ReShade experimental LIGADO: %s (SHA-256 %s) + addon ReShade_advancedfx %s, injetado como DLL adicional só nesta sessão de demo (-insecure); nenhum arquivo na pasta do CS2. Preset do usuário: %s (shaders procurados na pasta dele). Se o CS2 fechar/crashar ou o vídeo sair sem o efeito, desligue \"ReShade (experimental)\" em Efeitos visuais e renderize de novo pelo caminho padrão.", dllPath, reshadeDLLSHA256, reshadeAddonVersion, s.ReshadePresetPath))
-		}
-	}
-	args := hlaeArgs(reshadeDLLPath, hookDLL, pluginDLL, st.CS2.Path, plan.CfgRoot, s)
+	args := hlaeArgs(hookDLL, st.CS2.Path, plan.CfgRoot, s)
 	a.jobLog(jobs[0], fmt.Sprintf("Lançando CS2 via HLAE uma única vez para %d clip(s) (somente demo, -insecure)…", len(plan.Sequences)))
 	// The HLAE loader normally exits right after injecting, but run
 	// it async anyway: monitoring/watchdogs must not depend on the
@@ -1653,8 +1562,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		// v0.2.1: the initial grace is much longer. On 2026-12-11
 		// 08:59 the detected PID vanished during startup, no fresh
 		// console.log was written, and the old 15 s grace ended the
-		// session at 08:59:29 with "o jogo nem abriu" — also with
-		// the POV plugin OFF, so it was not a plugin crash. Before
+		// session at 08:59:29 with "o jogo nem abriu". Before
 		// any recording/fresh console.log, wait up to 90 s for a
 		// replacement process (slow Steam/bootstrap handoff); once
 		// recording or logging, 15 s is enough. The monitor never
@@ -1683,7 +1591,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 			a.jobLog(jobs[0], "CS2 vivo, mas o console.log nao cresce ha 30s e a demo ainda nao carregou — possivel travamento na subida (Steam/Workshop). Aguardando mais um pouco antes de concluir travamento.")
 		}
 		if startupStalled(time.Now(), lastConsoleProgress, sawAny, aliveNow > 0, lastConsoleBytes) {
-			watchdogErr = fmt.Errorf("o CS2 travou na subida (vivo, mas sem progresso no console.log ha mais de 75s, antes de carregar a demo — na sessao de 2026-12-11 09:14 ele parou em [Workshop] Requesting subscribed files); CS2 fechado pelo watchdog. Feche qualquer CS2 residual, abra o CS2 uma vez pela Steam ate o menu (deixa o Workshop/Steam sincronizar), verifique os arquivos do jogo na Steam se repetir, e renderize de novo. Se estava com o Plugin POV ligado, teste tambem com ele desligado. Veja console.log em %s", plan.JobDir)
+			watchdogErr = fmt.Errorf("o CS2 travou na subida (vivo, mas sem progresso no console.log ha mais de 75s, antes de carregar a demo — na sessao de 2026-12-11 09:14 ele parou em [Workshop] Requesting subscribed files); CS2 fechado pelo watchdog. Feche qualquer CS2 residual, abra o CS2 uma vez pela Steam ate o menu (deixa o Workshop/Steam sincronizar), verifique os arquivos do jogo na Steam se repetir, e renderize de novo. Veja console.log em %s", plan.JobDir)
 		} else if !sawAny && consoleLogContains(plan, "VConComm failed to listen") {
 			watchdogErr = fmt.Errorf("o CS2 não conseguiu abrir a porta %d do VConsole e mostrou um diálogo de erro; CS2 fechado pelo watchdog. Feche o diálogo se ele ainda estiver na tela e renderize de novo. Veja console.log em %s", vconsolePort, plan.JobDir)
 		} else if !sawAny && time.Now().After(recordDeadline) {
@@ -1719,25 +1627,6 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 			a.jobLog(jobs[0], "Nenhuma linha mirv_pov no console.log desta sessão — o comando pode não ter executado (DLL não carregou ou demo não chegou ao ponto de ligar). Se o vídeo saiu com HUD de demo, desligue \"HUD POV (mirv_pov experimental)\" e renderize pelo caminho padrão, e envie o job.log + console.log.")
 		}
 	}
-	if reshadeDLLPath != "" {
-		if tail := reshadeLogTail(15); tail != "" {
-			a.jobLog(jobs[0], "ReShade.log da sessão (fim):\n"+tail)
-		} else {
-			a.jobLog(jobs[0], "Nenhum ReShade.log nesta sessão — o ReShade pode não ter inicializado (DLL bloqueada por antivírus ou conflito com o AfxHook/mirv_pov). Se o vídeo saiu sem o efeito do preset, desligue \"ReShade (experimental)\" em Efeitos visuais e renderize pelo caminho padrão, e envie o job.log.")
-		}
-		if lines := consoleLogLinesContaining(plan, started, "reshade", 10); len(lines) > 0 {
-			a.jobLog(jobs[0], "Linhas do ReShade/mirv_reshade no console.log:\n"+strings.Join(lines, "\n"))
-		}
-	}
-	if pluginDLL != "" {
-		if lines := readPluginLogSince(pluginLogAt); len(lines) > 0 {
-			a.jobLog(jobs[0], "Plugin POV: DLL carregou no CS2 ✔ ("+strings.Join(lines, " | ")+")")
-		} else {
-			a.jobLog(jobs[0], "Plugin POV: NENHUMA evidência de carregamento em "+povPluginLogPath()+" — a DLL pode não ter carregado (antivírus/atualização do CS2?). Se o render falhar, desligue \"Plugin POV (experimental)\" em Configurações e tente de novo; sem o plugin o render funciona como antes.")
-		}
-		a.jobLog(jobs[0], "Plugin POV em modo seguro (0.2.3): comando cs2clipei_pov nao registrado de proposito — o registro via ICvar deu access violation deterministico e travou o jogo na 0.2.1; sem mecanismo comprovado, a DLL nao chama interfaces do jogo. Render segue com o preset POV sem plugin.")
-	}
-
 	// A sessão do CS2 acabou: para a captura de tela aqui para o
 	// vídeo mostrar a gravação, não a espera da finalização.
 	if screenCap != nil {
@@ -1766,9 +1655,6 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 			}
 			if s.MirvPov && !sawAny {
 				job.Error += " A sessão com mirv_pov não gravou nada: desligue \"HUD POV (mirv_pov experimental)\" em Configurações e renderize de novo pelo caminho padrão (HLAE oficial), que continua funcionando."
-			}
-			if reshadeDLLPath != "" && !sawAny {
-				job.Error += " A sessão com ReShade experimental não gravou nada: desligue \"ReShade (experimental)\" em Configurações → Efeitos visuais e renderize de novo pelo caminho padrão, que continua funcionando."
 			}
 			a.jobLog(job, "Erro: "+job.Error)
 			a.setJobStatus(job, "error", job.Progress)

@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -29,6 +31,13 @@ import (
 
 //go:embed skin/cs2clipei-skins.exe
 var skinSidecarExe []byte
+
+// sha256Hex confere o hash do sidecar embutido/extraído antes de
+// executar (mesma disciplina dos downloads pinados do setup).
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
 
 const skinSidecarSHA256 = "02d63e0781e5a75dbe2ec0038bdb6335d5f67dabd14cee73a4b3809f6fadba4c"
 

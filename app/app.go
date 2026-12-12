@@ -190,16 +190,15 @@ func (a *App) findDemo(id string) (LibraryEntry, error) {
 }
 
 // InstallTools downloads HLAE + FFmpeg (pinned, hash-checked) and,
-// when their options are on, the mirv_pov fork DLL and/or the
-// ReShade experimental into their separate folders (also pinned
-// and hash-checked).
+// when its option is on, the mirv_pov fork DLL into its separate
+// folder (also pinned and hash-checked).
 // Only ever called from an explicit button in the UI.
 func (a *App) InstallTools() (SetupStatus, error) {
 	s := normalizeSettings(a.store.settings)
 	err := installTools(
 		func(line string) { a.emit("setup:log", line) },
 		func(p DownloadProgress) { a.emit("setup:progress", p) },
-		s.MirvPov, s.Reshade,
+		s.MirvPov,
 	)
 	st := a.setupStatus()
 	a.emit("setup:changed", st)
@@ -232,23 +231,6 @@ func (a *App) ChooseCS2Path() (SetupStatus, error) {
 	a.store.settings.CS2Path = path
 	_ = a.store.saveSettings()
 	return a.setupStatus(), nil
-}
-
-// ChooseReshadePreset abre o seletor do preset .ini do ReShade
-// experimental e persiste o caminho nas settings. Os shaders do
-// preset são procurados na pasta dele (ver reshadeSearchPaths).
-func (a *App) ChooseReshadePreset() (string, error) {
-	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
-		Title: "Preset do ReShade (.ini)",
-		Filters: []runtime.FileFilter{
-			{DisplayName: "Preset do ReShade (*.ini)", Pattern: "*.ini"},
-		},
-	})
-	if err != nil || path == "" {
-		return a.store.settings.ReshadePresetPath, err
-	}
-	a.store.settings.ReshadePresetPath = path
-	return path, a.store.saveSettings()
 }
 
 // StartRender queues one sequence render and returns the job.

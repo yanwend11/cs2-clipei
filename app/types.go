@@ -102,15 +102,11 @@ type Settings struct {
 	// configurações pessoais do jogo. Ver graphics.go.
 	GraphicsQuality string `json:"graphicsQuality"`
 	Concat          bool   `json:"concat"` // gerar também vídeo único no batch
-	// PovPlugin: injeta a DLL própria (etapa 2: comando
-	// cs2clipei_pov no console) como 2º -hookDllPath. Experimental, desligado
-	// por padrão; só reprodução de demo com -insecure.
-	PovPlugin bool `json:"povPlugin"`
 	// MirvPov: HUD POV de verdade via mirv_pov do fork aberto
 	// WangChuDi/advancedfx (AGPL-3.0-only, DLL baixada no setup com
 	// hash pinado, pasta separada tools/hlae-pov). Experimental,
 	// desligado por padrão; só demo com -insecure. Ligado, substitui
-	// o preset POV e o plugin próprio não é injetado.
+	// o preset POV.
 	MirvPov bool `json:"mirvPov"`
 	// MirvPovVoiceOff: desliga o roteamento de voz do time do
 	// mirv_pov (padrão do fork é "team": só a voz do time do
@@ -131,15 +127,6 @@ type Settings struct {
 	SkyColor      string `json:"skyColor"`
 	CameraCleanup bool   `json:"cameraCleanup"` // view_punch_decay + sem bob novo
 	ColorGrade    string `json:"colorGrade"`    // preset FFmpeg eq no encode
-	// ReShade experimental (v0.31.0): injeta o ReShade oficial
-	// (build full add-on support, baixado no setup com hash
-	// pinado, pasta separada tools/reshade) + addon
-	// ReShade_advancedfx do advancedfx como DLL adicional só na
-	// sessão de gravação de demo, com o preset .ini do usuário.
-	// Desligado por padrão; falha degrada para render sem
-	// ReShade. Ver reshade.go.
-	Reshade           bool   `json:"reshade"`
-	ReshadePresetPath string `json:"reshadePresetPath"` // preset .ini do usuário ("" = nenhum)
 	// MotionBlur (v0.11.0): fps de amostragem do sampler do
 	// mirv_streams (0=desligado, 300/600/900). O clip sai no FPS
 	// configurado; o custo de render multiplica ~amostragem/FPS.
@@ -264,7 +251,6 @@ type SetupStatus struct {
 	HLAE     ToolStatus `json:"hlae"`
 	FFmpeg   ToolStatus `json:"ffmpeg"`
 	MirvPov  ToolStatus `json:"mirvPov"`
-	Reshade  ToolStatus `json:"reshade"`
 	DataDir  string     `json:"dataDir"`
 	ToolsDir string     `json:"toolsDir"`
 }

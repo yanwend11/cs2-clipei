@@ -18,11 +18,6 @@ OUT="$DIST/cs2-clipei-v$VERSION.exe"
 ZIP="$DIST/cs2-clipei-v$VERSION-windows.zip"
 MIN_SIZE=16500000
 
-if [ ! -f "$APP/plugin/cs2clipei_pov.dll" ]; then
-  echo "ERRO: app/plugin/cs2clipei_pov.dll ausente — gere com plugin/build.sh (requer zig) antes do build do app." >&2
-  exit 1
-fi
-
 echo "==> Ícone (recurso Windows)"
 if [ ! -f "$APP/build/windows/icon.ico" ]; then
   echo "ERRO: app/build/windows/icon.ico ausente — o executável sairia sem ícone." >&2

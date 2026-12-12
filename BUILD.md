@@ -60,7 +60,7 @@ versionado.
 A troca de skin usa um sidecar Rust próprio em `skins/` (source2-demo
 MIT/Apache; abordagem FragLight MIT com atribuição no fonte),
 embutido no app via `go:embed` como `app/skin/cs2clipei-skins.exe`
-(binário gerado, fora do repo — igual à DLL do plugin). Para gerar:
+(binário gerado, fora do repo). Para gerar:
 
 ```bash
 cd skins && ./build-windows.sh   # cargo-zigbuild + zig, ver o script

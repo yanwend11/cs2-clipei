@@ -5,6 +5,32 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.35.0] - 2026-12-12
+
+### Removido
+
+- **ReShade (experimental)** (Configurações → Efeitos visuais),
+  a pedido do Yan: saiu o card com o toggle e o seletor de
+  preset `.ini`, o download pinado/hash-verificado do ReShade
+  oficial + addon `ReShade_advancedfx` no setup, a injeção como
+  DLL adicional na sessão de gravação e a linha do ReShade na
+  lista de ferramentas do Setup. A pasta `tools/reshade` já
+  baixada em instalações anteriores não é mais usada (pode ser
+  apagada à mão, sem efeito).
+- **Plugin POV próprio** (Configurações → Vídeo e HUD →
+  Avançado e experimental), a pedido do Yan: saiu o toggle, a
+  DLL própria embutida no executável (que desde a v0.2.3 só
+  carregava e logava, em modo seguro, sem mudar a HUD) e a
+  injeção como segundo `-hookDllPath`. O **POV real
+  (mirv_pov)** — o que de fato troca a HUD — continua intacto,
+  com o mesmo download pinado e o mesmo comportamento.
+- **Settings antigos não quebram**: `povPlugin`, `reshade` e
+  `reshadePresetPath` num `settings.json` de versão anterior
+  são ignorados ao carregar e somem na próxima gravação; todo
+  o resto das configurações é preservado (coberto por teste).
+  Nenhuma outra funcionalidade foi removida e nenhum padrão
+  mudou.
+
 ## [0.34.0] - 2026-12-12
 
 ### Alterado

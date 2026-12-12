@@ -220,9 +220,6 @@ func visualSummary(s Settings) string {
 	if s.SkyColor != "" {
 		parts = append(parts, "céu "+s.SkyColor+" (mirv_sky)")
 	}
-	if s.Reshade {
-		parts = append(parts, "ReShade experimental (preset do usuário)")
-	}
 	if s.CameraCleanup {
 		parts = append(parts, "limpeza de câmera")
 	}

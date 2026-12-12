@@ -129,11 +129,6 @@ export async function chooseMusicFile() {
   return backend().ChooseMusicFile()
 }
 
-export async function chooseReshadePreset() {
-  if (!isDesktop()) return ''
-  return backend().ChooseReshadePreset()
-}
-
 export async function listRenderedClips() {
   if (!isDesktop()) return []
   return backend().ListRenderedClips()

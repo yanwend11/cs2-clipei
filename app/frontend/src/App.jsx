@@ -1938,7 +1938,7 @@ export default function App() {
             {configTab === 'setup' && (
             <section className="card">
               <h2>Setup</h2>
-              {[state.setup.cs2, state.setup.hlae, state.setup.ffmpeg, state.setup.mirvPov, state.setup.reshade].filter(Boolean).map((t) => (
+              {[state.setup.cs2, state.setup.hlae, state.setup.ffmpeg, state.setup.mirvPov].filter(Boolean).map((t) => (
                 <div key={t.name} className="tool">
                   <span className={t.installed ? 'ok' : 'missing'}>{t.installed ? '✓' : '○'}</span>
                   <div>
@@ -2128,7 +2128,7 @@ export default function App() {
               <details className="cfg-collapsed">
                 <summary>
                   <span className="cfg-ct">Avançado e experimental</span>
-                  <span className="cfg-citems">Voz no POV · Plugin POV próprio · Detalhes técnicos</span>
+                  <span className="cfg-citems">Voz no POV · Detalhes técnicos</span>
                   <span className="cfg-chev">▾</span>
                 </summary>
                 <div className="cfg-collapsed-body">
@@ -2137,13 +2137,7 @@ export default function App() {
                       onChange={(v) => setSettings({ mirvPovVoiceOff: v === 'off' })}
                       options={[['team', 'Só o time'], ['off', 'Original da demo']]} />
                   </CfgRow>
-                  <CfgRow>
-                    <ToggleRow on={s.povPlugin} onChange={(v) => setSettings({ povPlugin: v })}>
-                      Plugin POV próprio</ToggleRow>
-                    <span className="cfg-expchip">experimental</span>
-                  </CfgRow>
                   <p className="muted">HUD POV (mirv_pov experimental): usa o mirv_pov do fork aberto WangChuDi/advancedfx (baseado em MulNX_CS2), que troca a HUD de demo pela HUD/radar/voz de POV de verdade. É código de terceiros sob licença AGPL-3.0-only: ao ligar e salvar, rode o setup para o app baixar a DLL direto do GitHub do fork (hash SHA-256 conferido, pasta separada, sem tocar no HLAE oficial) — a fonte correspondente fica em github.com/WangChuDi/advancedfx/releases. Só reprodução de demo com -insecure, nunca em partida; pode quebrar com atualizações do CS2. Se algo falhar, desligue e renderize de novo pelo caminho padrão.</p>
-                  <p className="muted">Plugin POV experimental: injeta a DLL própria do cs2-clipei no CS2 (junto do HLAE) para, nas próximas etapas, trocar a HUD de demo pela do POV. Nesta etapa ela registra o comando cs2clipei_pov {'<0|1|status>'} no console do CS2 e guarda o estado — ainda não muda a HUD. Só funciona em reprodução de demo com -insecure, nunca em partida; pode quebrar com atualizações do CS2 e antivírus pode implicar com a DLL. Se algo falhar, desligue e renderize de novo.</p>
                   <p className="muted">Gravação x saída: a resolução de gravação abre o CS2 daquele tamanho para gravar; a de saída é o tamanho do MP4 final, obtido com upscale de qualidade (lanczos) no encode — gravar em 1280×960 e sair em 1920×1080 não inventa detalhe, mas libera o 1080p (e o bitrate maior) no YouTube, que classifica pela altura do vídeo. Enquadramento só importa quando os formatos diferem (ex. gravação 4:3 para saída 16:9): barras laterais preservam a imagem inteira, esticar preenche a tela distorcendo (como o stretched no monitor) e crop preenche cortando topo/base (pode cortar HUD). Qualidade gráfica da gravação: em Alta, o app semeia um cs2_video.txt de qualidade máxima (sombras, textura, shader, partículas, AO, MSAA 8x, anisotrópico 16x, HDR qualidade, FSR desligado) só na pasta isolada da sessão de gravação — suas configurações pessoais do CS2 para jogar não são tocadas nem salvas por cima. Resolução de gravação personalizada: largura/altura livres (ajustadas para números pares ao salvar). Modo janela grava na resolução escolhida sem tomar a tela toda. FPS/resoluções maiores = arquivo e tempo de render maiores. Encoder de GPU só funciona se sua placa suportar; na dúvida, x264. Salve para aplicar.</p>
                 </div>
               </details>
@@ -2179,7 +2173,7 @@ export default function App() {
               )
               const allOff = !s.fov && !s.viewmodel && !s.killfeedColorT && !s.killfeedColorCT &&
                 !s.elementColors && !s.dof && !s.fog && !s.skyColor && !s.cameraCleanup && !s.inputOverlay &&
-                !s.motionBlur && !s.colorGrade && !s.reshade
+                !s.motionBlur && !s.colorGrade
               const fxPreset = allOff ? 'off'
                 : (s.colorGrade === 'cinema' && s.dof) ? 'cinema'
                 : (s.cameraCleanup && !s.fog && !s.colorGrade && !s.motionBlur) ? 'limpo'
@@ -2187,7 +2181,7 @@ export default function App() {
               const pickFxPreset = (id) => {
                 if (id === 'off') setSettings({ fov: 0, viewmodel: '', killfeedColorT: '', killfeedColorCT: '',
                   elementColors: '', dof: '', fog: '', skyColor: '', cameraCleanup: false, inputOverlay: false,
-                  motionBlur: 0, colorGrade: '', reshade: false })
+                  motionBlur: 0, colorGrade: '' })
                 else if (id === 'cinema') setSettings({ fov: 100, viewmodel: 'compacto', dof: 'suave',
                   fog: 'escuro', colorGrade: 'cinema', cameraCleanup: true })
                 else if (id === 'padrao') setSettings({ fov: 0, viewmodel: '', dof: '', fog: '',
@@ -2363,24 +2357,6 @@ export default function App() {
                       <span className="cfg-ms">{s.inputOverlayOffsetMs || 0} ms</span>
                     </CfgRow>
                   </CfgCard>
-                  <CfgCard title="ReShade (experimental)"
-                    help="Aplica o seu preset do ReShade na gravação, só na sessão de demo. O ReShade oficial e o addon do HLAE são baixados no setup, com hash conferido, numa pasta separada — nenhum arquivo vai para a pasta do CS2. Os shaders do preset são procurados na pasta do .ini (ou em reshade-shaders ao lado dele). Se algo falhar, o render segue sem ReShade e o log avisa."
-                    right={<span className="cfg-card-right">
-                      <Toggle on={s.reshade} label="ReShade experimental"
-                        onChange={(v) => setSettings({ reshade: v })} />
-                    </span>}>
-                    <div className="row">
-                      <input className="cfg-path-input" readOnly value={s.reshadePresetPath || ''} placeholder="Nenhum preset (.ini) escolhido" />
-                      <button className="ghost" onClick={async () => {
-                        const path = await api.chooseReshadePreset()
-                        if (path) setSettings({ reshadePresetPath: path })
-                      }}>Escolher preset…</button>
-                      {s.reshadePresetPath && (
-                        <button className="ghost" onClick={() => setSettings({ reshadePresetPath: '' })}>Remover</button>
-                      )}
-                    </div>
-                    <p className="muted small-text">Experimental: pode quebrar em updates do CS2/HLAE. Só demo, nunca em partida.</p>
-                  </CfgCard>
                 </div>
               </div>
               <div className="cfg-collapsed cfg-mais">
@@ -2399,7 +2375,7 @@ export default function App() {
                   <span className="cfg-chev">▾</span>
                 </summary>
                 <div className="cfg-collapsed-body">
-                  <p className="muted">Tudo desligado por padrão — com tudo no padrão, a gravação é idêntica à de antes. Os efeitos valem com ou sem o mirv_pov. Cores de smoke/trails só pegam em granadas lançadas depois que o clip começa. A correção de cor é aplicada no vídeo inteiro, incluindo a HUD. O input overlay lê as teclas dos usercmds da demo (WASD, mouse, Shift, Ctrl, Space — pulo no scroll acende com um flash) e é queimado no vídeo na pós-produção: cada clip é re-encodado (um pouco mais lento, barato no NVENC) e o vídeo único continua rápido. Se as teclas parecerem adiantadas/atrasadas, ajuste o offset em ms. Motion blur usa o sampler do HLAE: o CS2 renderiza a 300/600/900 FPS e mistura os frames gerando o clip no seu FPS — visual cinematográfico, mas o render fica ~5×/10×/15× mais lento (a 60 FPS) e a HUD também borra em movimentos rápidos. Comece com 300 num clip curto. Limpeza de câmera remove o soco da câmera e o balanço da arma. Céu tinge o céu e as nuvens do mapa com o mirv_sky do HLAE (sem custo de render; “Sem nuvens” só esconde as nuvens). ReShade (experimental) injeta o ReShade oficial + o addon do HLAE só na sessão de gravação de demo, com o seu preset .ini — nada vai para a pasta do CS2, e se algo falhar o render segue sem ele e o log avisa.</p>
+                  <p className="muted">Tudo desligado por padrão — com tudo no padrão, a gravação é idêntica à de antes. Os efeitos valem com ou sem o mirv_pov. Cores de smoke/trails só pegam em granadas lançadas depois que o clip começa. A correção de cor é aplicada no vídeo inteiro, incluindo a HUD. O input overlay lê as teclas dos usercmds da demo (WASD, mouse, Shift, Ctrl, Space — pulo no scroll acende com um flash) e é queimado no vídeo na pós-produção: cada clip é re-encodado (um pouco mais lento, barato no NVENC) e o vídeo único continua rápido. Se as teclas parecerem adiantadas/atrasadas, ajuste o offset em ms. Motion blur usa o sampler do HLAE: o CS2 renderiza a 300/600/900 FPS e mistura os frames gerando o clip no seu FPS — visual cinematográfico, mas o render fica ~5×/10×/15× mais lento (a 60 FPS) e a HUD também borra em movimentos rápidos. Comece com 300 num clip curto. Limpeza de câmera remove o soco da câmera e o balanço da arma. Céu tinge o céu e as nuvens do mapa com o mirv_sky do HLAE (sem custo de render; “Sem nuvens” só esconde as nuvens).</p>
                 </div>
               </details>
               <div className="row">

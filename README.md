@@ -88,9 +88,8 @@ alterada — e vale só para a gravação.
 
 POV HUD igual ao que você via jogando, overlay com as suas teclas em
 tempo real, motion blur, FOV da câmera, cores de killfeed, smoke e
-x-ray, profundidade de campo, cores de céu (`mirv_sky`), correção
-de cor e ReShade experimental com o seu preset. Tudo desligado por
-padrão; você liga só o que quiser.
+x-ray, profundidade de campo, cores de céu (`mirv_sky`) e correção
+de cor. Tudo desligado por padrão; você liga só o que quiser.
 
 ![Efeitos visuais: FOV, cores, overlay de teclas e motion blur](assets/efeitos-visuais.png)
 

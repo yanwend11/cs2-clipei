@@ -116,14 +116,13 @@ func (a *App) setupStatus() SetupStatus {
 		st.FFmpeg.Detail = "Baixa do espelho oficial no GitHub (GyanD) ou do gyan.dev, com hash conferido."
 	}
 	st.MirvPov = mirvPovStatus()
-	st.Reshade = reshadeStatus()
 	return st
 }
 
 // installTools downloads and extracts HLAE and FFmpeg into the app's own
 // tools folder (no admin). Progress is reported via log callback and,
 // during downloads, via progress callback (may be nil).
-func installTools(logf func(string), progress func(DownloadProgress), withMirvPov, withReshade bool) error {
+func installTools(logf func(string), progress func(DownloadProgress), withMirvPov bool) error {
 	for _, t := range []pinnedTool{pinnedHLAE, pinnedFFmpeg} {
 		dest := filepath.Join(toolsDir(), strings.ToLower(t.Name))
 		if fileExists(filepath.Join(dest, t.ExeRel)) {
@@ -143,13 +142,6 @@ func installTools(logf func(string), progress func(DownloadProgress), withMirvPo
 	// separada) quando a opção está ligada nas Configurações.
 	if withMirvPov {
 		if err := installMirvPov(logf, progress); err != nil {
-			return err
-		}
-	}
-	// ReShade experimental: idem, só com a opção ligada
-	// (pasta separada tools/reshade, hashes pinados).
-	if withReshade {
-		if err := installReshade(logf, progress); err != nil {
 			return err
 		}
 	}
@@ -257,34 +249,6 @@ func downloadAndExtractMode(t pinnedTool, dest string, logf func(string), progre
 		logf(fmt.Sprintf("Download do %s falhou (tentativa %d/%d): %v", t.Name, attempt, downloadMaxAttempts, err))
 	}
 	return fmt.Errorf("não consegui baixar depois de %d tentativas: %w", downloadMaxAttempts, lastErr)
-}
-
-// downloadPinnedBytes baixa o arquivo pinado (retry entre URLs,
-// watchdog de inatividade, teto de tamanho e SHA-256 conferido) e
-// devolve os bytes. Para arquivos que não são um zip instalável
-// direto (instalador do ReShade, zip do addon), quem chama extrai
-// o que precisa dos bytes já conferidos.
-func downloadPinnedBytes(t pinnedTool, logf func(string), progress func(DownloadProgress)) ([]byte, error) {
-	var lastErr error
-	for attempt := 1; attempt <= downloadMaxAttempts; attempt++ {
-		url := t.URLs[(attempt-1)%len(t.URLs)]
-		if attempt > 1 {
-			logf(fmt.Sprintf("Tentativa %d de %d para o %s: %s", attempt, downloadMaxAttempts, t.Name, url))
-			time.Sleep(downloadRetryBackoff)
-		}
-		tmpPath, err := downloadOnceToTemp(t, url, attempt, logf, progress)
-		if err == nil {
-			b, rerr := os.ReadFile(tmpPath)
-			_ = os.Remove(tmpPath)
-			if rerr == nil {
-				return b, nil
-			}
-			err = rerr
-		}
-		lastErr = err
-		logf(fmt.Sprintf("Download do %s falhou (tentativa %d/%d): %v", t.Name, attempt, downloadMaxAttempts, err))
-	}
-	return nil, fmt.Errorf("não consegui baixar depois de %d tentativas: %w", downloadMaxAttempts, lastErr)
 }
 
 // downloadOnceToTemp baixa uma tentativa para um arquivo temporário
