@@ -5,6 +5,30 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.40.0] - 2026-12-12
+
+### Corrigido
+
+- **Biblioteca gerando "-editado.mp4" com a música da Compilação**
+  (reportado pelo Yan): a música escolhida na aba Compilação mora
+  no mesmo campo que ligava a antiga edição automática por clip,
+  então todo render da Biblioteca criava um segundo MP4 com a
+  música, sem ele pedir. A música não liga mais edição por clip:
+  render da Biblioteca gera só o clip, e música só entra quando
+  ele gera a compilação na aba Compilação. Regressão testada.
+- **Troca de skins falhando com "nenhum campo trocado"** (AK-47 |
+  Fire Serpent e luvas na demo de Cache): campo igual à baseline
+  da classe não vem nos updates da instância, e o sidecar só
+  substituía campos presentes. Agora ele faz pré-scan do item
+  (existência + paints antigos para a baseline) e força os campos
+  do finish na cópia da demo, como já fazia na troca de faca.
+  Provado na demo de referência: AK paint 801 → 180 (160 campos,
+  verificado no parse da cópia) e luva do modelo certo trocando
+  (228 campos). Se o modelo de luva escolhido não é o usado na
+  demo, o erro agora diz qual luva o jogador usa naquela partida
+  — a troca de luva continua sendo só finish do mesmo modelo,
+  sem prometer troca de modelo.
+
 ## [0.39.0] - 2026-12-12
 
 ### Corrigido

@@ -39,10 +39,17 @@ const (
 	editKillTextSec = 2.2
 )
 
-// editEnabled diz se alguma edição está ligada.
+// editEnabled diz se alguma edição automática por clip está ligada.
+// A música NÃO entra aqui (correção v0.40.0): EditMusicPath é o
+// campo compartilhado com a aba Compilação, e contá-lo fazia todo
+// render da Biblioteca gerar um segundo MP4 "-editado.mp4" com a
+// música da compilação, sem o usuário pedir. Música só entra no
+// vídeo quando ele gera a compilação na aba Compilação. Os demais
+// campos são legados limpos na normalização (v0.27.0), então na
+// prática a edição automática nunca roda.
 func editEnabled(s Settings) bool {
 	return s.EditVertical != "" || s.EditIntro || s.EditOutro ||
-		s.EditMusicPath != "" || s.EditKillTexts || s.EditProgressBar
+		s.EditKillTexts || s.EditProgressBar
 }
 
 // editNeedsFont: intro/outro/textos de kill usam drawtext.

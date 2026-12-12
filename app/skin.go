@@ -39,7 +39,7 @@ func sha256Hex(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-const skinSidecarSHA256 = "02d63e0781e5a75dbe2ec0038bdb6335d5f67dabd14cee73a4b3809f6fadba4c"
+const skinSidecarSHA256 = "ed1969a5e4fdb18d5781f3bcad614cbb1539a510d1cc36b4ae18e53f1b46739f"
 
 const skinCatalogURL = "https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en/skins.json"
 

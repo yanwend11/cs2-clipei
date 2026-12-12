@@ -61,6 +61,32 @@ func TestEditDisabledIsIdenticalPipeline(t *testing.T) {
 	}
 }
 
+// Regressão v0.40.0: a música escolhida na aba Compilação mora em
+// EditMusicPath e NÃO pode ligar a edição automática por clip —
+// render da Biblioteca gerava um segundo MP4 "-editado.mp4" com a
+// música sem o usuário pedir.
+func TestCompilationMusicDoesNotTriggerClipEdit(t *testing.T) {
+	s := editTestSettings()
+	s.EditMusicPath = "musica-da-compilacao.mp3"
+	s.EditMusicVolume = 18
+	s.EditMusicDucking = true
+	if editEnabled(s) {
+		t.Fatal("música da compilação ligou a edição automática por clip")
+	}
+	if args := editArgs("clip.mp4", "clip-editado.mp4", s, editTestPlan()); args != nil {
+		t.Fatalf("só música deveria gerar args nil, veio %v", args)
+	}
+	// E após a normalização (settings reais), continua desligado
+	// com a música preservada para a Compilação.
+	s = normalizeSettings(s)
+	if editEnabled(s) {
+		t.Fatal("após normalize, música da compilação ligou a edição por clip")
+	}
+	if s.EditMusicPath != "musica-da-compilacao.mp3" {
+		t.Fatalf("música da compilação deveria ser preservada, veio %q", s.EditMusicPath)
+	}
+}
+
 func TestEditVerticalCropVsBlur(t *testing.T) {
 	s := editTestSettings()
 	s.EditVertical = "crop"

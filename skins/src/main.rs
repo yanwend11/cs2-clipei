@@ -166,6 +166,50 @@ struct Painter {
     gloves: bool,
     changed: u64,
     baseline_changed: u64,
+    added_updates: u64,
+}
+
+
+/// Campos de atributo p/ o item passar a ter este finish (mesma
+/// lógica da faca): troca slots 6/7/8 que diferem e acrescenta os
+/// que faltam. Necessário porque campo igual à baseline da classe
+/// NÃO vem nos updates da instância — só substituir (replace) não
+/// alcança nada e a troca falhava com changed_fields=0 (demo de
+/// Cache do Yan, AK paint 801 = baseline).
+fn finish_fields_at(e: &Entity, attrs: &str, paint: u32, seed: u32, wear: f32) -> Vec<(String, FieldValue)> {
+    let vector = attrs.trim_end_matches('.');
+    let count = prop_u32(e, vector).unwrap_or(0);
+    let want = [(6u16, paint as f32), (7, seed as f32), (8, wear)];
+    let (mut out, mut have) = (Vec::new(), HashSet::new());
+    for i in 0..count {
+        let Some(def) = prop_u32(e, &format!("{attrs}{i:04}.m_iAttributeDefinitionIndex"))
+        else { continue };
+        let Some(&(_, v)) = want.iter().find(|(d, _)| *d as u32 == def) else { continue };
+        have.insert(def as u16);
+        if prop_f32(e, &format!("{attrs}{i:04}.m_iRawValue32")) != Some(v) {
+            out.push((format!("{attrs}{i:04}.m_iRawValue32"), FieldValue::Float(v)));
+            out.push((format!("{attrs}{i:04}.m_flInitialValue"), FieldValue::Float(v)));
+        }
+    }
+    let mut n = count;
+    for (def, v) in want {
+        if have.contains(&def) { continue; }
+        let values = [
+            FieldValue::Unsigned16(def),
+            FieldValue::Float(v),
+            FieldValue::Float(v),
+            FieldValue::Signed32(0),
+            FieldValue::Boolean(false),
+        ];
+        for (field, value) in ["m_iAttributeDefinitionIndex", "m_iRawValue32", "m_flInitialValue", "m_nRefundableCurrency", "m_bSetBonus"].iter().zip(values) {
+            out.push((format!("{attrs}{n:04}.{field}"), value));
+        }
+        n += 1;
+    }
+    if n != count {
+        out.push((vector.to_string(), FieldValue::Unsigned32(n)));
+    }
+    out
 }
 
 impl Painter {
@@ -226,10 +270,101 @@ impl DemoRewriter for Painter {
         }
         out
     }
+    fn add_entity_fields(&mut self, _: &Context, _: EntityEvents, e: &Entity) -> Vec<(String, FieldValue)> {
+        if e.index() == 0 && e.handle() == 0 { return Vec::new(); }
+        if !self.mine(e) { return Vec::new(); }
+        if let Some((p, _, _)) = read_finish_at(e, self.attrs()) {
+            if p != self.paint { self.old_paints.insert(p); }
+        }
+        let mut out = finish_fields_at(e, self.attrs(), self.paint, self.seed, self.wear);
+        if !self.gloves {
+            for (name, v) in [
+                ("m_nFallbackPaintKit", FieldValue::Signed32(self.paint as i32)),
+                ("m_nFallbackSeed", FieldValue::Signed32(self.seed as i32)),
+                ("m_flFallbackWear", FieldValue::Float(self.wear)),
+            ] {
+                if e.get_property(name).is_ok_and(|cur| *cur != v) {
+                    out.push((name.to_string(), v));
+                }
+            }
+        }
+        if !out.is_empty() {
+            self.added_updates += 1;
+            self.changed += out.len() as u64;
+        }
+        out
+    }
 }
 
-fn rewrite(input: String, output: String, def: u16, account: u32, paint: u32, seed: u32, wear: f32) -> Result<(u64, u64, HashSet<u32>), String> {
+/// Pré-scan do item alvo: confirma que ele existe na demo (def +
+/// dono), coleta os paints antigos p/ a baseline (que é processada
+/// antes das instâncias) e, p/ luva, qual modelo o jogador usa de
+/// verdade — p/ o erro dizer a limitação em vez de "nenhum campo".
+#[derive(Default)]
+struct TargetScan {
+    def: u16,
+    account: u32,
+    gloves: bool,
+    found: bool,
+    old_paints: HashSet<u32>,
+    current_glove_defs: HashSet<u32>,
+}
+impl Observer for TargetScan {
+    fn interests(&self) -> Interests { Interests::TICK_END | Interests::ENTITY_STATE }
+    fn on_tick_end(&mut self, ctx: &Context) -> ObserverResult {
+        if ctx.tick() % 16 != 0 { return Ok(()); }
+        for e in ctx.entities().iter() {
+            if self.gloves {
+                if e.class().name() != "CCSPlayerPawn" { continue; }
+                if prop_u32(e, GLOVE_ACCOUNT) != Some(self.account) { continue; }
+                if let Some(d) = prop_u32(e, GLOVE_DEF) {
+                    if d != 0 { self.current_glove_defs.insert(d); }
+                    if d == self.def as u32 {
+                        self.found = true;
+                        if let Some((p, _, _)) = read_finish_at(e, GLOVE_ATTRS) {
+                            self.old_paints.insert(p);
+                        }
+                    }
+                }
+            } else {
+                if !is_weapon(e.class().name()) { continue; }
+                if prop_u32(e, ITEM_DEF) != Some(self.def as u32) { continue; }
+                if prop_u32(e, ACCOUNT) != Some(self.account) { continue; }
+                self.found = true;
+                if let Some((p, _, _)) = read_finish(e) {
+                    self.old_paints.insert(p);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn rewrite(input: String, output: String, def: u16, account: u32, paint: u32, seed: u32, wear: f32) -> Result<String, String> {
     big_stack(move || {
+        let gloves = def >= 4000;
+        // passo 1: pré-scan (existência + paints antigos p/ baseline)
+        let scan = {
+            let file = File::open(&input).map_err(|e| e.to_string())?;
+            let mut parser = Parser::from_reader(BufReader::new(file)).map_err(|e| e.to_string())?;
+            let t = parser.register_observer::<TargetScan>();
+            { let mut t = t.borrow_mut(); t.def = def; t.account = account; t.gloves = gloves; }
+            parser.run_to_end().map_err(|e| e.to_string())?;
+            let x = std::mem::take(&mut *t.borrow_mut()); x
+        };
+        if !scan.found {
+            if gloves {
+                let atual = if scan.current_glove_defs.is_empty() {
+                    "o jogador não usa luva nesta demo".to_string()
+                } else {
+                    format!("a luva dele nesta demo é def {:?}", scan.current_glove_defs)
+                };
+                return Err(format!(
+                    "luva def {def} não encontrada nesta demo ({atual}); a troca de luva só muda o finish do mesmo modelo — escolha esse modelo no slot de luva"));
+            }
+            return Err(format!(
+                "arma def {def} do jogador não encontrada nesta demo; a troca só muda o finish de arma que ele usa na partida"));
+        }
         let inp = BufReader::new(File::open(&input).map_err(|e| e.to_string())?);
         let out = BufWriter::new(File::create(&output).map_err(|e| e.to_string())?);
         let mut writer = DemoWriter::from_reader(inp, out).map_err(|e| e.to_string())?;
@@ -237,11 +372,18 @@ fn rewrite(input: String, output: String, def: u16, account: u32, paint: u32, se
         {
             let mut p = p.borrow_mut();
             p.def = def; p.account = account; p.paint = paint; p.seed = seed; p.wear = wear;
-            p.gloves = def >= 4000; // defindex de luva (5027+) mora no pawn
+            p.gloves = gloves;
+            p.old_paints = scan.old_paints;
         }
         writer.run().map_err(|e| e.to_string())?;
         let p = p.borrow();
-        Ok((p.changed, p.baseline_changed, p.old_paints.clone()))
+        if p.changed == 0 {
+            return Err(format!(
+                "item def {def} existe na demo, mas nenhum campo de finish pôde ser trocado (old_paints={:?})", p.old_paints));
+        }
+        Ok(format!(
+            "changed_fields={} baseline_fields={} added_updates={} old_paints={:?} -> paint={paint} seed={seed} wear={wear}",
+            p.changed, p.baseline_changed, p.added_updates, p.old_paints))
     })
 }
 
@@ -309,10 +451,9 @@ fn main() {
             let seed: u32 = args[7].parse().unwrap_or_else(|_| die("seed inválido"));
             let wear: f32 = args[8].parse().unwrap_or_else(|_| die("wear inválido"));
             if input == output { die("in == out: recusando sobrescrever a original"); }
-            let (changed, baseline, old) = rewrite(input, output, def, account, paint, seed, wear)
+            let msg = rewrite(input, output, def, account, paint, seed, wear)
                 .unwrap_or_else(|e| die(&e));
-            println!("changed_fields={changed} baseline_fields={baseline} old_paints={old:?} -> paint={paint} seed={seed} wear={wear}");
-            if changed == 0 { die("nenhum campo trocado"); }
+            println!("{msg}");
         }
         Some("rewrite-knife") => {
             let (input, output) = (args[2].clone(), args[3].clone());
