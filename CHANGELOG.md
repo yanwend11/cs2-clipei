@@ -5,6 +5,21 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.34.0] - 2026-12-12
+
+### Alterado
+
+- **Aba Compilação reconstruída visual** (preview aprovado pelo
+  Yan): título e duração total em destaque com filmstrip dos clips
+  selecionados, preset de edição/intro/transição em miniaturas
+  clicáveis, flash na kill com prévia do brilho, ducking e cartão
+  de mapa/round em toggles, música com **forma de onda real** da
+  análise (peaks), BPM grande e marcador do drop, ordem dos clips
+  com motivo de cada posição e barra de ação com resumo das
+  escolhas. Zero parágrafo explicativo — título + "?" com tooltip.
+  Nenhuma funcionalidade removida e nenhum padrão alterado; o
+  formato continua só 16:9.
+
 ## [0.33.0] - 2026-12-12
 
 ### Adicionado

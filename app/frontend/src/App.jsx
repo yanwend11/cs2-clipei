@@ -733,6 +733,28 @@ function FaceitPanel({ settings, onSettings, onImported }) {
 
 // Compilação 16:9 estilo fragmovie: clips de várias partidas,
 // ordem escolhida, música contínua e upload oficial ao YouTube.
+// Tela reconstruída visual (v0.34.0, preview aprovado pelo Yan):
+// hero com título/total/filmstrip, preset/intro/transição em
+// miniaturas, música com forma de onda real (peaks da análise),
+// ordem com motivos e ação primária — zero parágrafo explicativo,
+// título + "?" com tooltip, como nas Configurações (v0.28.0).
+const compSceneClass = (map) => {
+  const m = (map || '').toLowerCase()
+  if (m.includes('mirage')) return 'comp-sc-mirage'
+  if (m.includes('inferno')) return 'comp-sc-inferno'
+  if (m.includes('nuke')) return 'comp-sc-nuke'
+  if (m.includes('ancient')) return 'comp-sc-ancient'
+  return 'comp-sc-dust'
+}
+const compRoundOf = (name) => {
+  const m = /round(\d+)/i.exec(name || '')
+  return m ? `R${Number(m[1])}` : ''
+}
+const compReasonClass = (reason) => ({
+  'no drop': 'drop-r', 'energia alta': 'energy', respiro: 'breath',
+  abertura: 'edge', fechamento: 'edge',
+}[reason] || '')
+
 function CompilationPanel({ settings, onSettings, jobs, run }) {
   const [clips, setClips] = useState([])
   const [selected, setSelected] = useState([]) // caminhos, na ordem
@@ -741,6 +763,7 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
   const [dragIdx, setDragIdx] = useState(-1)
   const [yt, setYt] = useState(null)
   const [beatInfo, setBeatInfo] = useState(null)
+  const [beatFor, setBeatFor] = useState('')
   const [musicOrder, setMusicOrder] = useState(null) // prévia da ordem pela música
   const [upload, setUpload] = useState({ path: '', title: '', description: '', tags: 'cs2, fragmovie', privacy: 'private', thumbnailPath: '', thumbnailPreview: '', useThumbnail: true })
 
@@ -752,6 +775,9 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
   const totalSec = selected.reduce((a, p) => a + (byPath[p]?.duration || 0), 0)
   const compJob = jobs.find((j) => j.title?.startsWith('Compilação 16:9'))
   const uploadJob = jobs.find((j) => j.title?.startsWith('YouTube ·'))
+  const preset = settings.compPreset || 'fragmovie'
+  const orderMode = settings.compOrderMode || 'minha'
+  const musicName = (settings.editMusicPath || '').split(/[\\/]/).pop()
 
   const reload = async () => {
     setLoading(true)
@@ -765,6 +791,20 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
       setUpload((u) => ({ ...u, url })))
     return () => { off?.(); offUp?.() }
   }, [])
+  // Forma de onda/BPM/drop da música escolhida: analisa sozinho ao
+  // trocar o arquivo (a análise devolve os peaks reais). Falha =
+  // sem onda, nunca quebra a tela; o botão Analisar continua no
+  // ajuste fino para repetir manualmente.
+  useEffect(() => {
+    const path = settings.editMusicPath || ''
+    if (!path || path === beatFor) return
+    let alive = true
+    api.analyzeMusic(path).then((info) => {
+      if (alive) { setBeatInfo(info); setBeatFor(path) }
+    }).catch(() => { if (alive) { setBeatInfo(null); setBeatFor(path) } })
+    return () => { alive = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.editMusicPath])
   // Compilação nova pronta: pré-preenche o upload com título,
   // descrição e tags gerados dos dados reais da partida
   // (mapa/placar/K-D dos clips) e a miniatura automática —
@@ -807,6 +847,19 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
     })
     setDragIdx(-1)
   }
+  const pickOrder = (mode) => {
+    if (mode === 'minha') { onSettings({ compOrderMode: 'minha' }); return }
+    if (!settings.editMusicPath || selected.length < 3) {
+      onSettings({ compOrderMode: 'musica' }); return
+    }
+    run('order', async () => {
+      onSettings({ compOrderMode: 'musica' })
+      const plan = await api.planMusicOrder(selected, settings.editMusicPath,
+        settings.compBeatBpm || 0, settings.compBeatOffsetMs || 0)
+      setMusicOrder(plan)
+      if (plan?.analysis) { setBeatInfo(plan.analysis); setBeatFor(settings.editMusicPath || '') }
+    })
+  }
 
   const build = () => run('compilacao', async () => {
     await api.saveSettings(settings)
@@ -818,22 +871,80 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
       musicPath: settings.editMusicPath || '',
       musicVolume: settings.editMusicVolume ?? 18,
       musicDucking: !!settings.editMusicDucking,
-      preset: settings.compPreset || 'fragmovie',
+      preset,
       beatBpm: settings.compBeatBpm || 0,
       beatOffsetMs: settings.compBeatOffsetMs || 0,
       introStyle: settings.compIntroStyle || 'classica',
       clipCards: settings.compClipCards || 'ligado',
-      orderMode: settings.compOrderMode || 'minha',
+      orderMode,
       killFlash: settings.compKillFlash || 'padrao',
     })
   })
 
+  const introStyle = settings.compIntroStyle || 'classica'
+  const transition = settings.compTransition || 'fade'
+  const killFlash = settings.compKillFlash || 'padrao'
+  const peaks = beatInfo?.peaks || []
+  const musicDur = beatInfo?.duration || 0
+  const dropFrac = musicDur > 0 && beatInfo?.dropAt >= 0
+    ? Math.min(1, beatInfo.dropAt / musicDur) : -1
+  const axis = musicDur > 0
+    ? [0, .25, .5, .75, 1].map((f) => fmtTime(musicDur * f)) : []
+  const summaryTags = [
+    { desligado: 'Desligada', limpo: 'Limpo', fragmovie: 'Fragmovie' }[preset],
+    preset !== 'desligado' &&
+      `Intro ${{ classica: 'clássica', minimalista: 'minimalista', impacto: 'impacto' }[introStyle]}`,
+    { corte: 'Corte seco', fade: 'Fade curto', blur: 'Blur', whip: 'Whip', zoom: 'Zoom' }[transition],
+    preset === 'fragmovie' && orderMode === 'musica' && 'Ordem pela música',
+    preset === 'fragmovie' && killFlash !== 'desligado' &&
+      `Flash ${{ suave: 'suave', padrao: 'padrão', forte: 'forte' }[killFlash]}`,
+  ].filter(Boolean)
+
+  const clipScene = (c) => (c?.thumbnail
+    ? <img className="comp-scene-img" src={c.thumbnail} alt="" />
+    : <span className={`comp-scene ${compSceneClass(c?.map)}`} />)
+
   return (
     <>
-      <section className="card">
-        <div className="row between">
-          <h2>Clips renderizados</h2>
-          <div className="row">
+      <section className="card comp-hero">
+        <div className="comp-hero-top">
+          <label className="comp-title-field">
+            <span>Título do vídeo</span>
+            <input type="text" maxLength={80} placeholder="Ex.: MEU CANAL"
+              value={settings.compTitle || ''}
+              onChange={(e) => onSettings({ compTitle: e.target.value })} />
+          </label>
+          <div className="comp-total">
+            <div className="comp-total-big">{fmtTime(totalSec)}</div>
+            <div className="comp-total-cap">duração total · {selected.length} clips</div>
+          </div>
+        </div>
+        {selected.length > 0 && (
+          <div className="comp-filmstrip"
+            style={{ gridTemplateColumns: `repeat(${Math.min(selected.length, 11)}, minmax(0, 1fr))` }}>
+            {selected.slice(0, 11).map((p, i) => {
+              const c = byPath[p]
+              return (
+                <div key={p} className="comp-fclip" title={c?.name || p}>
+                  {clipScene(c)}
+                  <span className="comp-fclip-ord">{i + 1}</span>
+                  {c?.hasMeta && c.kills > 0 && (
+                    <span className="comp-fclip-pips">
+                      {Array.from({ length: Math.min(c.kills, 5) }, (_, k) => <i key={k} />)}
+                    </span>
+                  )}
+                  <span className="comp-fclip-meta">
+                    <span>{compRoundOf(c?.name) || prettyMap(c?.map) || 'clip'}</span>
+                    <span className="comp-fclip-dur">{c?.duration ? fmtTime(c.duration) : ''}</span>
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+        )}
+        <div className="row between comp-clips-head">
+          <h2>Clips renderizados <Help text="Escolha clips de qualquer partida. A ordem da compilação é a ordem da lista em Ordem dos clips." /></h2>
+          <div className="row comp-clips-actions">
             <button className="ghost" onClick={() => run('clips', reload)} disabled={loading}>
               {loading ? 'Lendo…' : 'Atualizar lista'}
             </button>
@@ -846,7 +957,6 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
             })}>+ Adicionar arquivos…</button>
           </div>
         </div>
-        <p className="muted">Escolha clips de qualquer partida. A ordem da compilação é a ordem da lista abaixo.</p>
         {clips.length === 0 && !loading ? (
           <p className="muted">Nenhum clip na pasta de saída ainda — renderize na Biblioteca ou adicione arquivos.</p>
         ) : (
@@ -871,183 +981,337 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
         )}
       </section>
 
-      <section className="card">
-        <div className="row between">
-          <h2>Ordem da compilação</h2>
-          <span className="score-big">{fmtTime(totalSec)}</span>
-        </div>
-        {selected.length === 0 ? (
-          <p className="muted">Nenhum clip selecionado.</p>
-        ) : selected.map((p, i) => (
-          <div key={p} className="comp-row" draggable
-            onDragStart={() => setDragIdx(i)}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={() => drop(i)}>
-            <span className="comp-num">{i + 1}</span>
-            {byPath[p]?.thumbnail && <img className="comp-thumb" src={byPath[p].thumbnail} alt="" />}
-            <span className="comp-name">{byPath[p]?.name || p}</span>
-            <span className="muted">{byPath[p]?.duration ? fmtTime(byPath[p].duration) : ''}</span>
-            <button className="small" onClick={() => move(i, -1)} disabled={i === 0}>↑</button>
-            <button className="small" onClick={() => move(i, 1)} disabled={i === selected.length - 1}>↓</button>
-            <button className="small" onClick={() => toggle(p)}>Remover</button>
-          </div>
-        ))}
+      <div className="cfg-grid comp-grid">
+        <div className="cfg-col">
+          <section className="cfg-card">
+            <h2>Preset de edição
+              <Help text="Desligada: só junta os clips. Limpo: intro e cortes. Fragmovie: kill, corte e flash sincronizados com a música, drop na melhor jogada." />
+            </h2>
+            <div className="comp-presets">
+              {[
+                ['desligado', 'Desligada', ['cortes secos', 'sem edição']],
+                ['limpo', 'Limpo', ['intro', 'cortes']],
+                ['fragmovie', 'Fragmovie', ['na batida', 'flash na kill', 'drop']],
+              ].map(([id, label, tags]) => (
+                <button key={id} type="button" aria-pressed={preset === id}
+                  className={`comp-pick${preset === id ? ' sel' : ''}`}
+                  onClick={() => onSettings({ compPreset: id })}>
+                  {preset === id && <span className="comp-ck">✓</span>}
+                  <span className={`comp-preset-vis comp-pv-${id}`}>
+                    {id === 'desligado' && <>
+                      <span className="comp-pv-fr" style={{ left: 0, width: '34%' }}><span className="comp-scene comp-sc-dust" /></span>
+                      <span className="comp-pv-fr" style={{ left: '34%', width: '33%' }}><span className="comp-scene comp-sc-mirage" /></span>
+                      <span className="comp-pv-fr" style={{ left: '67%', width: '33%' }}><span className="comp-scene comp-sc-inferno" /></span>
+                    </>}
+                    {id === 'limpo' && <>
+                      <span className="comp-scene comp-sc-dust" />
+                      <span className="comp-pv-shine" />
+                      <span className="comp-pv-intro-txt">{settings.compTitle || 'Título'}</span>
+                    </>}
+                    {id === 'fragmovie' && <>
+                      <span className="comp-pv-beat"><i /><i /><i /></span>
+                      <span className="comp-pv-glow" />
+                      <span className="comp-pv-wave">
+                        {[22, 38, 30, 58, 44, 80, 62, 95, 70, 100, 76, 88, 60, 92, 54, 72]
+                          .map((h, i) => <i key={i} style={{ height: `${h}%` }} />)}
+                      </span>
+                    </>}
+                  </span>
+                  <span className="comp-pick-name">{label}</span>
+                  <span className="comp-tags">{tags.map((t) => <span key={t} className="comp-tag">{t}</span>)}</span>
+                </button>
+              ))}
+            </div>
+          </section>
 
-        <div className="nums">
-          <label className="field">Título da intro / nome do canal
-            <input type="text" maxLength={80} placeholder="Ex.: MEU CANAL"
-              value={settings.compTitle || ''}
-              onChange={(e) => onSettings({ compTitle: e.target.value })} />
-          </label>
-          <label className="field">Transição entre clips
-            <select value={settings.compTransition || 'fade'}
-              onChange={(e) => onSettings({ compTransition: e.target.value })}>
-              <option value="corte">Corte seco</option>
-              <option value="fade">Fade curto</option>
-              <option value="blur">Blur curto</option>
-              <option value="whip">Whip — chicote com blur na batida</option>
-              <option value="zoom">Zoom — entra com zoom no próximo clip</option>
-            </select>
-          </label>
-        </div>
-        <label className="field">Música contínua (sobre todos os clips)
-          <div className="row">
-            <input readOnly placeholder="Nenhuma (clique em Escolher…)"
-              value={settings.editMusicPath || ''} />
-            <button className="ghost" onClick={() => run('music', async () => {
-              const path = await api.chooseMusicFile()
-              if (path) onSettings({ editMusicPath: path })
-            })}>Escolher…</button>
-            {settings.editMusicPath && (
-              <button className="ghost" onClick={() => onSettings({ editMusicPath: '' })}>Remover</button>
-            )}
-          </div>
-        </label>
-        <div className="nums">
-          <label className="field">Volume da música ({settings.editMusicVolume ?? 18}%)
-            <input type="range" min="1" max="100" value={settings.editMusicVolume ?? 18}
-              onChange={(e) => onSettings({ editMusicVolume: Number(e.target.value) })} />
-          </label>
-          <label className="field">Ducking (abaixar sob o som do jogo)
-            <select value={settings.editMusicDucking ? '1' : '0'}
-              onChange={(e) => onSettings({ editMusicDucking: e.target.value === '1' })}>
-              <option value="0">Desligado — volume fixo</option>
-              <option value="1">Ligado — música abaixa nos tiros/voz</option>
-            </select>
-          </label>
-        </div>
-        <div className="nums">
-          <label className="field">Edição automática
-            <select value={settings.compPreset || 'fragmovie'}
-              onChange={(e) => onSettings({ compPreset: e.target.value })}>
-              <option value="desligado">Desligada — só juntar os clips</option>
-              <option value="limpo">Limpo — intro animada sobre o gameplay + cortes</option>
-              <option value="fragmovie">Fragmovie — intro + kill e corte na batida da música</option>
-            </select>
-          </label>
-          {(settings.compPreset === 'fragmovie') && (
-            <label className="field">Batida da música
-              <div className="row">
-                <button className="ghost" disabled={!settings.editMusicPath}
-                  onClick={() => run('beat', async () => {
-                    setBeatInfo(await api.analyzeMusic(settings.editMusicPath))
-                  })}>Analisar batida</button>
-                <span className="muted">{beatInfo
-                  ? (beatInfo.bpm > 0
-                    ? `${Math.round(beatInfo.bpm)} BPM · ${beatInfo.beats} batidas${beatInfo.dropAt >= 0 ? ` · drop em ${fmtTime(beatInfo.dropAt)}` : ''}`
-                    : 'nenhuma batida confiável')
-                  : 'detecta BPM e drop da música escolhida'}</span>
+          <section className="cfg-card">
+            <h2>Intro
+              <Help text="Abertura desenhada com o título, sobre os primeiros segundos do primeiro clip." />
+            </h2>
+            <div className="comp-tiles">
+              {[
+                ['classica', 'Clássica', 'comp-sc-mirage'],
+                ['minimalista', 'Minimalista', 'comp-sc-dust'],
+                ['impacto', 'Impacto', 'comp-sc-inferno'],
+              ].map(([id, label, sc]) => (
+                <button key={id} type="button" aria-pressed={introStyle === id}
+                  disabled={preset === 'desligado'}
+                  className={`comp-tile${introStyle === id ? ' sel' : ''}`}
+                  onClick={() => onSettings({ compIntroStyle: id })}>
+                  <span className={`comp-tile-frame comp-intro-${id}`}>
+                    <span className={`comp-scene ${sc}`} />
+                    {id === 'classica' && (
+                      <span className="comp-intro-bar">
+                        <b>{settings.compTitle || 'Título'}</b>
+                        <span>{selected.length} clips · {fmtTime(totalSec)}</span>
+                      </span>
+                    )}
+                    {id === 'minimalista' && (
+                      <span className="comp-intro-min-txt"><i /><b>{settings.compTitle || 'Título'}</b></span>
+                    )}
+                    {id === 'impacto' && <>
+                      <span className="comp-intro-slash" />
+                      <span className="comp-intro-impact-txt"><b>{settings.compTitle || 'Título'}</b></span>
+                    </>}
+                    {introStyle === id && <span className="comp-ck">✓</span>}
+                  </span>
+                  <span className="comp-tile-lab">{label}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="cfg-card">
+            <h2>Transição entre clips
+              <Help text="Como um clip entra no lugar do anterior. Whip e zoom caem na batida no preset Fragmovie." />
+            </h2>
+            <div className="comp-tiles">
+              {[
+                ['corte', 'Corte'], ['fade', 'Fade curto'], ['blur', 'Blur'],
+                ['whip', 'Whip'], ['zoom', 'Zoom'],
+              ].map(([id, label]) => (
+                <button key={id} type="button" aria-pressed={transition === id}
+                  className={`comp-tile${transition === id ? ' sel' : ''}`}
+                  onClick={() => onSettings({ compTransition: id })}>
+                  <span className={`comp-tile-frame comp-tr-${id}`}>
+                    <span className="comp-scene comp-sc-dust" />
+                    {id === 'corte' && <><span className="comp-tr-b comp-scene comp-sc-nuke" /><span className="comp-tr-cut" /></>}
+                    {id === 'fade' && <span className="comp-tr-fade-b comp-scene comp-sc-ancient" />}
+                    {id === 'blur' && <span className="comp-tr-band" />}
+                    {id === 'whip' && <span className="comp-tr-streaks" />}
+                    {id === 'zoom' && <span className="comp-tr-corners" />}
+                    {transition === id && <span className="comp-ck">✓</span>}
+                  </span>
+                  <span className="comp-tile-lab">{label}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="cfg-card">
+            <h2>Flash na kill
+              <Help text="Brilho rápido na tela no instante de cada kill sua (preset Fragmovie)." />
+            </h2>
+            <div className="comp-flash-row">
+              <Seg wide label="Flash na kill" value={killFlash}
+                options={[['desligado', 'Desligado'], ['suave', 'Suave'], ['padrao', 'Padrão'], ['forte', 'Forte']]}
+                onChange={(v) => onSettings({ compKillFlash: v })} />
+              <div className={`comp-flash-mini comp-flash-${killFlash}`}>
+                <span className="comp-scene comp-sc-dust" />
+                <span className="comp-flash-glow" />
+                <span className="comp-flash-cross" />
+                <span className="comp-flash-kf"><b>você</b>&nbsp; AK-47&nbsp; rival</span>
+                <span className="comp-flash-lvl">
+                  {{ desligado: 'Desligado', suave: 'Suave', padrao: 'Padrão', forte: 'Forte' }[killFlash]}
+                </span>
               </div>
-            </label>
-          )}
+            </div>
+          </section>
+
+          <section className="cfg-card">
+            <h2>Extras
+              <Help text="Ducking abaixa a música sob o som do jogo. O cartão mostra mapa e round no começo de cada clip." />
+            </h2>
+            <div className="comp-trow">
+              <span className="comp-tvis comp-tvis-duck">
+                {[55, 80, 65, 30, 22, 30, 70, 90, 60, 75].map((h, i) => (
+                  <i key={i} className={i >= 3 && i <= 5 ? 'dip' : ''}
+                    style={{ height: `${h}%` }} />
+                ))}
+              </span>
+              <span className="comp-tlab"><b>Ducking</b><span>música abaixa sob o som do jogo</span></span>
+              <Toggle on={!!settings.editMusicDucking} label="Ducking"
+                onChange={(v) => onSettings({ editMusicDucking: v })} />
+            </div>
+            <div className="comp-trow">
+              <span className="comp-tvis comp-tvis-card">
+                <span className="comp-scene comp-sc-dust" />
+                <span className="comp-tvis-mini">Dust II<span>Round 15 · 4 kills</span></span>
+              </span>
+              <span className="comp-tlab"><b>Cartão de mapa/round</b><span>no começo de cada clip</span></span>
+              <Toggle on={(settings.compClipCards || 'ligado') === 'ligado'}
+                label="Cartão de mapa/round"
+                onChange={(v) => onSettings({ compClipCards: v ? 'ligado' : 'desligado' })} />
+            </div>
+          </section>
         </div>
-        {settings.compPreset !== 'desligado' && (
-          <div className="nums">
-            <label className="field">Estilo da intro
-              <select value={settings.compIntroStyle || 'classica'}
-                onChange={(e) => onSettings({ compIntroStyle: e.target.value })}>
-                <option value="classica">Clássica — título à esquerda com blur de entrada</option>
-                <option value="minimalista">Minimalista — centrada, logo e linha fina</option>
-                <option value="impacto">Impacto — título gigante inclinado</option>
-              </select>
-            </label>
-            <label className="field">Cartão de mapa/round em cada clip
-              <select value={settings.compClipCards || 'ligado'}
-                onChange={(e) => onSettings({ compClipCards: e.target.value })}>
-                <option value="ligado">Ligado — placa desenhada no início do clip</option>
-                <option value="desligado">Desligado</option>
-              </select>
-            </label>
-          </div>
-        )}
-        {settings.compPreset === 'fragmovie' && (
-          <div className="nums">
-            <label className="field">Flash na kill
-              <select value={settings.compKillFlash || 'padrao'}
-                onChange={(e) => onSettings({ compKillFlash: e.target.value })}>
-                <option value="desligado">Desligado</option>
-                <option value="suave">Suave</option>
-                <option value="padrao">Padrão</option>
-                <option value="forte">Forte</option>
-              </select>
-            </label>
-            <label className="field">BPM manual (0 = detectar)
-              <input type="number" min="0" max="300" step="1"
-                value={settings.compBeatBpm || 0}
-                onChange={(e) => onSettings({ compBeatBpm: Number(e.target.value) })} />
-            </label>
-            <label className="field">Ajuste da grade (ms)
-              <input type="number" min="-2000" max="2000" step="10"
-                value={settings.compBeatOffsetMs || 0}
-                onChange={(e) => onSettings({ compBeatOffsetMs: Number(e.target.value) })} />
-            </label>
-          </div>
-        )}
-        {settings.compPreset === 'fragmovie' && (
-          <div className="field">
-            <span>Ordem dos clips</span>
-            <div className="row">
-              <button type="button" className={`small${(settings.compOrderMode || 'minha') === 'minha' ? ' active' : ''}`}
-                onClick={() => onSettings({ compOrderMode: 'minha' })}>Minha ordem</button>
-              <button type="button" className={`small${settings.compOrderMode === 'musica' ? ' active' : ''}`}
-                disabled={!settings.editMusicPath || selected.length < 3}
-                onClick={() => run('order', async () => {
-                  onSettings({ compOrderMode: 'musica' })
-                  setMusicOrder(await api.planMusicOrder(selected, settings.editMusicPath,
-                    settings.compBeatBpm || 0, settings.compBeatOffsetMs || 0))
-                })}>Pela música</button>
-              {settings.compOrderMode === 'musica' && musicOrder && (
-                <span className="muted">{musicOrder.detail}</span>
+
+        <div className="cfg-col">
+          <section className="cfg-card">
+            <h2>Música
+              <Help text="A música é analisada para achar batidas e o drop; kill, cortes e flash seguem esse ritmo. Use só arquivos seus e confira os direitos antes de postar." />
+            </h2>
+            <div className="comp-music-top">
+              <div className="comp-music-file">
+                <span className="comp-music-note" aria-hidden="true">♪</span>
+                <div className="comp-music-meta">
+                  <b>{musicName || 'Nenhuma música'}</b>
+                  <span>{settings.editMusicPath
+                    ? (beatInfo
+                      ? (beatInfo.bpm > 0
+                        ? `analisada · ${beatInfo.beats} batidas`
+                        : 'nenhuma batida confiável')
+                      : 'analisando…')
+                    : 'escolha um arquivo'}</span>
+                </div>
+              </div>
+              <button className="ghost" onClick={() => run('music', async () => {
+                const path = await api.chooseMusicFile()
+                if (path) onSettings({ editMusicPath: path })
+              })}>{settings.editMusicPath ? 'Trocar' : 'Escolher…'}</button>
+              {settings.editMusicPath && (
+                <button className="ghost" onClick={() => onSettings({ editMusicPath: '' })}>Remover</button>
+              )}
+              {beatInfo?.bpm > 0 && (
+                <div className="comp-bpm">
+                  <div className="comp-bpm-big">{Math.round(beatInfo.bpm)} <small>BPM</small></div>
+                  <div className="comp-bpm-cap">
+                    {beatInfo.dropAt >= 0
+                      ? <>drop em <b>{fmtTime(beatInfo.dropAt)}</b></>
+                      : 'sem drop claro'}
+                  </div>
+                </div>
               )}
             </div>
-            {settings.compOrderMode === 'musica' && musicOrder?.items?.length > 0 && (
-              <div>
-                {musicOrder.items.map((it, i) => (
-                  <div key={it.path + i} className="comp-row">
-                    <span className="comp-num">{i + 1}</span>
-                    {byPath[it.path]?.thumbnail && <img className="comp-thumb" src={byPath[it.path].thumbnail} alt="" />}
-                    <span className="comp-name">{byPath[it.path]?.name || it.path}</span>
-                    <span className="muted">{it.reason}</span>
+            {peaks.length > 0 && (
+              <div className="comp-wave-wrap">
+                <div className="comp-wave" aria-hidden="true">
+                  {peaks.map((p, i) => {
+                    const frac = peaks.length > 1 ? i / (peaks.length - 1) : 0
+                    const cls = dropFrac >= 0 && frac < dropFrac ? ''
+                      : p > 0.55 ? 'hot' : 'mid'
+                    return <i key={i} className={cls}
+                      style={{ height: `${Math.max(4, Math.min(100, p * 100))}%` }} />
+                  })}
+                </div>
+                {dropFrac >= 0 && (
+                  <div className="comp-drop" style={{ left: `calc(16px + (100% - 32px) * ${dropFrac})` }}>
+                    <span className="comp-drop-flag">drop · {fmtTime(beatInfo.dropAt)}</span>
                   </div>
-                ))}
+                )}
+                <div className="comp-wave-axis">
+                  {axis.map((t, i) => <span key={i}>{t}</span>)}
+                </div>
               </div>
             )}
-          </div>
-        )}
-        {settings.compPreset !== 'desligado' && (
-          <p className="muted">Com a edição ligada, a intro desenhada entra sobre os primeiros segundos do primeiro clip e cada clip ganha um cartão de mapa/round. No Fragmovie, a kill principal de cada clip é alinhada a uma batida forte da música, os cortes caem na batida, o drop é posicionado na melhor jogada — usando os tempos exatos das kills da demo. Clips com o selo “sincronizável” têm sincronia exata; clips antigos usam o pico de áudio como aproximação.</p>
-        )}
-        <Details>
-          <p className="muted">Saída 16:9 (1920×1080 ou sua resolução de saída 16:9 configurada), fps normalizado, loudness em -14 LUFS (alvo do YouTube), arquivo novo na pasta de saída — os clips originais não são tocados. A música repete se for mais curta que o vídeo e tem fade in/out; use só arquivos seus e confira os direitos antes de postar. Acompanhe o progresso na Fila.</p>
-        </Details>
-        <button className="primary" onClick={build} disabled={selected.length === 0}>
-          Gerar compilação 16:9 ({selected.length} clips · {fmtTime(totalSec)})
+            <div className="comp-vol-row">
+              <span className="comp-vol-lab">Volume</span>
+              <input type="range" min="1" max="100" className="comp-vol-slider"
+                aria-label="Volume da música"
+                value={settings.editMusicVolume ?? 18}
+                onChange={(e) => onSettings({ editMusicVolume: Number(e.target.value) })} />
+              <div className="comp-vol-num">{settings.editMusicVolume ?? 18}<small>%</small></div>
+            </div>
+            <Details>
+              <p className="muted">Ajuste fino da batida — só se a detecção errar. A música repete se for mais curta que o vídeo e tem fade in/out.</p>
+              <div className="nums">
+                <label className="field">BPM manual (0 = detectar)
+                  <input type="number" min="0" max="300" step="1"
+                    value={settings.compBeatBpm || 0}
+                    onChange={(e) => onSettings({ compBeatBpm: Number(e.target.value) })} />
+                </label>
+                <label className="field">Ajuste da grade (ms)
+                  <input type="number" min="-2000" max="2000" step="10"
+                    value={settings.compBeatOffsetMs || 0}
+                    onChange={(e) => onSettings({ compBeatOffsetMs: Number(e.target.value) })} />
+                </label>
+              </div>
+              <button className="ghost" disabled={!settings.editMusicPath}
+                onClick={() => run('beat', async () => {
+                  setBeatInfo(await api.analyzeMusic(settings.editMusicPath))
+                  setBeatFor(settings.editMusicPath)
+                })}>Analisar batida</button>
+              {beatInfo?.detail && <p className="muted">{beatInfo.detail}</p>}
+            </Details>
+          </section>
+
+          <section className="cfg-card">
+            <h2>Ordem dos clips
+              <Help text="Pela música: o melhor clip cai no drop e os respiros vão nos trechos calmos. Sua ordem manual fica guardada." />
+            </h2>
+            <div className="comp-order-seg">
+              <Seg wide label="Ordem dos clips" value={orderMode}
+                options={[['minha', 'Minha ordem'], ['musica', 'Pela música']]}
+                onChange={pickOrder} />
+            </div>
+            {orderMode === 'musica' && (
+              <span className="comp-order-note">✓ ordem manual guardada</span>
+            )}
+            {selected.length === 0 ? (
+              <p className="muted">Nenhum clip selecionado.</p>
+            ) : orderMode === 'musica' && musicOrder?.items?.length > 0 ? (
+              <div className="comp-order-list">
+                {musicOrder.items.map((it, i) => {
+                  const c = byPath[it.path]
+                  const start = musicOrder.items.slice(0, i)
+                    .reduce((a, x) => a + (byPath[x.path]?.duration || 0), 0)
+                  return (
+                    <div key={it.path + i}
+                      className={`comp-orow${it.reason === 'no drop' ? ' hot' : ''}`}>
+                      <span className="comp-orow-n">{i + 1}</span>
+                      <span className="comp-orow-thumb">{clipScene(c)}</span>
+                      <span className="comp-orow-who">
+                        <b>{compRoundOf(c?.name) ? `Round ${compRoundOf(c.name).slice(1)}` : prettyMap(c?.map) || c?.name || it.path}</b>
+                        <span>{[c?.hasMeta ? `${c.kills} kills` : '', c?.duration ? fmtTime(c.duration) : ''].filter(Boolean).join(' · ')}</span>
+                      </span>
+                      <span className="comp-orow-tc">{fmtTime(start)}</span>
+                      <span className={`comp-reason ${compReasonClass(it.reason)}`}>{it.reason}</span>
+                    </div>
+                  )
+                })}
+                {musicOrder.detail && <p className="muted comp-order-detail">{musicOrder.detail}</p>}
+              </div>
+            ) : (
+              <div className="comp-order-list">
+                {selected.map((p, i) => {
+                  const c = byPath[p]
+                  return (
+                    <div key={p} className="comp-orow" draggable
+                      onDragStart={() => setDragIdx(i)}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={() => drop(i)}>
+                      <span className="comp-orow-n">{i + 1}</span>
+                      <span className="comp-orow-thumb">{clipScene(c)}</span>
+                      <span className="comp-orow-who">
+                        <b>{prettyMap(c?.map) || c?.name || p}</b>
+                        <span>{[compRoundOf(c?.name), c?.duration ? fmtTime(c.duration) : ''].filter(Boolean).join(' · ')}</span>
+                      </span>
+                      <button className="small" onClick={() => move(i, -1)} disabled={i === 0}>↑</button>
+                      <button className="small" onClick={() => move(i, 1)} disabled={i === selected.length - 1}>↓</button>
+                      <button className="small" onClick={() => toggle(p)}>Remover</button>
+                    </div>
+                  )
+                })}
+                {orderMode === 'musica' && (
+                  <p className="muted comp-order-detail">
+                    {!settings.editMusicPath
+                      ? 'Escolha a música para reorganizar pela energia dela.'
+                      : selected.length < 3
+                        ? 'Selecione pelo menos 3 clips para reorganizar pela música.'
+                        : 'Toque em Pela música para ver a prévia da nova ordem.'}
+                  </p>
+                )}
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+
+      <div className="comp-action-bar">
+        <div className="comp-summary">
+          {summaryTags.map((t) => <span key={t} className="comp-tag">{t}</span>)}
+        </div>
+        <button className="primary comp-primary" onClick={build} disabled={selected.length === 0}>
+          Gerar compilação 16:9 <span className="comp-primary-dim">({selected.length} clips · {fmtTime(totalSec)})</span>
         </button>
-        {compJob && (
-          <p className="muted">Última compilação: {compJob.title} — {compJob.status === 'done' ? compJob.output : `${compJob.progress}%`}
-            {compJob.error ? ` · ${compJob.error}` : ''}</p>
-        )}
-      </section>
+      </div>
+      {compJob && (
+        <p className="muted comp-last">Última compilação: {compJob.title} — {compJob.status === 'done' ? compJob.output : `${compJob.progress}%`}
+          {compJob.error ? ` · ${compJob.error}` : ''}</p>
+      )}
+      <Details>
+        <p className="muted">Saída 16:9 (1920×1080 ou sua resolução de saída 16:9 configurada), fps normalizado, loudness em -14 LUFS (alvo do YouTube), arquivo novo na pasta de saída — os clips originais não são tocados. Clips com o selo “sincronizável” têm sincronia exata pelos tempos das kills da demo; clips antigos usam o pico de áudio como aproximação. Acompanhe o progresso na Fila.</p>
+      </Details>
 
       <section className="card">
         <h2>YouTube</h2>
@@ -1627,7 +1891,7 @@ export default function App() {
             ordem e formulário do YouTube persistirem ao trocar
             de aba. */}
         <div style={{ display: view === 'compilacao' ? 'block' : 'none' }}>
-          <header className="head"><div><h1>Compilação 16:9</h1><p>Fragmovie longo com clips de várias partidas, música contínua e envio ao YouTube.</p></div></header>
+          <header className="head"><div><h1>Compilação</h1><p>Fragmovie 16:9 com clips de várias partidas, música contínua e envio ao YouTube.</p></div></header>
           <CompilationPanel settings={state.settings} onSettings={setSettings}
             jobs={state.jobs} run={run} />
         </div>
