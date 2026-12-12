@@ -212,8 +212,18 @@ type Settings struct {
 	// antigos (campo ausente = "") migrarem para ligado sem
 	// confundir com um desligado explícito do usuário.
 	CompIntroStyle string `json:"compIntroStyle"`
-	CompSpeedRamp  string `json:"compSpeedRamp"`
-	CompClipCards  string `json:"compClipCards"`
+	// SpeedRamp removido na v0.33.0 (o Yan testou e não gostou):
+	// campo mantido só para settings antigos carregarem; a
+	// normalização força "desligado" sempre.
+	CompSpeedRamp string `json:"compSpeedRamp"`
+	CompClipCards string `json:"compClipCards"`
+	// Ordem dos clips (v0.33.0): "minha" (manual, padrão) ou
+	// "musica" (reorganiza pela energia/drop, com prévia; a
+	// ordem manual nunca é destruída).
+	CompOrderMode string `json:"compOrderMode"`
+	// Flash na kill (v0.33.0): intensidade do brilho sincronizado
+	// à kill âncora — "desligado"|"suave"|"padrao"|"forte".
+	CompKillFlash string `json:"compKillFlash"`
 	// YouTube (v0.20.0): credenciais OAuth do PRÓPRIO usuário
 	// (projeto dele no Google Cloud), só nas settings locais; o
 	// refresh token fica em arquivo próprio 0600. Sem credencial

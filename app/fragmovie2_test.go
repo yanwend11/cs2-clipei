@@ -24,7 +24,7 @@ func TestNormalizeEtapa2DefaultsEMigracao(t *testing.T) {
 	// Pedido antigo (sem os campos novos): padrões novos ligados,
 	// intro clássica, transição padrão preservada.
 	req := normalizeCompilation(CompilationRequest{}, s)
-	if req.IntroStyle != "classica" || req.SpeedRamp != "ligado" || req.ClipCards != "ligado" {
+	if req.IntroStyle != "classica" || req.SpeedRamp != "desligado" || req.ClipCards != "ligado" {
 		t.Errorf("defaults etapa 2: %+v", req)
 	}
 	if req.Transition != "fade" || req.Preset != "fragmovie" {
@@ -43,12 +43,12 @@ func TestNormalizeEtapa2DefaultsEMigracao(t *testing.T) {
 	req = normalizeCompilation(CompilationRequest{
 		Transition: "giratoria", IntroStyle: "neon", SpeedRamp: "talvez",
 	}, s)
-	if req.Transition != "fade" || req.IntroStyle != "classica" || req.SpeedRamp != "ligado" {
+	if req.Transition != "fade" || req.IntroStyle != "classica" || req.SpeedRamp != "desligado" {
 		t.Errorf("inválidos: %+v", req)
 	}
 	// Settings antigos (campos ausentes) migram; explícitos ficam.
 	old := normalizeSettings(Settings{})
-	if old.CompIntroStyle != "classica" || old.CompSpeedRamp != "ligado" || old.CompClipCards != "ligado" {
+	if old.CompIntroStyle != "classica" || old.CompSpeedRamp != "desligado" || old.CompClipCards != "ligado" {
 		t.Errorf("migração settings: %+v", old)
 	}
 	kept := normalizeSettings(Settings{

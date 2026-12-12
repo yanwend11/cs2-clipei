@@ -149,6 +149,10 @@ export async function analyzeMusic(path) {
   return backend().AnalyzeMusic(path)
 }
 
+export async function planMusicOrder(clips, musicPath, beatBpm, beatOffsetMs) {
+  if (!isDesktop()) throw new Error('Ordem pela música disponível no app desktop.')
+  return backend().PlanMusicOrder(clips, musicPath, beatBpm || 0, beatOffsetMs || 0)
+}
 export async function startCompilation(req) {
   if (!isDesktop()) throw new Error('Compilação disponível no app desktop.')
   return backend().StartCompilation(req)

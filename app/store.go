@@ -80,7 +80,8 @@ func defaultSettings() Settings {
 		Concat: true, InputOverlayX: 85, InputOverlayY: 85, GraphicsQuality: "alta",
 		EditCardSec: 1.2, EditMusicVolume: 18,
 		CompTransition: "fade", CompTransitionSec: 0.4, CompTextPosition: "nenhum", CompPreset: "fragmovie",
-		CompIntroStyle: "classica", CompSpeedRamp: "ligado", CompClipCards: "ligado",
+		CompIntroStyle: "classica", CompSpeedRamp: "desligado", CompClipCards: "ligado",
+		CompOrderMode: "minha", CompKillFlash: "padrao",
 	}
 }
 
@@ -351,12 +352,18 @@ func normalizeSettings(s Settings) Settings {
 	default:
 		s.CompIntroStyle = d.CompIntroStyle
 	}
-	// Tri-estado: "" (settings antigos) migra para ligado;
-	// "desligado" explícito é respeitado.
-	switch s.CompSpeedRamp {
-	case "ligado", "desligado":
+	// Speed ramp removido na v0.33.0: força desligado mesmo em
+	// settings antigos que o tinham ligado.
+	s.CompSpeedRamp = "desligado"
+	switch s.CompOrderMode {
+	case "minha", "musica":
 	default:
-		s.CompSpeedRamp = d.CompSpeedRamp
+		s.CompOrderMode = d.CompOrderMode
+	}
+	switch s.CompKillFlash {
+	case "desligado", "suave", "padrao", "forte":
+	default:
+		s.CompKillFlash = d.CompKillFlash
 	}
 	switch s.CompClipCards {
 	case "ligado", "desligado":

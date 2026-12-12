@@ -161,7 +161,7 @@ func TestCompilationFilterFragmovie(t *testing.T) {
 		"trim=start=0.300:end=7.800",
 		"atrim=start=0.300:end=7.800",
 		"overlay=x=0:y=0:format=auto:eof_action=pass",
-		"eq=brightness='if(between(t,4.700,4.770)+between(t,12.500,12.570),0.10,0)':eval=frame",
+		"eq=brightness='0.160*(max(0,1-abs(t-4.730)/0.11)+max(0,1-abs(t-12.530)/0.11))':saturation='1+0.256*",
 		"[2:a]atrim=start=12.500:end=27.500",
 	} {
 		if !strings.Contains(fc, want) {

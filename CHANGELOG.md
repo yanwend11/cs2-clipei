@@ -5,6 +5,31 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.33.0] - 2026-12-12
+
+### Adicionado
+
+- **Ordem dos clips pela música** (Compilação → Ordem dos clips →
+  **Pela música**): o app reorganiza a sequência de acordo com a
+  energia da faixa — melhor jogada no drop, clips fortes nas
+  seções de energia alta, respiro nas partes calmas, abertura com
+  gancho e fechamento forte. A prévia mostra a nova ordem com o
+  motivo de cada posição antes de gerar, e a **ordem manual nunca
+  é destruída** (voltar para "Minha ordem" restaura o que você
+  montou). A análise da música agora também devolve a forma de
+  onda (energia normalizada), base da reorganização e da futura
+  tela visual da Compilação.
+- **Flash na kill com intensidade** (Desligado / Suave / Padrão /
+  Forte): brilho com envelope suave de ~220 ms centrado no tiro,
+  com saturação acompanhando — perceptível e bonito, no lugar do
+  corte seco de brilho de ~70 ms.
+
+### Removido
+
+- **Speed ramp antes da kill**: testado e rejeitado pelo Yan. A
+  opção saiu da tela e qualquer configuração antiga com ele ligado
+  é forçada a desligado — os clips tocam sempre a 1x.
+
 ## [0.32.0] - 2026-12-12
 
 ### Alterado

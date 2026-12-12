@@ -39,6 +39,7 @@ type BeatInfo struct {
 	DropAt     float64   // tempo (s) do drop; -1 = nenhum claro
 	Duration   float64   // duração da música (s)
 	Confidence float64   // 0..1 (força da autocorrelação no período)
+	Peaks      []float64 // forma de onda: RMS normalizado 0..1 em ~160 bins (UI + ordem pela música)
 }
 
 // MusicAnalysis é o resumo para a UI (sem a grade inteira).
@@ -47,8 +48,9 @@ type MusicAnalysis struct {
 	Beats      int     `json:"beats"`
 	DropAt     float64 `json:"dropAt"`
 	Duration   float64 `json:"duration"`
-	Confidence float64 `json:"confidence"`
-	Detail     string  `json:"detail"`
+	Confidence float64   `json:"confidence"`
+	Peaks      []float64 `json:"peaks"`
+	Detail     string    `json:"detail"`
 }
 
 // decodePCM decodifica um arquivo de áudio/vídeo para PCM mono
@@ -84,6 +86,7 @@ func (a *App) AnalyzeMusic(path string) (MusicAnalysis, error) {
 	ma := MusicAnalysis{
 		BPM: info.BPM, Beats: len(info.Beats), DropAt: info.DropAt,
 		Duration: info.Duration, Confidence: info.Confidence,
+		Peaks: info.Peaks,
 	}
 	if info.BPM <= 0 {
 		ma.Detail = "Nenhuma batida confiável detectada — a sincronização fica desligada (intro e cortes continuam)."
@@ -115,6 +118,7 @@ func analyzeMusicFile(ctx context.Context, path string) (BeatInfo, error) {
 func analyzeBeats(samples []float32, sampleRate int) BeatInfo {
 	dur := float64(len(samples)) / float64(sampleRate)
 	info := BeatInfo{DropAt: -1, Duration: dur}
+	info.Peaks = waveformPeaks(samples, 160)
 	if dur < 4 {
 		return info
 	}
@@ -446,4 +450,43 @@ func manualBeats(bpm, offsetSec, duration float64) BeatInfo {
 		info.Strong = append(info.Strong, i%4 == 0)
 	}
 	return info
+}
+
+// waveformPeaks resume a música em bins de RMS normalizados pelo
+// percentil 95 (0..1): é a forma de onda que a UI desenha e a
+// curva de energia que a ordem pela música usa.
+func waveformPeaks(samples []float32, bins int) []float64 {
+	if len(samples) == 0 || bins <= 0 {
+		return nil
+	}
+	peaks := make([]float64, bins)
+	per := float64(len(samples)) / float64(bins)
+	for b := 0; b < bins; b++ {
+		start := int(float64(b) * per)
+		end := int(float64(b+1) * per)
+		if end > len(samples) {
+			end = len(samples)
+		}
+		if end <= start {
+			continue
+		}
+		sum := 0.0
+		for _, s := range samples[start:end] {
+			sum += float64(s) * float64(s)
+		}
+		peaks[b] = math.Sqrt(sum / float64(end-start))
+	}
+	sorted := append([]float64(nil), peaks...)
+	sort.Float64s(sorted)
+	p95 := sorted[int(0.95*float64(len(sorted)-1))]
+	if p95 <= 0 {
+		return peaks
+	}
+	for i := range peaks {
+		peaks[i] /= p95
+		if peaks[i] > 1 {
+			peaks[i] = 1
+		}
+	}
+	return peaks
 }

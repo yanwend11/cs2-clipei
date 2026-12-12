@@ -235,8 +235,13 @@ type CompilationRequest struct {
 	// (limpo/fragmovie). Tri-estado em texto: "" = ligado (padrão
 	// novo), "desligado" explícito é respeitado.
 	IntroStyle string `json:"introStyle"` // classica|minimalista|impacto
-	SpeedRamp  string `json:"speedRamp"`  // ligado|desligado
+	SpeedRamp  string `json:"speedRamp"`  // legado: removido na v0.33.0, sempre desligado
 	ClipCards  string `json:"clipCards"`  // ligado|desligado
+	// Ordem pela música (v0.33.0): "minha" (padrão) ou "musica"
+	// (reorganiza pela energia/drop; mesma função da prévia).
+	OrderMode string `json:"orderMode"`
+	// Flash na kill (v0.33.0): "desligado"|"suave"|"padrao"|"forte".
+	KillFlash string `json:"killFlash"`
 }
 
 func normalizeCompilation(req CompilationRequest, s Settings) CompilationRequest {
@@ -246,10 +251,18 @@ func normalizeCompilation(req CompilationRequest, s Settings) CompilationRequest
 		req.Transition = "fade"
 	}
 	req.IntroStyle = normalizeIntroStyle(req.IntroStyle)
-	switch req.SpeedRamp {
-	case "ligado", "desligado":
+	// Speed ramp removido na v0.33.0 (testado e rejeitado):
+	// qualquer pedido antigo é neutralizado.
+	req.SpeedRamp = "desligado"
+	switch req.OrderMode {
+	case "minha", "musica":
 	default:
-		req.SpeedRamp = "ligado"
+		req.OrderMode = "minha"
+	}
+	switch req.KillFlash {
+	case "desligado", "suave", "padrao", "forte":
+	default:
+		req.KillFlash = "padrao"
 	}
 	switch req.ClipCards {
 	case "ligado", "desligado":
@@ -585,16 +598,23 @@ func compilationFilterComplex(req CompilationRequest, s Settings, plan compilati
 			cur, plan.introIndex(), fnum(introDurSec)))
 		cur = "[vintro]"
 	}
-	if len(plan.Anchors) > 0 {
-		// Flash de ~70 ms na kill: brilho sobe e volta, vende
-		// a batida sem distorcer o gameplay.
-		var conds []string
-		for _, at := range plan.Anchors {
-			conds = append(conds, fmt.Sprintf("between(t,%s,%s)", fnum(at), fnum(at+0.07)))
+	if len(plan.Anchors) > 0 && req.KillFlash != "desligado" {
+		// Flash na kill (v0.33.0): brilho com envelope triangular
+		// de ~220 ms centrado um fio depois do tiro + saturação
+		// acompanhando — perceptível e bonito, sem estourar o
+		// gameplay como um corte de brilho seco faria.
+		peak, ok := map[string]float64{"suave": 0.08, "padrao": 0.16, "forte": 0.28}[req.KillFlash]
+		if !ok {
+			peak = 0.16 // pedido sem normalizar: padrão perceptível
 		}
+		var terms []string
+		for _, at := range plan.Anchors {
+			terms = append(terms, fmt.Sprintf("max(0,1-abs(t-%s)/0.11)", fnum(at+0.03)))
+		}
+		env := strings.Join(terms, "+")
 		g = append(g, fmt.Sprintf(
-			"%seq=brightness='if(%s,0.10,0)':eval=frame[vflash]",
-			cur, strings.Join(conds, "+")))
+			"%seq=brightness='%s*(%s)':saturation='1+%s*(%s)':eval=frame[vflash]",
+			cur, fnum(peak), env, fnum(peak*1.6), env))
 		cur = "[vflash]"
 	}
 	for i, pattern := range plan.CardPatterns {
@@ -738,6 +758,34 @@ func (a *App) runCompilation(ctx context.Context, cancel context.CancelFunc, job
 	}
 	plan.TotalSec = compilationTotal(plan.Durations, req, s.EditCardSec)
 
+	// Ordem pela música (v0.33.0): reorganiza clips/durações/
+	// áudios pela energia da faixa com a MESMA função da prévia,
+	// antes de qualquer planejamento de sincronia. A ordem
+	// manual do usuário não é tocada fora deste job.
+	if req.OrderMode == "musica" && req.MusicPath != "" && len(req.Clips) >= 3 {
+		if info, err := analyzeMusicFile(ctx, req.MusicPath); err == nil && len(info.Peaks) > 0 {
+			weights := make([]float64, len(req.Clips))
+			for i, c := range req.Clips {
+				weights[i] = clipWeight(c)
+			}
+			perm, reasons, _ := orderByMusic(plan.Durations, weights, info)
+			clips := make([]string, len(req.Clips))
+			durs := make([]float64, len(req.Clips))
+			auds := make([]bool, len(req.Clips))
+			for slot, idx := range perm {
+				clips[slot] = req.Clips[idx]
+				durs[slot] = plan.Durations[idx]
+				auds[slot] = plan.HasAudio[idx]
+				a.jobLog(job, fmt.Sprintf("Ordem pela música: %d. %s (%s)", slot+1, filepath.Base(clips[slot]), reasons[slot]))
+			}
+			req.Clips, plan.Clips = clips, clips
+			plan.Durations, plan.HasAudio = durs, auds
+			plan.TotalSec = compilationTotal(plan.Durations, req, s.EditCardSec)
+		} else {
+			a.jobLog(job, "Ordem pela música: não consegui analisar a energia da faixa; mantendo a sua ordem.")
+		}
+	}
+
 	// Preset de edição (v0.26.0): intro sobreposta e, no
 	// fragmovie, sincronização kill/corte com a batida.
 	presetOn := req.Preset == "limpo" || req.Preset == "fragmovie"
@@ -802,9 +850,8 @@ func (a *App) runCompilation(ctx context.Context, cancel context.CancelFunc, job
 		transSec := effectiveTransitionSec(req)
 		frag := planFragmovie(plan.Durations, anchors, weights, info, fragOptions{
 			TransitionSec: transSec,
-			// Speed ramp é do preset fragmovie (desligável); no
-			// limpo os clips tocam sempre a 1x.
-			SpeedRamp:   req.Preset == "fragmovie" && req.SpeedRamp == "ligado",
+			// Speed ramp removido na v0.33.0: sempre 1x.
+			SpeedRamp:   false,
 			AnchorExact: anchorExact,
 		})
 		plan.Sync = frag.Clips
@@ -818,18 +865,8 @@ func (a *App) runCompilation(ctx context.Context, cancel context.CancelFunc, job
 					aligned++
 				}
 			}
-			a.jobLog(job, fmt.Sprintf("Fragmovie: %d/%d kills âncora alinhadas à batida, música começa em %s, flash nas kills.",
-				aligned, len(req.Clips), fmtClock(frag.MusicStart)))
-			ramps := 0
-			for _, cs := range frag.Clips {
-				if cs.RampSpeed > 0 {
-					ramps++
-				}
-			}
-			if req.SpeedRamp == "ligado" {
-				a.jobLog(job, fmt.Sprintf("Speed ramp pré-kill (0,6x por 0,9s, 1x no tiro; áudio do jogo acompanha com pitch preservado, música não desacelera): %d/%d clips — só clips com metadado exato e margem pré-kill suficiente.",
-					ramps, len(req.Clips)))
-			}
+			a.jobLog(job, fmt.Sprintf("Fragmovie: %d/%d kills âncora alinhadas à batida, música começa em %s, flash nas kills (%s).",
+				aligned, len(req.Clips), fmtClock(frag.MusicStart), req.KillFlash))
 		}
 		// Intro sobreposta desenhada em Go (PNGs com alpha).
 		title := req.Title

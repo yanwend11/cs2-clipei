@@ -741,6 +741,7 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
   const [dragIdx, setDragIdx] = useState(-1)
   const [yt, setYt] = useState(null)
   const [beatInfo, setBeatInfo] = useState(null)
+  const [musicOrder, setMusicOrder] = useState(null) // prévia da ordem pela música
   const [upload, setUpload] = useState({ path: '', title: '', description: '', tags: 'cs2, fragmovie', privacy: 'private', thumbnailPath: '', thumbnailPreview: '', useThumbnail: true })
 
   const byPath = useMemo(() => {
@@ -821,8 +822,9 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
       beatBpm: settings.compBeatBpm || 0,
       beatOffsetMs: settings.compBeatOffsetMs || 0,
       introStyle: settings.compIntroStyle || 'classica',
-      speedRamp: settings.compSpeedRamp || 'ligado',
       clipCards: settings.compClipCards || 'ligado',
+      orderMode: settings.compOrderMode || 'minha',
+      killFlash: settings.compKillFlash || 'padrao',
     })
   })
 
@@ -980,11 +982,13 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
         )}
         {settings.compPreset === 'fragmovie' && (
           <div className="nums">
-            <label className="field">Speed ramp antes da kill
-              <select value={settings.compSpeedRamp || 'ligado'}
-                onChange={(e) => onSettings({ compSpeedRamp: e.target.value })}>
-                <option value="ligado">Ligado — desacelera leve e volta a 1x no tiro</option>
-                <option value="desligado">Desligado — sempre 1x</option>
+            <label className="field">Flash na kill
+              <select value={settings.compKillFlash || 'padrao'}
+                onChange={(e) => onSettings({ compKillFlash: e.target.value })}>
+                <option value="desligado">Desligado</option>
+                <option value="suave">Suave</option>
+                <option value="padrao">Padrão</option>
+                <option value="forte">Forte</option>
               </select>
             </label>
             <label className="field">BPM manual (0 = detectar)
@@ -999,8 +1003,39 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
             </label>
           </div>
         )}
+        {settings.compPreset === 'fragmovie' && (
+          <div className="field">
+            <span>Ordem dos clips</span>
+            <div className="row">
+              <button type="button" className={`small${(settings.compOrderMode || 'minha') === 'minha' ? ' active' : ''}`}
+                onClick={() => onSettings({ compOrderMode: 'minha' })}>Minha ordem</button>
+              <button type="button" className={`small${settings.compOrderMode === 'musica' ? ' active' : ''}`}
+                disabled={!settings.editMusicPath || selected.length < 3}
+                onClick={() => run('order', async () => {
+                  onSettings({ compOrderMode: 'musica' })
+                  setMusicOrder(await api.planMusicOrder(selected, settings.editMusicPath,
+                    settings.compBeatBpm || 0, settings.compBeatOffsetMs || 0))
+                })}>Pela música</button>
+              {settings.compOrderMode === 'musica' && musicOrder && (
+                <span className="muted">{musicOrder.detail}</span>
+              )}
+            </div>
+            {settings.compOrderMode === 'musica' && musicOrder?.items?.length > 0 && (
+              <div>
+                {musicOrder.items.map((it, i) => (
+                  <div key={it.path + i} className="comp-row">
+                    <span className="comp-num">{i + 1}</span>
+                    {byPath[it.path]?.thumbnail && <img className="comp-thumb" src={byPath[it.path].thumbnail} alt="" />}
+                    <span className="comp-name">{byPath[it.path]?.name || it.path}</span>
+                    <span className="muted">{it.reason}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         {settings.compPreset !== 'desligado' && (
-          <p className="muted">Com a edição ligada, a intro desenhada entra sobre os primeiros segundos do primeiro clip e cada clip ganha um cartão de mapa/round. No Fragmovie, a kill principal de cada clip é alinhada a uma batida forte da música, os cortes caem na batida, o drop é posicionado na melhor jogada e o speed ramp desacelera leve antes da kill, voltando a 1x no tiro — usando os tempos exatos das kills da demo. Clips com o selo “sincronizável” têm sincronia exata; clips antigos usam o pico de áudio como aproximação (sem speed ramp).</p>
+          <p className="muted">Com a edição ligada, a intro desenhada entra sobre os primeiros segundos do primeiro clip e cada clip ganha um cartão de mapa/round. No Fragmovie, a kill principal de cada clip é alinhada a uma batida forte da música, os cortes caem na batida, o drop é posicionado na melhor jogada — usando os tempos exatos das kills da demo. Clips com o selo “sincronizável” têm sincronia exata; clips antigos usam o pico de áudio como aproximação.</p>
         )}
         <Details>
           <p className="muted">Saída 16:9 (1920×1080 ou sua resolução de saída 16:9 configurada), fps normalizado, loudness em -14 LUFS (alvo do YouTube), arquivo novo na pasta de saída — os clips originais não são tocados. A música repete se for mais curta que o vídeo e tem fade in/out; use só arquivos seus e confira os direitos antes de postar. Acompanhe o progresso na Fila.</p>
