@@ -5,6 +5,24 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.41.2] - 2026-12-12
+
+### Corrigido
+
+- **Lista "+ Adicionar arma" branca e ilegível** (Configurações →
+  Skins): o seletor nativo abria a lista do Windows, branca no
+  tema escuro, com as armas quase invisíveis. Agora é um dropdown
+  próprio do app — fundo escuro, texto claro, destaque laranja,
+  busca para filtrar as armas, teclado (setas, Enter, Esc) e
+  fecha ao clicar fora. A auditoria achou outros 4 seletores
+  nativos com o mesmo problema (round nos Momentos de kill,
+  visibilidade do YouTube e os dois filtros de mínimo de kills)
+  e todos viraram o mesmo dropdown; não sobrou nenhum seletor
+  nativo no app. Nenhuma funcionalidade removida. Provado em QA
+  headless em 900/1280/1600 px: painel escuro legível, busca
+  filtrando, Esc e clique fora fechando, setas + Enter
+  adicionando a arma, sem rolagem horizontal.
+
 ## [0.41.1] - 2026-12-12
 
 ### Corrigido

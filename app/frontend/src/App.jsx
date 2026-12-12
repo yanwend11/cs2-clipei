@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import * as api from './api.js'
 
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`
@@ -37,6 +37,123 @@ const Seg = ({ value, options, onChange, wide = false, label }) => (
     ))}
   </div>
 )
+
+
+// Dropdown próprio (v0.41.2): o <select> nativo abria a lista
+// branca do Windows, ilegível no tema escuro (print do Yan na aba
+// Skins). Este é o único seletor de lista do app: dark/laranja,
+// busca quando a lista é longa, teclado (setas, Enter, Esc,
+// Home/End, digitar para pular) e fecha ao clicar fora.
+function Dropdown({ value, options, onChange, label, placeholder,
+  className = '', btnClassName = '', searchable }) {
+  const [open, setOpen] = useState(false)
+  const [up, setUp] = useState(false)
+  const [query, setQuery] = useState('')
+  const [hi, setHi] = useState(0)
+  const rootRef = useRef(null)
+  const btnRef = useRef(null)
+  const searchRef = useRef(null)
+  const listRef = useRef(null)
+  const id = useId().replace(/[^a-zA-Z0-9]/g, '')
+  const canSearch = searchable ?? options.length > 8
+  const selIdx = options.findIndex(([v]) => v === value)
+  const shown = canSearch && query
+    ? options.filter(([, l]) => String(l).toLowerCase().includes(query.toLowerCase()))
+    : options
+
+  const close = (focusBtn = false) => {
+    setOpen(false); setQuery('')
+    if (focusBtn) btnRef.current?.focus()
+  }
+  const openPanel = () => {
+    const r = rootRef.current?.getBoundingClientRect()
+    setUp(!!r && window.innerHeight - r.bottom < 320 && r.top > 320)
+    setQuery('')
+    setHi(selIdx >= 0 ? selIdx : 0)
+    setOpen(true)
+  }
+  const pick = (v) => { close(true); onChange(v) }
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e) => {
+      if (!rootRef.current?.contains(e.target)) close()
+    }
+    document.addEventListener('pointerdown', onDown)
+    if (canSearch) searchRef.current?.focus()
+    return () => document.removeEventListener('pointerdown', onDown)
+  }, [open, canSearch])
+
+  useEffect(() => {
+    listRef.current?.querySelector(`[data-idx="${hi}"]`)
+      ?.scrollIntoView({ block: 'nearest' })
+  }, [hi, open])
+
+  const onKey = (e) => {
+    if (!open) {
+      if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) {
+        e.preventDefault(); openPanel()
+      }
+      return
+    }
+    if (e.key === 'Escape') { e.preventDefault(); close(true) }
+    else if (e.key === 'ArrowDown') {
+      e.preventDefault(); setHi((h) => Math.min(shown.length - 1, h + 1))
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault(); setHi((h) => Math.max(0, h - 1))
+    } else if (e.key === 'Home') { e.preventDefault(); setHi(0) }
+    else if (e.key === 'End') { e.preventDefault(); setHi(shown.length - 1) }
+    else if (e.key === 'Enter' && shown[hi]) {
+      e.preventDefault(); pick(shown[hi][0])
+    } else if (!canSearch && e.key.length === 1) {
+      const i = options.findIndex(([, l]) =>
+        String(l).toLowerCase().startsWith(e.key.toLowerCase()))
+      if (i >= 0) setHi(i)
+    }
+  }
+
+  return (
+    <span ref={rootRef} className={`dd ${className}${up ? ' up' : ''}`}
+      onKeyDown={onKey}>
+      <button ref={btnRef} type="button" aria-label={label}
+        className={`dd-btn ${btnClassName}${open ? ' open' : ''}`}
+        aria-haspopup="listbox" aria-expanded={open}
+        aria-controls={`${id}-list`}
+        onClick={() => (open ? close() : openPanel())}>
+        <span className="dd-btn-lab">
+          {selIdx >= 0 ? options[selIdx][1] : placeholder}
+        </span>
+        <span className="dd-chev" aria-hidden="true">▾</span>
+      </button>
+      {open && (
+        <span className="dd-panel">
+          {canSearch && (
+            <input ref={searchRef} className="dd-search" type="text"
+              placeholder="Buscar…" aria-label={`Buscar em ${label || 'opções'}`}
+              value={query}
+              onChange={(e) => { setQuery(e.target.value); setHi(0) }} />
+          )}
+          <span ref={listRef} id={`${id}-list`} role="listbox"
+            aria-label={label} className="dd-list">
+            {shown.length === 0 && (
+              <span className="dd-empty">Nada encontrado</span>
+            )}
+            {shown.map(([v, l], i) => (
+              <button key={String(v)} type="button" role="option"
+                data-idx={i} aria-selected={v === value}
+                className={`dd-opt${i === hi ? ' hi' : ''}${v === value ? ' sel' : ''}`}
+                onMouseEnter={() => setHi(i)}
+                onClick={() => pick(v)}>
+                <span className="dd-opt-lab">{l}</span>
+                {v === value && <span aria-hidden="true">✓</span>}
+              </button>
+            ))}
+          </span>
+        </span>
+      )}
+    </span>
+  )
+}
 
 const Toggle = ({ on, onChange, label }) => (
   <button type="button" role="switch" aria-checked={!!on} aria-label={label}
@@ -315,14 +432,11 @@ function SkinsFocus({ slots, catalog, stickerCatalog, charmCatalog, catalogBusy,
             )
           })}
           {addableWeapons.length > 0 && (
-            <select className="skin-add" defaultValue="" aria-label="Adicionar arma"
-              onChange={(e) => {
-                if (e.target.value) { onAddWeapon(e.target.value); pickSlot(`arma:${e.target.value}`) }
-                e.target.value = ''
-              }}>
-              <option value="">+ Adicionar arma</option>
-              {addableWeapons.map((n) => <option key={n} value={n}>{n}</option>)}
-            </select>
+            <Dropdown className="dd-block" btnClassName="skin-add"
+              label="Adicionar arma" placeholder="+ Adicionar arma" searchable
+              value={null}
+              options={addableWeapons.map((n) => [n, n])}
+              onChange={(n) => { onAddWeapon(n); pickSlot(`arma:${n}`) }} />
           )}
         </div>
         <div className="skin-detail">
@@ -746,9 +860,10 @@ function KillMap({ entry, playerId, selectedRounds }) {
         <div className="row killmap-tools">
           <button className="small" disabled={round <= 1}
             onClick={() => { setFocusRound(round - 1); setSelected(-1) }}>‹</button>
-          <select value={round} onChange={(e) => { setFocusRound(Number(e.target.value)); setSelected(-1) }}>
-            {summary.rounds.map((r) => <option key={r.number} value={r.number}>Round {r.number}</option>)}
-          </select>
+          <Dropdown btnClassName="dd-btn-sm" label="Round"
+            value={round}
+            options={summary.rounds.map((r) => [r.number, `Round ${r.number}`])}
+            onChange={(n) => { setFocusRound(n); setSelected(-1) }} />
           <button className="small" disabled={round >= summary.rounds.length}
             onClick={() => { setFocusRound(round + 1); setSelected(-1) }}>›</button>
           {sections.length > 1 && sections.map((s) => (
@@ -1708,14 +1823,13 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
             <input type="text" maxLength={100} value={upload.title}
               onChange={(e) => setUpload({ ...upload, title: e.target.value })} />
           </label>
-          <label className="field">Visibilidade
-            <select value={upload.privacy}
-              onChange={(e) => setUpload({ ...upload, privacy: e.target.value })}>
-              <option value="private">Privado (padrão)</option>
-              <option value="unlisted">Não listado</option>
-              <option value="public">Público</option>
-            </select>
-          </label>
+          <div className="field">Visibilidade
+            <Dropdown className="dd-block" label="Visibilidade"
+              value={upload.privacy}
+              options={[['private', 'Privado (padrão)'],
+                ['unlisted', 'Não listado'], ['public', 'Público']]}
+              onChange={(v) => setUpload({ ...upload, privacy: v })} />
+          </div>
           <label className="field">Tags (separadas por vírgula)
             <input type="text" value={upload.tags}
               onChange={(e) => setUpload({ ...upload, tags: e.target.value })} />
@@ -2214,16 +2328,18 @@ export default function App() {
                           : `${selectedRounds.length} selecionado${selectedRounds.length > 1 ? 's' : ''}`}
                       </span>
                       <span className="rounds-filters">
-                        <label className="inline-field">Mín. kills/round
-                          <select value={minRoundKills} onChange={(e) => setMinRoundKills(Number(e.target.value))}>
-                            {[0, 1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n === 0 ? 'qualquer' : n}</option>)}
-                          </select>
-                        </label>
-                        <label className="inline-field">Mín. kills/clipe
-                          <select value={minClipKills} onChange={(e) => setMinClipKills(Number(e.target.value))}>
-                            {[0, 1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n === 0 ? 'qualquer' : n}</option>)}
-                          </select>
-                        </label>
+                        <span className="inline-field">Mín. kills/round
+                          <Dropdown btnClassName="dd-btn-sm" label="Mínimo de kills por round"
+                            value={minRoundKills}
+                            options={[0, 1, 2, 3, 4, 5].map((n) => [n, n === 0 ? 'qualquer' : String(n)])}
+                            onChange={setMinRoundKills} />
+                        </span>
+                        <span className="inline-field">Mín. kills/clipe
+                          <Dropdown btnClassName="dd-btn-sm" label="Mínimo de kills por clipe"
+                            value={minClipKills}
+                            options={[0, 1, 2, 3, 4, 5].map((n) => [n, n === 0 ? 'qualquer' : String(n)])}
+                            onChange={setMinClipKills} />
+                        </span>
                         {selectedRounds.length > 0 && (
                           <button className="small" onClick={() => setSelectedRounds([])}>Limpar</button>
                         )}
