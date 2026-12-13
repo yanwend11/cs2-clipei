@@ -64,7 +64,7 @@ func TestVictimPlanRealDemo(t *testing.T) {
 	segments, _ := a.buildSessionSegments(jobs, BatchRenderRequest{
 		PlayerName: player.Name, PlayerSteamID: player.SteamID, PlayerEntityID: player.EntityID,
 		Sequences: seqs,
-	}, entry)
+	}, entry, true)
 	victimSegs := 0
 	for i, seg := range segments {
 		kind := "clip"

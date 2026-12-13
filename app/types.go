@@ -1,6 +1,10 @@
 package main
 
-import "github.com/yanwend11/cs2-clipei/core/sequences"
+import (
+	"strconv"
+
+	"github.com/yanwend11/cs2-clipei/core/sequences"
+)
 
 type Player struct {
 	SteamID  string `json:"steamId"`
@@ -309,13 +313,83 @@ type RenderRequest struct {
 	Sequence       sequences.Sequence `json:"sequence"`
 }
 
+// ClipSelection é um clip escolhido com o jogador dono dele
+// (v0.45.0): a seleção pode misturar vários jogadores da mesma
+// demo, cada clip com a câmera travada no seu jogador.
+type ClipSelection struct {
+	PlayerSteamID  string             `json:"playerSteamId"`
+	PlayerName     string             `json:"playerName"`
+	PlayerEntityID int                `json:"playerEntityId"`
+	Sequence       sequences.Sequence `json:"sequence"`
+}
+
 type BatchRenderRequest struct {
-	DemoID         string               `json:"demoId"`
+	DemoID string `json:"demoId"`
+	// Campos de um jogador só (legado): Sequences sem Clips.
 	PlayerSteamID  string               `json:"playerSteamId"`
 	PlayerName     string               `json:"playerName"`
 	PlayerEntityID int                  `json:"playerEntityId"`
 	Sequences      []sequences.Sequence `json:"sequences"`
-	Concat         bool                 `json:"concat"`
+	// Clips (v0.45.0): seleção multi-jogador, na ordem escolhida.
+	// Quando vem preenchido, manda sobre os campos legados.
+	Clips  []ClipSelection `json:"clips"`
+	Concat bool            `json:"concat"`
+}
+
+// clips normaliza o pedido: Clips quando presente, senão os
+// campos legados de um jogador só. IDs de sequência repetidos
+// entre jogadores (cada jogador gera seq-001, seq-002…) ganham
+// sufixo para job/segmento/arquivo nunca colidirem.
+func (req BatchRenderRequest) clips() []ClipSelection {
+	clips := req.Clips
+	if len(clips) == 0 {
+		clips = make([]ClipSelection, len(req.Sequences))
+		for i, seq := range req.Sequences {
+			clips[i] = ClipSelection{
+				PlayerSteamID: req.PlayerSteamID, PlayerName: req.PlayerName,
+				PlayerEntityID: req.PlayerEntityID, Sequence: seq,
+			}
+		}
+	}
+	out := append([]ClipSelection{}, clips...)
+	seen := map[string]int{}
+	for i := range out {
+		id := out[i].Sequence.ID
+		seen[id]++
+		if seen[id] > 1 {
+			out[i].Sequence.ID = id + "-j" + strconv.Itoa(seen[id])
+		}
+	}
+	return out
+}
+
+// playerNames junta os nicks distintos da seleção, na ordem.
+func (req BatchRenderRequest) playerNames() string {
+	seen := map[string]bool{}
+	var names []string
+	for _, c := range req.clips() {
+		if c.PlayerName != "" && !seen[c.PlayerName] {
+			seen[c.PlayerName] = true
+			names = append(names, c.PlayerName)
+		}
+	}
+	if len(names) == 0 {
+		return req.PlayerName
+	}
+	out := names[0]
+	for _, n := range names[1:] {
+		out += " + " + n
+	}
+	return out
+}
+
+// multiPlayer diz se a seleção mistura jogadores.
+func (req BatchRenderRequest) multiPlayer() bool {
+	seen := map[string]bool{}
+	for _, c := range req.clips() {
+		seen[c.PlayerSteamID] = true
+	}
+	return len(seen) > 1
 }
 
 // SequenceFilter selects rounds / minimum kills when generating clips.

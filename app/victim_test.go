@@ -128,7 +128,7 @@ func TestBuildSessionSegmentsOrder(t *testing.T) {
 	e := victimEntry()
 	e.Summary.Kills = append(e.Summary.Kills,
 		Kill{Tick: 5300, AttackerSteamID: "111", VictimSteamID: "222", Weapon: "AK-47", Round: 2})
-	segments, outputs := a.buildSessionSegments(jobs, req, e)
+	segments, outputs := a.buildSessionSegments(jobs, req, e, true)
 	wantIDs := []string{"seq-1", "seq-1-vitima1", "seq-1-vitima2", "seq-2", "seq-2-vitima1"}
 	if len(segments) != len(wantIDs) {
 		t.Fatalf("segmentos=%d, esperava %d: %+v", len(segments), len(wantIDs), segments)
@@ -149,7 +149,7 @@ func TestBuildSessionSegmentsOrder(t *testing.T) {
 	}
 	// Sem vítima gravável: nil, sessão segue pelo caminho normal.
 	e.Summary.Kills = nil
-	if segs, _ := a.buildSessionSegments(jobs, req, e); segs != nil {
+	if segs, _ := a.buildSessionSegments(jobs, req, e, true); segs != nil {
 		t.Fatalf("sem kills devia devolver nil: %+v", segs)
 	}
 }

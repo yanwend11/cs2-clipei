@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -259,7 +258,7 @@ func (a *App) StartRender(req RenderRequest) (Job, error) {
 // in a single CS2/HLAE session, optionally concatenating the finished
 // MP4s into a single video at the end.
 func (a *App) StartRenderBatch(req BatchRenderRequest) ([]Job, error) {
-	if len(req.Sequences) == 0 {
+	if len(req.clips()) == 0 {
 		return nil, fmt.Errorf("nenhum clip selecionado")
 	}
 	return a.startBatch(req)
@@ -272,15 +271,17 @@ func (a *App) startBatch(req BatchRenderRequest) ([]Job, error) {
 	}
 	batchID := fmt.Sprintf("batch-%d", time.Now().UnixNano())
 	ctx, cancel := context.WithCancel(context.Background())
-	jobs := make([]*Job, 0, len(req.Sequences))
-	for i, seq := range req.Sequences {
+	clips := req.clips()
+	jobs := make([]*Job, 0, len(clips))
+	for i, clip := range clips {
+		seq := clip.Sequence
 		job := &Job{
 			ID:        fmt.Sprintf("job-%d-%d", time.Now().UnixNano(), i),
-			Title:     fmt.Sprintf("%s · %s · round %d · %s (%d/%d)", entry.Summary.Map, req.PlayerName, seq.Round, seq.ID, i+1, len(req.Sequences)),
+			Title:     fmt.Sprintf("%s · %s · round %d · %s (%d/%d)", entry.Summary.Map, clip.PlayerName, seq.Round, seq.ID, i+1, len(clips)),
 			Status:    "queued",
 			CreatedAt: time.Now().Format(time.RFC3339),
 			Logs:      []string{},
-			BatchID:   batchID, Index: i + 1, Total: len(req.Sequences),
+			BatchID:   batchID, Index: i + 1, Total: len(clips),
 		}
 		jobs = append(jobs, job)
 	}
@@ -328,28 +329,20 @@ func (a *App) runBatch(ctx context.Context, cancel context.CancelFunc, entry Lib
 	if ctx.Err() != nil {
 		return
 	}
-	// Finished clips in demo order (start tick), not selection order.
-	type doneClip struct {
-		start  int
-		output string
-	}
-	var done []doneClip
-	for i, job := range jobs {
+	// Vídeo único na ordem da seleção (a sequência que o Yan
+	// escolheu), não na ordem cronológica da demo.
+	var outputs []string
+	for _, job := range jobs {
 		if job.Status == "done" && job.Output != "" {
-			done = append(done, doneClip{req.Sequences[i].StartTick, job.Output})
+			outputs = append(outputs, job.Output)
 		}
-	}
-	sort.Slice(done, func(i, j int) bool { return done[i].start < done[j].start })
-	outputs := make([]string, len(done))
-	for i, d := range done {
-		outputs[i] = d.output
 	}
 
 	concatOK := true
 	if req.Concat && len(outputs) > 1 {
 		job := &Job{
 			ID:        fmt.Sprintf("job-%d-concat", time.Now().UnixNano()),
-			Title:     fmt.Sprintf("%s · %s · vídeo único com todos os clips (%d, com áudio)", entry.Summary.Map, req.PlayerName, len(outputs)),
+			Title:     fmt.Sprintf("%s · %s · vídeo único com todos os clips (%d, com áudio)", entry.Summary.Map, req.playerNames(), len(outputs)),
 			Status:    "encoding",
 			CreatedAt: time.Now().Format(time.RFC3339),
 			Logs:      []string{},
@@ -360,7 +353,7 @@ func (a *App) runBatch(ctx context.Context, cancel context.CancelFunc, entry Lib
 		a.mu.Unlock()
 		a.emit("job:changed", *job)
 		a.setJobStatus(job, "encoding", 10)
-		out, err := a.concatOutputs(ctx, job, outputs, entry.Summary.Map, req.PlayerName)
+		out, err := a.concatOutputs(ctx, job, outputs, entry.Summary.Map, req.playerNames())
 		if err != nil {
 			concatOK = false
 			job.Error = err.Error() + " Os clips individuais com áudio estão na pasta de saída."

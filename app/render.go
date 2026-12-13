@@ -356,6 +356,10 @@ type recordSegment struct {
 	ParentID   string
 	VictimName string
 	KillTick   int
+	// Dono do clip principal (v0.45.0, seleção multi-jogador):
+	// nome p/ arquivo/log/metadado e steam p/ overlay/skins.
+	PlayerName    string
+	PlayerSteamID string
 }
 
 func buildBatchRenderCfg(demoPath, playerName, playerSteamID string, playerEntityID int, recordName string, seqs []sequences.Sequence, s Settings) string {
@@ -968,7 +972,8 @@ func prepareBatchRender(batchID, demoPath, playerName, playerSteamID string, pla
 	spec := specCommand(playerName, playerSteamID, playerEntityID)
 	segs := make([]recordSegment, len(seqs))
 	for i, seq := range seqs {
-		segs[i] = recordSegment{Seq: seq, Spec: spec, ParentID: seq.ID}
+		segs[i] = recordSegment{Seq: seq, Spec: spec, ParentID: seq.ID,
+			PlayerName: playerName, PlayerSteamID: playerSteamID}
 	}
 	return prepareSegmentsRender(batchID, demoPath, segs, nil, false, outputDir, mapName, playerName, cs2Exe, s)
 }
@@ -1069,7 +1074,11 @@ func prepareSegmentsRender(batchID, demoPath string, segments []recordSegment, o
 			plan.OutputPaths = append(plan.OutputPaths, sortedOutputs[i])
 			continue
 		}
-		outName := fmt.Sprintf("%s_%s_round%02d_%s.mp4", sanitizeFilename(mapName), safePlayer, seq.Round, seq.ID)
+		owner := sanitizeFilename(sortedSegs[i].PlayerName)
+		if owner == "" {
+			owner = safePlayer
+		}
+		outName := fmt.Sprintf("%s_%s_round%02d_%s.mp4", sanitizeFilename(mapName), owner, seq.Round, seq.ID)
 		plan.OutputPaths = append(plan.OutputPaths, filepath.Join(outputDir, outName))
 	}
 	return plan, nil
@@ -1555,23 +1564,39 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	if s.SkinSwap {
 		if slots := activeSkinSlots(s); len(slots) > 0 {
 			dir := filepath.Join(dataDir(), "jobs", batchID)
-			copyPath, details, warnings := rewriteDemoSkins(ctx, demoPath, req.PlayerSteamID, dir, slots)
-			for _, w := range warnings {
-				a.jobLog(jobs[0], "Troca de skin falhou numa troca ("+w+"); as outras seguem.")
+			// Seleção multi-jogador: o mesmo loadout é aplicado
+			// a cada dono de clip, encadeando as cópias (pasta
+			// por jogador p/ os passos não colidirem).
+			seen := map[string]bool{}
+			var details []string
+			applied := false
+			for _, clip := range req.clips() {
+				if seen[clip.PlayerSteamID] {
+					continue
+				}
+				seen[clip.PlayerSteamID] = true
+				sub := filepath.Join(dir, "skins-"+sanitizeFilename(clip.PlayerName))
+				_ = os.MkdirAll(sub, 0o755)
+				copyPath, det, warnings := rewriteDemoSkins(ctx, demoPath, clip.PlayerSteamID, sub, slots)
+				for _, w := range warnings {
+					a.jobLog(jobs[0], "Troca de skin falhou numa troca de "+clip.PlayerName+" ("+w+"); as outras seguem.")
+				}
+				if copyPath != "" {
+					demoPath = copyPath
+					applied = true
+					details = append(details, clip.PlayerName+": "+strings.Join(det, "; "))
+				}
 			}
-			if copyPath == "" {
+			if !applied {
 				a.jobLog(jobs[0], "Troca de skin LIGADA, mas nenhuma troca funcionou; renderizando a demo ORIGINAL.")
 			} else {
 				defer func() {
-					// Uma cópia por passo (finish e/ou stickers/charm
-					// por arma): apaga todas as demo-skin-*.dem.
-					copies, _ := filepath.Glob(filepath.Join(dir, "demo-skin-*.dem"))
+					copies, _ := filepath.Glob(filepath.Join(dir, "skins-*", "demo-skin-*.dem"))
 					for _, c := range copies {
 						os.Remove(c)
 					}
 				}()
-				demoPath = copyPath
-				a.jobLog(jobs[0], "Troca de skin LIGADA: "+strings.Join(details, "; ")+" numa cópia temporária da demo. A original não foi tocada; as cópias são apagadas no fim. Finish só funciona se o item já tinha skin na demo; stickers/charm entram na arma do jogador.")
+				a.jobLog(jobs[0], "Troca de skin LIGADA: "+strings.Join(details, " | ")+" numa cópia temporária da demo. A original não foi tocada; as cópias são apagadas no fim. Finish só funciona se o item já tinha skin na demo; stickers/charm entram na arma do jogador.")
 			}
 		}
 	}
@@ -1579,11 +1604,11 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	var err error
 	var segments []recordSegment
 	var segmentOutputs []string
-	if s.VictimPov {
-		segments, segmentOutputs = a.buildSessionSegments(jobs, req, entry)
+	if s.VictimPov || req.multiPlayer() {
+		segments, segmentOutputs = a.buildSessionSegments(jobs, req, entry, s.VictimPov)
 	}
 	if segments != nil {
-		plan, err = prepareSegmentsRender(batchID, demoPath, segments, segmentOutputs, true, s.OutputDir, entry.Summary.Map, req.PlayerName, st.CS2.Path, s)
+		plan, err = prepareSegmentsRender(batchID, demoPath, segments, segmentOutputs, true, s.OutputDir, entry.Summary.Map, req.playerNames(), st.CS2.Path, s)
 	} else {
 		plan, err = prepareBatchRender(batchID, demoPath, req.PlayerName, req.PlayerSteamID, req.PlayerEntityID, req.Sequences, s.OutputDir, entry.Summary.Map, st.CS2.Path, s)
 	}
@@ -1594,8 +1619,11 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	// Segmento -> job dono (replay da vítima pertence ao job do
 	// clip principal).
 	jobByMain := map[string]*Job{}
+	clipByMain := map[string]ClipSelection{}
 	for i, job := range jobs {
-		jobByMain[req.Sequences[i].ID] = job
+		clip := req.clips()[i]
+		jobByMain[clip.Sequence.ID] = job
+		clipByMain[clip.Sequence.ID] = clip
 	}
 	jobBySeq := map[string]*Job{}
 	for _, seg := range plan.Segments {
@@ -1617,7 +1645,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		if vs := visualSummary(s); vs != "" {
 			a.jobLog(job, "Efeitos visuais ativos: "+vs)
 		}
-		if req.PlayerEntityID <= 0 {
+		if clipByMain[seq.ID].PlayerEntityID <= 0 {
 			a.jobLog(job, "Aviso: demo sem entityId; reimporte a demo para travar a câmera no jogador.")
 		}
 		a.setJobStatus(job, "recording", 10)
@@ -1634,20 +1662,24 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 	// Input overlay (v0.5.0): extrai os usercmds do jogador nos
 	// ticks dos clips ANTES de abrir o CS2 (parse extra da demo).
 	// Falha aqui nunca quebra o render: segue sem overlay.
-	var inputTL *inputTimeline
+	inputTLs := map[string]*inputTimeline{}
 	if s.InputOverlay {
-		var mainSeqs []sequences.Sequence
+		byPlayer := map[string][]sequences.Sequence{}
+		nameOf := map[string]string{}
 		for _, seg := range plan.Segments {
 			if !seg.Victim {
-				mainSeqs = append(mainSeqs, seg.Seq)
+				byPlayer[seg.PlayerSteamID] = append(byPlayer[seg.PlayerSteamID], seg.Seq)
+				nameOf[seg.PlayerSteamID] = seg.PlayerName
 			}
 		}
-		tl, err := extractInputs(entry.Summary.DemoPath, req.PlayerSteamID, req.PlayerName, mainSeqs)
-		if err != nil {
-			a.jobLog(jobs[0], "Input overlay LIGADO, mas a extração de inputs falhou ("+err.Error()+"); renderizando SEM overlay.")
-		} else {
-			inputTL = tl
-			a.jobLog(jobs[0], fmt.Sprintf("Input overlay LIGADO: %d amostras de botões do jogador nos clips, %d presses subtick (jump/mouse), posição %s, tamanho %s, offset %d ms. Cada clip é re-encodado no mux para queimar o overlay; o vídeo único continua stream-copy.", tl.samples, len(tl.presses), overlayPosLabel(s), overlaySizeLabel(s), s.InputOverlayOffsetMs))
+		for steamID, seqs := range byPlayer {
+			tl, err := extractInputs(entry.Summary.DemoPath, steamID, nameOf[steamID], seqs)
+			if err != nil {
+				a.jobLog(jobs[0], "Input overlay LIGADO, mas a extração de inputs de "+nameOf[steamID]+" falhou ("+err.Error()+"); clips dele sem overlay.")
+				continue
+			}
+			inputTLs[steamID] = tl
+			a.jobLog(jobs[0], fmt.Sprintf("Input overlay LIGADO (%s): %d amostras de botões nos clips, %d presses subtick (jump/mouse), posição %s, tamanho %s, offset %d ms. Cada clip é re-encodado no mux para queimar o overlay; o vídeo único continua stream-copy.", nameOf[steamID], tl.samples, len(tl.presses), overlayPosLabel(s), overlaySizeLabel(s), s.InputOverlayOffsetMs))
 		}
 	}
 
@@ -1924,8 +1956,8 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		job := jobBySeq[seq.ID]
 		a.setJobStatus(job, "encoding", 70)
 		overlayList := ""
-		if inputTL != nil && !seg.Victim {
-			list, states, err := prepareOverlay(inputTL, seq, entry.Summary.TickRate, s, filepath.Join(plan.JobDir, fmt.Sprintf("overlay-clip%02d", i+1)))
+		if tl := inputTLs[seg.PlayerSteamID]; tl != nil && !seg.Victim {
+			list, states, err := prepareOverlay(tl, seq, entry.Summary.TickRate, s, filepath.Join(plan.JobDir, fmt.Sprintf("overlay-clip%02d", i+1)))
 			if err != nil {
 				a.jobLog(job, "Input overlay: falha ao gerar o overlay deste clip ("+err.Error()+"); finalizando SEM overlay.")
 			} else {
@@ -1987,7 +2019,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		// duração é a final (com os replays); as âncoras de
 		// kill não mudam, os replays entram depois do fim do
 		// clip principal.
-		meta := buildClipMeta(entry, seq, req.PlayerSteamID, req.PlayerName)
+		meta := buildClipMeta(entry, seq, seg.PlayerSteamID, seg.PlayerName)
 		if info, err := probeMedia(ctx, plan.OutputPaths[i]); err == nil && info.duration > 0 {
 			meta.Duration = info.duration
 		}
@@ -1996,7 +2028,7 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 		}
 		// Edição automática (v0.14.0): pós-produção sobre o clip
 		// pronto, arquivo adicional; falha só avisa no log.
-		a.applyEdit(ctx, job, plan.OutputPaths[i], seq, entry, req.PlayerSteamID, req.PlayerName, s)
+		a.applyEdit(ctx, job, plan.OutputPaths[i], seq, entry, seg.PlayerSteamID, seg.PlayerName, s)
 		a.setJobStatus(job, "done", 100)
 		a.writeJobLog(job)
 	}

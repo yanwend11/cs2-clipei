@@ -5,6 +5,25 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.45.0] - 2026-12-13
+
+### Adicionado
+
+- **Seleção multi-jogador na Biblioteca**: trocar de jogador não
+  apaga mais os clips/rounds marcados dos outros — cada jogador
+  guarda a própria seleção, com selo "N clips" na lista e faixa
+  de seleção com o total e a duração. "Renderizar selecionados"
+  grava os clips de **todos os jogadores numa sessão só** do CS2,
+  câmera travada no dono de cada clip (janelas sobrepostas
+  incluídas, voltando no tempo da demo entre segmentos), arquivo
+  e metadado com o nick certo, skins e input overlay aplicados
+  por jogador. O vídeo único sai na ordem da seleção.
+- **Sequência do compilado com nick**: na aba Compilação, o
+  filmstrip e a lista de ordem mostram de quem é cada clip
+  (nick · round · duração), para montar a sequência antes de
+  gerar — arrastando ou com as setas em "Minha ordem", ou com a
+  prévia em "Pela música", sem destruir a ordem manual.
+
 ## [0.44.1] - 2026-12-13
 
 ### Corrigido

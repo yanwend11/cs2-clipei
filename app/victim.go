@@ -182,22 +182,38 @@ func planVictims(entry LibraryEntry, seq sequences.Sequence, playerSteamID strin
 // gravável (a sessão segue pelo caminho normal, sem encadear).
 // outputPaths casa com segments: "" no clip principal (nome
 // padrão na pasta de saída), temporário no replay da vítima.
-func (a *App) buildSessionSegments(jobs []*Job, req BatchRenderRequest, entry LibraryEntry) ([]recordSegment, []string) {
+func (a *App) buildSessionSegments(jobs []*Job, req BatchRenderRequest, entry LibraryEntry, victimPov bool) ([]recordSegment, []string) {
+	clips := req.clips()
 	jobBySeq := map[string]*Job{}
 	for i, job := range jobs {
-		jobBySeq[req.Sequences[i].ID] = job
+		jobBySeq[clips[i].Sequence.ID] = job
 	}
-	mains := append([]sequences.Sequence{}, req.Sequences...)
-	sort.Slice(mains, func(i, j int) bool { return mains[i].StartTick < mains[j].StartTick })
-	spec := specCommand(req.PlayerName, req.PlayerSteamID, req.PlayerEntityID)
+	// Clips principais em ordem cronológica da demo (a gravação
+	// anda para frente; a ordem da seleção manda no vídeo final,
+	// não na sessão). Seleção multi-jogador pode ter janelas
+	// sobrepostas — a cfg encadeada volta no tempo entre
+	// segmentos, então sobreposição não é problema.
+	mains := append([]ClipSelection{}, clips...)
+	sort.Slice(mains, func(i, j int) bool {
+		return mains[i].Sequence.StartTick < mains[j].Sequence.StartTick
+	})
 	var segments []recordSegment
 	var outputPaths []string
 	victims := 0
-	for _, seq := range mains {
+	for _, clip := range mains {
+		seq := clip.Sequence
 		job := jobBySeq[seq.ID]
-		segments = append(segments, recordSegment{Seq: seq, Spec: spec, ParentID: seq.ID})
+		segments = append(segments, recordSegment{Seq: seq,
+			Spec:          specCommand(clip.PlayerName, clip.PlayerSteamID, clip.PlayerEntityID),
+			ParentID:      seq.ID,
+			PlayerName:    clip.PlayerName,
+			PlayerSteamID: clip.PlayerSteamID})
 		outputPaths = append(outputPaths, "")
-		plans, reasons := planVictims(entry, seq, req.PlayerSteamID)
+		var plans []victimPlan
+		var reasons []string
+		if victimPov {
+			plans, reasons = planVictims(entry, seq, clip.PlayerSteamID)
+		}
 		for _, why := range reasons {
 			a.jobLog(job, "POV do inimigo: "+why+".")
 		}
@@ -215,10 +231,14 @@ func (a *App) buildSessionSegments(jobs []*Job, req BatchRenderRequest, entry Li
 			a.jobLog(job, fmt.Sprintf("POV do inimigo LIGADO: %d replay(s) de vítima neste clip (todas as kills, na ordem), cada um ~%.1fs (%.1fs antes da morte + %.1fs depois, câmera na vítima), emendados no fim do clip com whip de %.1fs.", len(plans), victimPreSeconds+victimPostSeconds, victimPreSeconds, victimPostSeconds, victimTransitionSeconds))
 		}
 	}
-	if victims == 0 {
+	if victims == 0 && !req.multiPlayer() {
 		return nil, nil
 	}
-	a.jobLog(jobs[0], fmt.Sprintf("POV do inimigo LIGADO: sessão ÚNICA do CS2 com %d segmento(s) — cada clip seguido do POV de cada vítima na ordem das kills, trocando a câmera logo depois do clip e voltando no tempo da demo entre segmentos. Sem fechar/reabrir o jogo e sem job separado.", len(segments)))
+	if victims > 0 {
+		a.jobLog(jobs[0], fmt.Sprintf("POV do inimigo LIGADO: sessão ÚNICA do CS2 com %d segmento(s) — cada clip seguido do POV de cada vítima na ordem das kills, trocando a câmera logo depois do clip e voltando no tempo da demo entre segmentos. Sem fechar/reabrir o jogo e sem job separado.", len(segments)))
+	} else {
+		a.jobLog(jobs[0], fmt.Sprintf("Seleção multi-jogador (%s): sessão ÚNICA do CS2 com %d clip(s), câmera travada no dono de cada clip, voltando no tempo da demo entre segmentos quando preciso. Sem fechar/reabrir o jogo.", req.playerNames(), len(segments)))
+	}
 	return segments, outputPaths
 }
 

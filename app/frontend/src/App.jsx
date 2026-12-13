@@ -1442,7 +1442,7 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
                     </span>
                   )}
                   <span className="comp-fclip-meta">
-                    <span>{compRoundOf(c?.name) || prettyMap(c?.map) || 'clip'}</span>
+                    <span>{[c?.player, compRoundOf(c?.name) || prettyMap(c?.map) || 'clip'].filter(Boolean).join(' · ')}</span>
                     <span className="comp-fclip-dur">{c?.duration ? fmtTime(c.duration) : ''}</span>
                   </span>
                 </div>
@@ -1748,8 +1748,8 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
           </section>
 
           <section className="cfg-card">
-            <h2>Ordem dos clips
-              <Help text="Pela música: o melhor clip cai no drop e os respiros vão nos trechos calmos. Sua ordem manual fica guardada." />
+            <h2>Sequência do compilado
+              <Help text="Arraste ou use as setas para escolher a sequência antes de gerar. Pela música: o melhor clip cai no drop e os respiros vão nos trechos calmos. Sua ordem manual fica guardada." />
             </h2>
             <div className="comp-order-seg">
               <Seg wide label="Ordem dos clips" value={orderMode}
@@ -1774,7 +1774,7 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
                       <span className="comp-orow-thumb">{clipScene(c)}</span>
                       <span className="comp-orow-who">
                         <b>{compRoundOf(c?.name) ? `Round ${compRoundOf(c.name).slice(1)}` : prettyMap(c?.map) || c?.name || it.path}</b>
-                        <span>{[c?.hasMeta ? `${c.kills} kills` : '', c?.duration ? fmtTime(c.duration) : ''].filter(Boolean).join(' · ')}</span>
+                        <span>{[c?.player, c?.hasMeta ? `${c.kills} kills` : '', c?.duration ? fmtTime(c.duration) : ''].filter(Boolean).join(' · ')}</span>
                       </span>
                       <span className="comp-orow-tc">{fmtTime(start)}</span>
                       <span className={`comp-reason ${compReasonClass(it.reason)}`}>{it.reason}</span>
@@ -1796,7 +1796,7 @@ function CompilationPanel({ settings, onSettings, jobs, run }) {
                       <span className="comp-orow-thumb">{clipScene(c)}</span>
                       <span className="comp-orow-who">
                         <b>{prettyMap(c?.map) || c?.name || p}</b>
-                        <span>{[compRoundOf(c?.name), c?.duration ? fmtTime(c.duration) : ''].filter(Boolean).join(' · ')}</span>
+                        <span>{[c?.player, compRoundOf(c?.name), c?.duration ? fmtTime(c.duration) : ''].filter(Boolean).join(' · ')}</span>
                       </span>
                       <button className="small" onClick={() => move(i, -1)} disabled={i === 0}>↑</button>
                       <button className="small" onClick={() => move(i, 1)} disabled={i === selected.length - 1}>↓</button>
@@ -2016,13 +2016,15 @@ export default function App() {
   const [state, setState] = useState(null)
   const [selectedId, setSelectedId] = useState(null)
   const [playerId, setPlayerId] = useState('')
-  const [seqs, setSeqs] = useState([])
+  // Seleção multi-jogador (v0.45.0): clips e rounds marcados por
+  // jogador, preservados ao trocar de jogador na mesma demo.
+  const [seqsByPlayer, setSeqsByPlayer] = useState({})
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [setupLogs, setSetupLogs] = useState([])
   const [setupProgress, setSetupProgress] = useState(null)
   const [setupError, setSetupError] = useState('')
-  const [selectedRounds, setSelectedRounds] = useState([])
+  const [roundsByPlayer, setRoundsByPlayer] = useState({})
   const [minRoundKills, setMinRoundKills] = useState(0)
   const [minClipKills, setMinClipKills] = useState(0)
   const [skinCatalog, setSkinCatalog] = useState([])
@@ -2036,6 +2038,13 @@ export default function App() {
   const [captureBusy, setCaptureBusy] = useState('')
   const [captureResult, setCaptureResult] = useState(null)
   const [lock, setLock] = useState(null) // null = conferindo a trava
+  const seqs = seqsByPlayer[playerId] || []
+  const selectedRounds = roundsByPlayer[playerId] || []
+  const setSeqs = (list) => setSeqsByPlayer((m) => ({ ...m, [playerId]: list }))
+  const setSelectedRounds = (v) => setRoundsByPlayer((m) => ({
+    ...m, [playerId]: typeof v === 'function' ? v(m[playerId] || []) : v,
+  }))
+  const clearSelection = () => { setSeqsByPlayer({}); setRoundsByPlayer({}) }
 
   const refresh = async () => {
     const s = await api.getState()
@@ -2075,7 +2084,6 @@ export default function App() {
   useEffect(() => {
     if (entry && !entry.summary.players.some((p) => p.steamId === playerId)) {
       setPlayerId(entry.summary.players[0]?.steamId || '')
-      setSeqs([])
     }
   }, [entry, playerId])
 
@@ -2090,7 +2098,7 @@ export default function App() {
   const doImport = () => run('import', async () => {
     const e = await api.importDemo()
     await refresh()
-    setSelectedId(e.id); setSeqs([]); setSelectedRounds([])
+    setSelectedId(e.id); clearSelection()
   })
 
   const doGenerate = () => run('seq', async () => {
@@ -2101,6 +2109,11 @@ export default function App() {
   })
 
   const player = entry?.summary.players.find((p) => p.steamId === playerId)
+  // Todos os clips marcados, de todos os jogadores, na ordem em
+  // que os jogadores aparecem na demo e os clips foram gerados.
+  const allEnabled = (entry?.summary.players || []).flatMap((p) =>
+    (seqsByPlayer[p.steamId] || []).filter((x) => x.enabled)
+      .map((seq) => ({ player: p, seq })))
   const killsInRound = (n) => entry ? entry.summary.kills.filter(
     (k) => k.round === n && k.attackerSteamId === playerId && k.attackerSteamId !== k.victimSteamId).length : 0
   const toggleRound = (n) => setSelectedRounds((r) =>
@@ -2123,9 +2136,11 @@ export default function App() {
     // era descartada no refresh pós-render e parecia "mudar sozinha".
     await api.saveSettings(state.settings)
     await api.startRenderBatch({
-      demoId: entry.id, playerSteamId: playerId, playerName: player?.name || '',
-      playerEntityId: player?.entityId || 0,
-      sequences: enabled, concat: !!state.settings.concat,
+      demoId: entry.id, concat: !!state.settings.concat,
+      clips: allEnabled.map(({ player: p, seq }) => ({
+        playerSteamId: p.steamId, playerName: p.name,
+        playerEntityId: p.entityId || 0, sequence: seq,
+      })),
     })
     setView('fila')
     await refresh()
@@ -2239,7 +2254,8 @@ export default function App() {
   if (!state) return <div className="loading">Carregando cs2-clipei…</div>
 
   const enabled = seqs.filter((s) => s.enabled)
-  const totalSec = entry ? enabled.reduce((a, s) => a + (s.endTick - s.startTick) / entry.summary.tickRate, 0) : 0
+  const totalSec = entry ? allEnabled.reduce((a, { seq }) =>
+    a + (seq.endTick - seq.startTick) / entry.summary.tickRate, 0) : 0
   const setupReady = state.setup.cs2.installed && state.setup.hlae.installed && state.setup.ffmpeg.installed
   const setSettings = (patch) => setState((prev) => ({ ...prev, settings: { ...prev.settings, ...patch } }))
   const skinSlot = (slot) => (state.settings.skinSlots || []).find((x) => x.slot === slot) || null
@@ -2300,7 +2316,7 @@ export default function App() {
             <header className="head">
               <div>
                 <h1>Biblioteca</h1>
-                <p>Importe uma demo, escolha o jogador e gere os clips das kills.</p>
+                <p>Importe uma demo, marque clips de um ou mais jogadores e renderize tudo de uma vez.</p>
               </div>
               <button className="primary" onClick={doImport} disabled={busy === 'import'}>
                 {busy === 'import' ? 'Lendo demo…' : '+ Importar demo (.dem)'}
@@ -2317,7 +2333,7 @@ export default function App() {
                 <section className="card list">
                   {state.library.map((e) => (
                     <button key={e.id} className={e.id === selectedId ? 'demo active' : 'demo'} title={e.name}
-                      onClick={() => { setSelectedId(e.id); setSeqs([]); setSelectedRounds([]); setRoundFocus(0) }}>
+                      onClick={() => { setSelectedId(e.id); clearSelection(); setRoundFocus(0) }}>
                       <MapThumb map={e.summary.map} />
                       <span className="demo-meta">
                         <strong>{prettyMap(e.summary.map)}</strong>
@@ -2340,7 +2356,7 @@ export default function App() {
                       </button>
                     </div>
 
-                    <h3>Jogador <span className="muted small-text">clique para escolher · K/D/A</span></h3>
+                    <h3>Jogadores <span className="muted small-text">troque e marque clips de vários · K/D/A</span></h3>
                     <div className="teams-grid">
                       {[['CT', 'Contraterroristas'], ['T', 'Terroristas']].map(([team, label]) => {
                         const members = entry.summary.players.filter((p) => p.team === team)
@@ -2352,8 +2368,13 @@ export default function App() {
                             </p>
                             {members.map((p) => (
                               <button key={p.steamId} className={p.steamId === playerId ? 'player-row active' : 'player-row'}
-                                onClick={() => { setPlayerId(p.steamId); setSeqs([]); setSelectedRounds([]); setRoundFocus(0) }}>
+                                onClick={() => { setPlayerId(p.steamId); setRoundFocus(0) }}>
                                 <strong>{p.name}</strong>
+                                {(seqsByPlayer[p.steamId] || []).some((x) => x.enabled) && (
+                                  <span className="player-picks" title="Clips marcados deste jogador">
+                                    {(seqsByPlayer[p.steamId] || []).filter((x) => x.enabled).length} clips
+                                  </span>
+                                )}
                                 <span className="kda" title="Kills / Mortes / Assists">{p.kills}/{p.deaths}/{p.assists || 0}</span>
                               </button>
                             ))}
@@ -2365,8 +2386,13 @@ export default function App() {
                           <p className="team-group-head">Sem time</p>
                           {entry.summary.players.filter((p) => p.team !== 'CT' && p.team !== 'T').map((p) => (
                             <button key={p.steamId} className={p.steamId === playerId ? 'player-row active' : 'player-row'}
-                              onClick={() => { setPlayerId(p.steamId); setSeqs([]); setSelectedRounds([]); setRoundFocus(0) }}>
+                              onClick={() => { setPlayerId(p.steamId); setRoundFocus(0) }}>
                               <strong>{p.name}</strong>
+                              {(seqsByPlayer[p.steamId] || []).some((x) => x.enabled) && (
+                                <span className="player-picks" title="Clips marcados deste jogador">
+                                  {(seqsByPlayer[p.steamId] || []).filter((x) => x.enabled).length} clips
+                                </span>
+                              )}
                               <span className="kda" title="Kills / Mortes / Assists">{p.kills}/{p.deaths}/{p.assists || 0}</span>
                             </button>
                           ))}
@@ -2451,12 +2477,12 @@ export default function App() {
                         {busy === 'seq' ? 'Gerando…' : 'Gerar clips'}
                       </button>
                       {seqs.length > 0 && (
-                        <span className="muted">{enabled.length} de {seqs.length} clips · {fmtTime(totalSec)} no total</span>
+                        <span className="muted">{enabled.length} de {seqs.length} clips de {player?.name}</span>
                       )}
-                      {enabled.length > 0 && (
+                      {allEnabled.length > 0 && (
                         <>
                           <button className="primary" onClick={doRenderBatch} disabled={busy === 'render'}>
-                            Renderizar selecionados ({enabled.length})
+                            Renderizar selecionados ({allEnabled.length})
                           </button>
                           <label className="inline-field">
                             <input type="checkbox" checked={!!state.settings.concat}
@@ -2467,6 +2493,22 @@ export default function App() {
                       )}
                     </div>
 
+                    {allEnabled.length > 0 && (
+                      <div className="pick-strip" aria-label="Clips selecionados para renderizar">
+                        <span className="pick-strip-lab">Seleção · {fmtTime(totalSec)}</span>
+                        {entry.summary.players
+                          .map((p) => [p, (seqsByPlayer[p.steamId] || []).filter((x) => x.enabled).length])
+                          .filter(([, n]) => n > 0)
+                          .map(([p, n]) => (
+                            <button key={p.steamId} type="button"
+                              className={`pick-chip${p.steamId === playerId ? ' active' : ''}`}
+                              onClick={() => setPlayerId(p.steamId)}>
+                              {p.name} <b>×{n}</b>
+                            </button>
+                          ))}
+                        <button type="button" className="small" onClick={clearSelection}>Limpar tudo</button>
+                      </div>
+                    )}
                     {seqs.length > 0 && (
                       <div className="seqs">
                         {seqs.map((s, i) => (
@@ -2475,6 +2517,7 @@ export default function App() {
                               <input type="checkbox" checked={s.enabled}
                                 onChange={() => setSeqs(seqs.map((x, j) => j === i ? { ...x, enabled: !x.enabled } : x))} />
                               <strong>{s.type === 'multi-kill' ? `Multi-kill ×${s.events.length}` : 'Kill'}</strong>
+                              <span className="seq-who">{player?.name}</span>
                               <span className="muted">round {s.round} · {s.events.length} kill{s.events.length > 1 ? 's' : ''}</span>
                             </label>
                             <span className="muted">
