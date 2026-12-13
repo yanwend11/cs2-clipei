@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"testing"
+)
 
 func TestParseSkinCatalog(t *testing.T) {
 	b := []byte(`[
@@ -166,5 +169,120 @@ func TestSkinNormalizeStickersCharm(t *testing.T) {
 	faca := s.SkinSlots[1]
 	if len(faca.Stickers) != 0 || faca.Charm.ID != 0 {
 		t.Fatalf("faca devia perder decoração: %+v", faca)
+	}
+}
+
+func TestFilterSkinSlotsForClips(t *testing.T) {
+	// Loadout inteiro do log do Yan (v0.45.0): só AK nos clipes.
+	slots := []SkinSlot{
+		{Slot: "arma", DefIndex: 1, Paint: 37, Stickers: []StickerChoice{{ID: 75}}},
+		{Slot: "arma", DefIndex: 7, Paint: 180, Stickers: []StickerChoice{{ID: 75}}},
+		{Slot: "arma", DefIndex: 9, Paint: 344},
+		{Slot: "faca", DefIndex: 515, Paint: 421},
+		{Slot: "luva", DefIndex: 5036, Paint: 10073},
+	}
+	relevant, skipped := filterSkinSlotsForClips(slots, map[int]bool{7: true})
+	if len(relevant) != 3 || relevant[0].DefIndex != 7 {
+		t.Fatalf("relevantes = %+v", relevant)
+	}
+	// Deagle paint+stickers (2) + AWP paint (1) ignoradas.
+	if skipped != 3 {
+		t.Fatalf("ignoradas = %d, want 3", skipped)
+	}
+	// Sem informação de armas: não filtra (comportamento antigo).
+	if all, n := filterSkinSlotsForClips(slots, nil); len(all) != len(slots) || n != 0 {
+		t.Fatalf("sem used devia manter tudo: %d/%d", len(all), n)
+	}
+}
+
+func TestWeaponDefsUsedInClips(t *testing.T) {
+	entry := LibraryEntry{Summary: DemoSummary{Kills: []Kill{
+		{Tick: 1500, AttackerSteamID: "111", Weapon: "AK-47"},
+		{Tick: 1600, AttackerSteamID: "111", Weapon: "M4A1"}, // alias M4A1-S
+		{Tick: 9000, AttackerSteamID: "111", Weapon: "AWP"},  // fora do clipe
+		{Tick: 1500, AttackerSteamID: "222", Weapon: "Desert Eagle"},
+	}}}
+	clips := []ClipSelection{{PlayerSteamID: "111"}}
+	clips[0].Sequence.StartTick = 1000
+	clips[0].Sequence.EndTick = 2000
+	used := weaponDefsUsedInClips(entry, clips, "111")
+	if !used[7] || !used[60] || used[9] || used[1] || len(used) != 2 {
+		t.Fatalf("used = %v", used)
+	}
+}
+
+func TestIsSkinSkip(t *testing.T) {
+	if !isSkinSkip("sidecar de skins: exit status 2: arma def 1 do jogador não encontrada nesta demo; a troca só muda o finish") {
+		t.Fatal("arma ausente devia ser ignorada, não falha")
+	}
+	if !isSkinSkip("luva def 5036 não encontrada nesta demo (a luva dele nesta demo é def {5035})") {
+		t.Fatal("luva de outro modelo devia ser ignorada, não falha")
+	}
+	if isSkinSkip("sidecar de skins: exit status 2: changed_fields=0 nenhum campo trocado") {
+		t.Fatal("falha de verdade não pode virar ignorada")
+	}
+}
+
+// Prova com a demo real (CS2CLIPEI_DEMO_PROOF=1): loadout inteiro
+// dos logs da v0.45.0 cruzado com clipes de dois jogadores —
+// só as armas dos clipes são tentadas, o resto é ignorado
+// resumido, sem "falhou" indevido.
+func TestSkinFilterRealDemo(t *testing.T) {
+	if os.Getenv("CS2CLIPEI_DEMO_PROOF") == "" {
+		t.Skip("prova manual com a demo real")
+	}
+	sum, err := parseDemo("../demos/e2e-2026-12-12/demo.dem")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := LibraryEntry{Summary: sum}
+	loadout := []SkinSlot{
+		{Slot: "arma", DefIndex: 1, Paint: 37, Stickers: []StickerChoice{{ID: 75}}},
+		{Slot: "arma", DefIndex: 4, Paint: 38},
+		{Slot: "arma", DefIndex: 7, Paint: 180, Stickers: []StickerChoice{{ID: 75}}},
+		{Slot: "arma", DefIndex: 9, Paint: 344},
+		{Slot: "arma", DefIndex: 16, Paint: 449},
+		{Slot: "arma", DefIndex: 60, Paint: 430, Stickers: []StickerChoice{{ID: 75}}},
+		{Slot: "faca", DefIndex: 515, Paint: 421},
+		{Slot: "luva", DefIndex: 5036, Paint: 10073},
+	}
+	// Dois jogadores com mais kills; clipes = janelas das kills
+	// de Glock/AK/M4A4 do primeiro e de AWP do segundo, como nos
+	// logs (aplicadas eram Glock, AK+decor, M4A4 e a faca).
+	players := append([]Player{}, sum.Players...)
+	for i := 0; i < len(players); i++ {
+		for j := i + 1; j < len(players); j++ {
+			if players[j].Kills > players[i].Kills {
+				players[i], players[j] = players[j], players[i]
+			}
+		}
+	}
+	wantWeapons := []map[string]bool{
+		{"Glock-18": true, "AK-47": true, "M4A4": true},
+		{"AWP": true},
+	}
+	for i, player := range players[:2] {
+		var clips []ClipSelection
+		for _, k := range sum.Kills {
+			if k.AttackerSteamID == player.SteamID && wantWeapons[i][k.Weapon] {
+				c := ClipSelection{PlayerSteamID: player.SteamID, PlayerName: player.Name}
+				c.Sequence.StartTick, c.Sequence.EndTick = k.Tick-10, k.Tick+10
+				clips = append(clips, c)
+			}
+		}
+		if len(clips) == 0 {
+			t.Fatalf("jogador %d sem clipes das armas alvo", i)
+		}
+		used := weaponDefsUsedInClips(entry, clips, player.SteamID)
+		relevant, skipped := filterSkinSlotsForClips(loadout, used)
+		for _, sl := range relevant {
+			if sl.Slot == "arma" && !used[sl.DefIndex] {
+				t.Fatalf("jogador %d: arma def %d tentada fora dos clipes", i, sl.DefIndex)
+			}
+		}
+		t.Logf("jogador %d: usadas=%v relevantes=%d ignoradas=%d", i, used, len(relevant), skipped)
+		if skipped == 0 {
+			t.Fatalf("jogador %d: loadout inteiro devia ter ignoradas", i)
+		}
 	}
 }

@@ -1577,9 +1577,18 @@ func (a *App) runBatchSession(ctx context.Context, jobs []*Job, req BatchRenderR
 				seen[clip.PlayerSteamID] = true
 				sub := filepath.Join(dir, "skins-"+sanitizeFilename(clip.PlayerName))
 				_ = os.MkdirAll(sub, 0o755)
-				copyPath, det, warnings := rewriteDemoSkins(ctx, demoPath, clip.PlayerSteamID, sub, slots)
+				// Só tenta o que o jogador usa nos clipes dele
+				// (v0.45.1): arma fora dos clipes e luva de outro
+				// modelo viram resumo, não "falhou" por item.
+				relevant, skipped := filterSkinSlotsForClips(slots,
+					weaponDefsUsedInClips(entry, req.clips(), clip.PlayerSteamID))
+				copyPath, det, warnings, skippedDemo := rewriteDemoSkins(ctx, demoPath, clip.PlayerSteamID, sub, relevant)
+				skipped += skippedDemo
 				for _, w := range warnings {
 					a.jobLog(jobs[0], "Troca de skin falhou numa troca de "+clip.PlayerName+" ("+w+"); as outras seguem.")
+				}
+				if skipped > 0 {
+					a.jobLog(jobs[0], fmt.Sprintf("Loadout de %s: %d aplicada(s), %d ignorada(s) — arma não usada nos clipes ou luva de outro modelo.", clip.PlayerName, len(det), skipped))
 				}
 				if copyPath != "" {
 					demoPath = copyPath

@@ -5,6 +5,21 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.45.1] - 2026-12-13
+
+### Corrigido
+
+- **Spam de "Troca de skin falhou" no multi-jogador**: o loadout
+  inteiro era tentado em cada jogador, inclusive armas que ele
+  não usa nos clipes selecionados e luva de outro modelo — cada
+  uma virava uma linha de falha no log. Agora o loadout é cruzado
+  com as armas que cada jogador usa nos clipes dele: só as
+  relevantes são tentadas, e arma ausente/luva de outro modelo
+  viram um resumo único por jogador ("Loadout: N aplicadas, M
+  ignoradas"). Falha de verdade numa troca relevante continua
+  erro claro por item. Na aba Skins, um lembrete: só entra a arma
+  que aparece no clipe.
+
 ## [0.45.0] - 2026-12-13
 
 ### Adicionado

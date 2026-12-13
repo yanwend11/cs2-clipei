@@ -396,6 +396,7 @@ function SkinsFocus({ slots, catalog, stickerCatalog, charmCatalog, catalogBusy,
         <h2>Skins</h2>
         <ToggleRow on={!!skinSwap} onChange={onSkinSwap}>Trocar skins na demo</ToggleRow>
         <span className="cfg-expchip">experimental</span>
+        <span className="muted small-text">só entra a arma que aparece no clipe</span>
         <div className="skins-head-actions">
           <button type="button" className="ghost" onClick={onLoadCatalog} disabled={catalogBusy}>
             {catalogBusy ? 'Carregando…'

@@ -301,15 +301,86 @@ func activeSkinSlots(s Settings) []SkinSlot {
 	return append(armas, resto...)
 }
 
+// weaponDefsUsedInClips devolve os defindexes das armas com que
+// o jogador matou dentro das janelas dos clipes selecionados
+// dele. É o cruzamento loadout × clipes (v0.45.1): arma que não
+// aparece nos clipes não é tentada — antes o loadout inteiro era
+// tentado em cada jogador e cada arma ausente virava um
+// "Troca de skin falhou" no log. Sem nenhuma arma conhecida
+// (summary antigo/sem nome), devolve vazio e o chamador não filtra.
+func weaponDefsUsedInClips(entry LibraryEntry, clips []ClipSelection, playerSteamID string) map[int]bool {
+	used := map[int]bool{}
+	for _, k := range entry.Summary.Kills {
+		if k.AttackerSteamID != playerSteamID {
+			continue
+		}
+		inClip := false
+		for _, c := range clips {
+			if c.PlayerSteamID == playerSteamID &&
+				k.Tick >= c.Sequence.StartTick && k.Tick <= c.Sequence.EndTick {
+				inClip = true
+				break
+			}
+		}
+		if !inClip {
+			continue
+		}
+		name := k.Weapon
+		if alias, ok := weaponIconAliases[name]; ok {
+			name = alias
+		}
+		if def, ok := weaponDefByName[name]; ok {
+			used[def] = true
+		}
+	}
+	return used
+}
+
+// filterSkinSlotsForClips separa os slots relevantes p/ os clipes
+// do jogador: arma só entra se ele a usa nos clipes; faca e luva
+// sempre entram (faca troca de modelo; luva de outro modelo é
+// classificada como ignorada, não falha). used vazio = sem
+// informação, não filtra nada. Devolve (relevantes, ignoradas),
+// contando paint e decoração como trocas separadas.
+func filterSkinSlotsForClips(slots []SkinSlot, used map[int]bool) ([]SkinSlot, int) {
+	if len(used) == 0 {
+		return slots, 0
+	}
+	var relevant []SkinSlot
+	skipped := 0
+	for _, sl := range slots {
+		if sl.Slot == "arma" && !used[sl.DefIndex] {
+			if sl.Paint > 0 {
+				skipped++
+			}
+			if hasDecoration(sl) {
+				skipped++
+			}
+			continue
+		}
+		relevant = append(relevant, sl)
+	}
+	return relevant, skipped
+}
+
+// isSkinSkip diz se o aviso do sidecar é só "item não está nesta
+// demo" (arma ausente ou luva de outro modelo): isso não é
+// falha, é troca ignorada — entra no resumo, não no spam de erro.
+func isSkinSkip(warning string) bool {
+	return strings.Contains(warning, "não encontrada nesta demo")
+}
+
 // rewriteDemoSkins aplica todas as trocas em cadeia sobre cópias
 // temporárias (demo-skin-1.dem, demo-skin-2.dem...): por arma,
 // primeiro o finish (se escolhido), depois stickers/charm (se
 // escolhidos). Falha numa troca não derruba as outras: segue com
-// a última cópia boa e registra o aviso. Devolve (caminho final
-// ou "", detalhes, avisos).
-func rewriteDemoSkins(ctx context.Context, demoPath, playerSteamID, dir string, slots []SkinSlot) (string, []string, []string) {
+// a última cópia boa e registra o aviso. Item ausente na demo
+// conta como ignorada, não aviso. Devolve (caminho final ou "",
+// detalhes, avisos, ignoradas).
+func rewriteDemoSkins(ctx context.Context, demoPath, playerSteamID, dir string, slots []SkinSlot) (string, []string, []string, int) {
 	cur := demoPath
 	step := 0
+	skipped := 0
 	var details, warnings []string
 	next := func() string {
 		step++
@@ -320,7 +391,11 @@ func rewriteDemoSkins(ctx context.Context, demoPath, playerSteamID, dir string, 
 			outPath := next()
 			detail, err := rewriteDemoSkin(ctx, cur, playerSteamID, outPath, sl)
 			if err != nil {
-				warnings = append(warnings, fmt.Sprintf("%s: %v", skinSlotSummary(sl), err))
+				if isSkinSkip(err.Error()) {
+					skipped++
+				} else {
+					warnings = append(warnings, fmt.Sprintf("%s: %v", skinSlotSummary(sl), err))
+				}
 			} else {
 				details = append(details, skinSlotSummary(sl)+" ("+detail+")")
 				cur = outPath
@@ -330,7 +405,11 @@ func rewriteDemoSkins(ctx context.Context, demoPath, playerSteamID, dir string, 
 			outPath := next()
 			detail, warn, err := rewriteDemoDecor(ctx, cur, playerSteamID, outPath, sl)
 			if err != nil {
-				warnings = append(warnings, fmt.Sprintf("%s: %v", decorSummary(sl), err))
+				if isSkinSkip(err.Error()) {
+					skipped++
+				} else {
+					warnings = append(warnings, fmt.Sprintf("%s: %v", decorSummary(sl), err))
+				}
 			} else {
 				details = append(details, decorSummary(sl)+" ("+detail+")")
 				cur = outPath
@@ -341,9 +420,9 @@ func rewriteDemoSkins(ctx context.Context, demoPath, playerSteamID, dir string, 
 		}
 	}
 	if cur == demoPath {
-		return "", details, warnings
+		return "", details, warnings, skipped
 	}
-	return cur, details, warnings
+	return cur, details, warnings, skipped
 }
 
 // charmDefaultPos: posição padrão p/ ADICIONAR charm numa arma
