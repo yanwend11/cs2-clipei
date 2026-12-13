@@ -43,3 +43,11 @@ Project: https://github.com/yanwend11/cs2-clipei
   próprio) — ver plano Fase B.
 - Enquanto não aprova, a Fase A (lista oficial + download pelo
   navegador + importação automática) já está no app.
+
+- Não automatizar o clique em "Watch demo" (WebView embutida, CDP
+  ou extensão): os Termos da FACEIT (User conduct) proíbem
+  "use automated scripts to collect information from or otherwise
+  interact with the Service or the Site". Além do risco para a
+  conta do usuário, o fluxo esbarra em CAPTCHA/Cloudflare. O
+  caminho suportado é a Downloads API aprovada; até lá, um clique
+  manual + detecção/importação automáticas.

@@ -259,3 +259,43 @@ func TestNormalizeFaceitURL(t *testing.T) {
 		}
 	}
 }
+
+func TestIsPartialDemoDownload(t *testing.T) {
+	for name, want := range map[string]bool{
+		"demo.dem.zst.crdownload": true,
+		"demo.dem.gz.part":        true,
+		"demo.dem.download":       true,
+		"demo.dem.zst":            false,
+		"arquivo.zip.crdownload":  false,
+		"demo.crdownload":         false,
+	} {
+		if got := isPartialDemoDownload(name); got != want {
+			t.Errorf("isPartialDemoDownload(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestDedupeExistingDirs(t *testing.T) {
+	dir := t.TempDir()
+	other := t.TempDir()
+	got := dedupeExistingDirs([]string{dir, dir, filepath.Join(dir, "nao-existe"), other, ""})
+	if len(got) != 2 || got[0] != dir || got[1] != other {
+		t.Errorf("dedupeExistingDirs = %v, want [%s %s]", got, dir, other)
+	}
+}
+
+func TestSnapshotPartialAndFinal(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "m.dem.zst.crdownload"), []byte("12345"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "m.dem.zst"), []byte("123"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := snapshotPartialDownloads([]string{dir}); len(got) != 1 {
+		t.Errorf("parciais = %v, want 1 arquivo", got)
+	}
+	if got := snapshotDemoFiles([]string{dir}); len(got) != 1 {
+		t.Errorf("finais = %v, want 1 arquivo", got)
+	}
+}

@@ -990,6 +990,8 @@ function FaceitPanel({ settings, onSettings, onImported }) {
   const [err, setErr] = useState('')
   const [pasteUrl, setPasteUrl] = useState('')
   const [watching, setWatching] = useState('')
+  const [watchMatch, setWatchMatch] = useState(null)
+  const [watchStatus, setWatchStatus] = useState('')
   const [statsOpen, setStatsOpen] = useState('')
   const [statsById, setStatsById] = useState({})
   const [statsBusy, setStatsBusy] = useState('')
@@ -999,9 +1001,10 @@ function FaceitPanel({ settings, onSettings, onImported }) {
     const off = api.onEvent('faceit:progress', (p) => {
       if (!p) return
       setMsg(p.message || '')
-      if (p.status === 'error') { setErr(p.message || ''); setWatching('') }
+      setWatchStatus(p.status || '')
+      if (p.status === 'error') { setErr(p.message || ''); setWatching(''); setWatchMatch(null) }
       if (p.status === 'imported') {
-        setWatching('')
+        setWatching(''); setWatchMatch(null)
         setMatches((ms) => ms.map((m) => (m.matchId === p.matchId ? { ...m, demoState: 'imported' } : m)))
         onImported?.()
       }
@@ -1022,12 +1025,12 @@ function FaceitPanel({ settings, onSettings, onImported }) {
   }
 
   const download = async (m) => {
-    setErr(''); setWatching(m.matchId)
+    setErr(''); setWatching(m.matchId); setWatchMatch(m); setWatchStatus('watching')
     try {
       await api.startFaceitWatch(m.matchId)
       await api.openFaceitMatch(m.faceitUrl)
     } catch (e) {
-      setErr(String(e?.message || e)); setWatching('')
+      setErr(String(e?.message || e)); setWatching(''); setWatchMatch(null)
     }
   }
 
@@ -1078,16 +1081,33 @@ function FaceitPanel({ settings, onSettings, onImported }) {
         <Details>
           <p className="muted">Crie um app no Developer Portal da FACEIT, gere uma API key
             <strong> client-side</strong> e cole aqui — ela fica só nas configurações locais.
-            Ao clicar em “Baixar demo”, a sala da partida abre no navegador: clique em
-            “Watch demo” logado normalmente e o app detecta o arquivo baixado, descompacta
-            e importa sozinho. Demos da FACEIT expiram 30 dias após a partida.</p>
+            Ao clicar em “Baixar demo”, a sala da partida abre no navegador e falta um
+            único clique seu: “Watch demo”, logado normalmente. Esse clique não é
+            automatizado porque os Termos da FACEIT proíbem scripts automatizados
+            interagindo com o site — automatizar colocaria sua conta em risco. Depois
+            do clique, o app acompanha o download, descompacta e importa sozinho para
+            a Biblioteca. Demos da FACEIT expiram 30 dias após a partida.</p>
         </Details>
         {err && <p className="error-inline">{err}</p>}
         {msg && <p className="muted">{msg}</p>}
         {watching && (
-          <button className="ghost" onClick={() => { api.cancelFaceitWatch(); setWatching(''); setMsg('') }}>
-            Cancelar espera do download
-          </button>
+          <div className="faceit-steps" aria-live="polite">
+            <span className="done">1. Sala aberta no navegador</span>
+            <span className={watchStatus === 'downloading' || watchStatus === 'importing' ? 'done' : 'now'}>
+              2. Clique em “Watch demo”{watchStatus === 'downloading' ? ' ✓' : ''}
+            </span>
+            <span className={watchStatus === 'importing' ? 'now' : ''}>3. App descompacta e importa sozinho</span>
+            <span className="row">
+              {watchMatch && (
+                <button className="ghost" onClick={() => api.openFaceitMatch(watchMatch.faceitUrl).catch((e) => setErr(String(e?.message || e)))}>
+                  Abrir a sala de novo
+                </button>
+              )}
+              <button className="ghost" onClick={() => { api.cancelFaceitWatch(); setWatching(''); setWatchMatch(null); setMsg('') }}>
+                Cancelar espera do download
+              </button>
+            </span>
+          </div>
         )}
       </section>
 

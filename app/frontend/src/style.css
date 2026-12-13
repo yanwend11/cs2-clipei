@@ -1232,3 +1232,7 @@ body.capture-mode [data-capture-hide] { visibility: hidden !important; }
   margin: 18px 0 0;
 }
 .dd-list { scrollbar-width: thin; scrollbar-color: #3a3a44 transparent; }
+
+.faceit-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-top: 12px; color: var(--muted); font-size: 13px; }
+.faceit-steps .done { color: var(--text); }
+.faceit-steps .now { color: var(--accent, #ff7a1a); font-weight: 600; }

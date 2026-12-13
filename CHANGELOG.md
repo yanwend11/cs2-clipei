@@ -5,6 +5,30 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.43.0] - 2026-12-13
+
+### Melhorado
+
+- **Download de demo da FACEIT com um único clique manual**
+  (aba Downloads): ao clicar em "Baixar demo", a sala da partida
+  abre no navegador e a tela mostra os 3 passos — sala aberta,
+  seu clique em "Watch demo" e a importação automática — com
+  botão para reabrir a sala sem perder a espera. O app agora
+  monitora a pasta escolhida **e** a Downloads padrão do sistema,
+  acompanha o arquivo parcial do navegador
+  (.crdownload/.part) mostrando quantos MB já chegaram e, ao
+  terminar, descompacta, valida e importa para a Biblioteca
+  sozinho, como antes. Se nada aparecer em 15 min, a mensagem
+  aponta as causas prováveis (login, CAPTCHA esperando, navegador
+  perguntando onde salvar).
+- **Por que o clique em "Watch demo" não é automatizado:** os
+  Termos da FACEIT proíbem scripts automatizados interagindo com
+  o site; automatizar o clique (navegador embutido, CDP ou
+  extensão) colocaria a conta do usuário em risco e ainda
+  esbarraria em CAPTCHA. O download em 1 clique de verdade vem
+  com a Downloads API oficial aprovada — texto de aplicação em
+  `docs/FACEIT-DOWNLOADS-API.md`.
+
 ## [0.42.0] - 2026-12-12
 
 ### Adicionado

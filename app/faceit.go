@@ -7,8 +7,18 @@ package main
 // locais, nunca no repo nem em log). A demo em si é baixada pelo
 // próprio usuário no navegador, logado normalmente na sala da
 // partida ("Watch demo") — o app nunca automatiza login, guarda
-// senha ou reusa cookie de sessão. Depois o app detecta o arquivo
-// baixado (.dem.zst/.dem.gz/.dem), descompacta, valida e importa.
+// senha ou reusa cookie de sessão.
+//
+// Por que o clique em "Watch demo" continua manual: os Termos da
+// FACEIT (User conduct) proíbem "use automated scripts to collect
+// information from or otherwise interact with the Service or the
+// Site" — automatizar o clique (WebView embutida, CDP ou extensão)
+// colocaria a conta do usuário em risco, além de esbarrar em
+// CAPTCHA/Cloudflare. O caminho de 1 clique de verdade é a
+// Downloads API oficial aprovada (ver abaixo). Até lá, o app deixa
+// tudo pronto para um único clique manual: abre a sala, monitora as
+// pastas de download (inclusive o arquivo parcial do navegador,
+// com progresso), descompacta, valida e importa sozinho.
 // Alternativa: colar a URL assinada copiada do navegador.
 //
 // A Downloads API oficial (download em 1 clique) exige aplicação
@@ -620,14 +630,47 @@ type faceitWatchState struct {
 var faceitWatch *faceitWatchState
 var faceitWatchMu sync.Mutex
 
-// StartFaceitWatch monitora a pasta de downloads por uma demo nova
-// (.dem.zst/.dem.gz/.dem), descompacta, valida e importa sozinho.
-func (a *App) StartFaceitWatch(matchID string) error {
-	dir := a.faceitDownloadDir()
-	if _, err := os.Stat(dir); err != nil {
-		return fmt.Errorf("pasta de downloads não encontrada: %s", dir)
+// faceitWatchDirs são as pastas monitoradas: a escolhida pelo
+// usuário e a Downloads padrão do sistema (o navegador pode baixar
+// numa delas mesmo com a outra configurada), sem duplicar.
+func (a *App) faceitWatchDirs() []string {
+	home, _ := os.UserHomeDir()
+	return dedupeExistingDirs([]string{
+		a.faceitDownloadDir(),
+		filepath.Join(home, "Downloads"),
+	})
+}
+
+func dedupeExistingDirs(dirs []string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, d := range dirs {
+		if d == "" {
+			continue
+		}
+		key := strings.ToLower(filepath.Clean(d))
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if info, err := os.Stat(d); err == nil && info.IsDir() {
+			out = append(out, d)
+		}
 	}
-	seen := snapshotDemoFiles(dir)
+	return out
+}
+
+// StartFaceitWatch monitora as pastas de downloads por uma demo
+// nova (.dem.zst/.dem.gz/.dem), descompacta, valida e importa
+// sozinho. Enquanto o navegador baixa, o arquivo parcial
+// (.crdownload/.part) vira progresso visível na UI.
+func (a *App) StartFaceitWatch(matchID string) error {
+	dirs := a.faceitWatchDirs()
+	if len(dirs) == 0 {
+		return fmt.Errorf("pasta de downloads não encontrada: %s", a.faceitDownloadDir())
+	}
+	seen := snapshotDemoFiles(dirs)
+	seenPartial := snapshotPartialDownloads(dirs)
 	ctx, cancel := context.WithCancel(context.Background())
 	faceitWatchMu.Lock()
 	if faceitWatch != nil {
@@ -637,17 +680,34 @@ func (a *App) StartFaceitWatch(matchID string) error {
 	faceitWatchMu.Unlock()
 	a.emit("faceit:progress", map[string]any{
 		"matchId": matchID, "status": "watching",
-		"message": "Aguardando o download na pasta " + dir + " — clique em \"Watch demo\" na sala da partida.",
+		"message": "Sala da partida aberta no navegador — clique em \"Watch demo\" (é o único clique manual; o app não clica por você). O resto é automático: detecto o download, descompacto e importo para a Biblioteca.",
 	})
 	go func() {
 		deadline := time.Now().Add(15 * time.Minute)
+		lastPartialEmit := time.Time{}
 		for time.Now().Before(deadline) {
 			select {
 			case <-ctx.Done():
 				return
 			case <-time.After(2 * time.Second):
 			}
-			for path, size := range snapshotDemoFiles(dir) {
+			// Progresso do download em curso (arquivo parcial do
+			// navegador crescendo), no máximo a cada ~4 s.
+			if time.Since(lastPartialEmit) > 4*time.Second {
+				for path, size := range snapshotPartialDownloads(dirs) {
+					if old, ok := seenPartial[path]; ok && old >= size {
+						continue
+					}
+					seenPartial[path] = size
+					lastPartialEmit = time.Now()
+					a.emit("faceit:progress", map[string]any{
+						"matchId": matchID, "status": "downloading",
+						"message": fmt.Sprintf("Baixando a demo no navegador… %.0f MB recebidos. Não feche a aba; ao terminar, descompacto e importo sozinho.", float64(size)/(1<<20)),
+					})
+					break
+				}
+			}
+			for path, size := range snapshotDemoFiles(dirs) {
 				if old, ok := seen[path]; ok && old == size {
 					continue
 				}
@@ -662,7 +722,7 @@ func (a *App) StartFaceitWatch(matchID string) error {
 		}
 		a.emit("faceit:progress", map[string]any{
 			"matchId": matchID, "status": "error",
-			"message": "Nenhuma demo nova apareceu na pasta de downloads em 15 min.",
+			"message": "Nenhuma demo nova apareceu nas pastas de downloads em 15 min. Confira se você está logado na FACEIT no navegador, se algum CAPTCHA ficou esperando e se o navegador não perguntou onde salvar o arquivo — depois clique em Baixar demo de novo.",
 		})
 	}()
 	return nil
@@ -677,21 +737,44 @@ func (a *App) CancelFaceitWatch() {
 	}
 }
 
-func snapshotDemoFiles(dir string) map[string]int64 {
+func snapshotDemoFiles(dirs []string) map[string]int64 {
+	return snapshotFiles(dirs, isDemoArchive)
+}
+
+// snapshotPartialDownloads lista os arquivos parciais de demo que o
+// navegador mantém durante o download (Chrome/Edge: .crdownload,
+// Firefox: .part), para mostrar progresso antes do arquivo final.
+func snapshotPartialDownloads(dirs []string) map[string]int64 {
+	return snapshotFiles(dirs, isPartialDemoDownload)
+}
+
+func snapshotFiles(dirs []string, match func(string) bool) map[string]int64 {
 	out := map[string]int64{}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return out
-	}
-	for _, e := range entries {
-		if e.IsDir() || !isDemoArchive(e.Name()) {
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
 			continue
 		}
-		if info, err := e.Info(); err == nil {
-			out[filepath.Join(dir, e.Name())] = info.Size()
+		for _, e := range entries {
+			if e.IsDir() || !match(e.Name()) {
+				continue
+			}
+			if info, err := e.Info(); err == nil {
+				out[filepath.Join(dir, e.Name())] = info.Size()
+			}
 		}
 	}
 	return out
+}
+
+func isPartialDemoDownload(name string) bool {
+	lower := strings.ToLower(name)
+	for _, suffix := range []string{".crdownload", ".part", ".download"} {
+		if strings.HasSuffix(lower, suffix) {
+			return isDemoArchive(strings.TrimSuffix(lower, suffix))
+		}
+	}
+	return false
 }
 
 func isDemoArchive(name string) bool {
