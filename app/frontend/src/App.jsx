@@ -1098,7 +1098,9 @@ function FaceitPanel({ settings, onSettings, onImported }) {
             da partida, clica em “Watch demo”, baixa, descompacta e importa sozinho
             para a Biblioteca. Na primeira vez você faz login nessa janela — a
             sessão fica salva só nesse perfil e sua senha nunca passa pelo app; se
-            aparecer CAPTCHA, você resolve na janela e o app continua. Aviso honesto:
+            aparecer a verificação “Confirme que é humano”, confirme na janela —
+            o app espera e continua sozinho, e a liberação fica salva nesse perfil,
+            então nas próximas vezes tende a não pedir de novo. Aviso honesto:
             os Termos da FACEIT proíbem scripts automatizados na letra, embora
             extensões que clicam pelo usuário sejam toleradas na prática há anos —
             o uso é por sua conta. Demos da FACEIT expiram 30 dias após a partida.</p>

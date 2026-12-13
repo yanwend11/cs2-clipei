@@ -5,6 +5,25 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.44.1] - 2026-12-13
+
+### Corrigido
+
+- **Verificação de segurança da Cloudflare no download automático
+  da FACEIT**: a janela do navegador dedicado podia cair na tela
+  "Confirme que é humano" e o app não reconhecia a página,
+  desistindo sem clicar. Agora a verificação é detectada, o
+  fluxo pausa com a instrução na tela ("Confirme que é humano na
+  janela do navegador — eu continuo sozinho depois") e espera a
+  sala carregar de verdade antes da contagem e do clique, com
+  prazo generoso e cancelável. Nada é contornado: quem confirma é
+  você, na janela. A liberação fica salva no perfil dedicado do
+  app, então nas próximas vezes tende a não pedir de novo. Se a
+  verificação não for concluída, o fluxo manual ("Prefiro clicar
+  eu mesmo") continua disponível. O navegador dedicado também
+  passou a abrir sem flags extras de automação — só perfil
+  isolado e porta local temporária.
+
 ## [0.44.0] - 2026-12-13
 
 ### Adicionado

@@ -12,6 +12,10 @@ package main
 // Login: na primeira vez o usuário loga na janela do navegador
 // dedicado (e resolve CAPTCHA/2FA se aparecer) — o app só espera,
 // nunca guarda senha, nunca contorna CAPTCHA e nunca lê cookies.
+// A verificação da Cloudflare ("Confirme que é humano") é
+// detectada e pausa o fluxo com instrução na UI; a liberação fica
+// salva no perfil dedicado, então nas próximas vezes tende a não
+// pedir de novo.
 // O clique acontece só na partida solicitada, após contagem
 // regressiva cancelável na UI. Se qualquer etapa falhar, o fluxo
 // manual anterior continua disponível (abrir a sala no navegador
@@ -190,10 +194,8 @@ func faceitBrowserArgs(profileDir string) []string {
 		"--user-data-dir=" + profileDir,
 		"--remote-debugging-address=127.0.0.1",
 		"--remote-debugging-port=0", // porta livre; lida do DevToolsActivePort
-		"--no-first-run",
-		"--no-default-browser-check",
-		"--disable-session-crashed-bubble",
-		"--hide-crash-restore-bubble",
+		// Sem flags extras de automação: só perfil isolado + porta
+		// local temporária. Nada de evasão de detecção de bot.
 		"about:blank",
 	}
 }
@@ -206,6 +208,7 @@ type faceitAutoConfig struct {
 	pollInterval         time.Duration
 	countdownSec         int
 	loginTimeout         time.Duration
+	captchaTimeout       time.Duration
 	buttonTimeout        time.Duration
 	downloadStartTimeout time.Duration
 	downloadTimeout      time.Duration
@@ -218,6 +221,7 @@ func defaultFaceitAutoConfig(downloadDir string, emit func(string, string)) face
 		pollInterval:         time.Second,
 		countdownSec:         3,
 		loginTimeout:         5 * time.Minute,
+		captchaTimeout:       10 * time.Minute,
 		buttonTimeout:        90 * time.Second,
 		downloadStartTimeout: 60 * time.Second,
 		downloadTimeout:      15 * time.Minute,
@@ -247,8 +251,14 @@ const faceitProbeJS = `(() => {
     return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none';
   };
   const body = norm(document.body ? document.body.innerText.slice(0, 4000) : '');
-  const captcha = !!document.querySelector('iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"], .cf-turnstile')
-    || body.includes('verify you are human') || body.includes('verifique se você é humano');
+  const title = norm(document.title);
+  const captcha = !!document.querySelector('iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"], iframe[src*="challenges.cloudflare.com"], .cf-turnstile, #challenge-form, #challenge-stage, input[name="cf-turnstile-response"]')
+    || ['just a moment', 'um momento'].includes(title)
+    || ['verify you are human', 'verifique se você é humano', 'confirme que é humano',
+        'confirm you are human', 'executando verificação de segurança',
+        'performing security verification', 'verifica se você não é um bot',
+        'verify you are not a bot', 'checking your browser']
+        .some((phrase) => body.includes(phrase));
   const login = /\/login|\/sign-in|\/auth/.test(location.pathname)
     || !!document.querySelector('input[type="password"]')
     || body.includes('log in to faceit') || body.includes('entrar na faceit');
@@ -361,9 +371,12 @@ func (s *faceitAutoSession) probe(ctx context.Context) (faceitPageProbe, error) 
 
 func (s *faceitAutoSession) waitForButton(ctx context.Context) (faceitPageProbe, error) {
 	emit := s.cfg.emit
-	loginDeadline := time.Now().Add(s.cfg.loginTimeout)
 	buttonDeadline := time.Now().Add(s.cfg.buttonTimeout)
-	announcedLogin, announcedCaptcha := false, false
+	// Fase humana (verificação/login): prazo generoso e fixo a
+	// partir de quando a tela aparece — não renova a cada sondagem,
+	// mas trocar de fase (verificação -> login) ganha prazo novo.
+	phase := ""
+	var phaseDeadline time.Time
 	for {
 		if err := ctx.Err(); err != nil {
 			return faceitPageProbe{}, err
@@ -371,29 +384,38 @@ func (s *faceitAutoSession) waitForButton(ctx context.Context) (faceitPageProbe,
 		p, err := s.probe(ctx)
 		if err == nil {
 			switch {
-			case p.Found && !p.Disabled:
-				return p, nil
 			case p.Captcha:
-				if !announcedCaptcha {
-					announcedCaptcha = true
-					emit("captcha", "A FACEIT pediu uma verificação (CAPTCHA) na janela do navegador — resolva lá que eu continuo sozinho. Não contorno CAPTCHA.")
+				if phase != "captcha" {
+					phase = "captcha"
+					phaseDeadline = time.Now().Add(s.cfg.captchaTimeout)
+					emit("captcha", "Confirme que é humano na janela do navegador — eu continuo sozinho depois. A liberação fica salva neste perfil do app, então nas próximas vezes tende a não pedir de novo. (Não contorno a verificação; Cancelar interrompe.)")
 				}
-				loginDeadline = time.Now().Add(s.cfg.loginTimeout)
-				buttonDeadline = time.Now().Add(s.cfg.buttonTimeout)
 			case p.Login:
-				if !announcedLogin {
-					announcedLogin = true
+				if phase != "login" {
+					phase = "login"
+					phaseDeadline = time.Now().Add(s.cfg.loginTimeout)
 					emit("login", "Primeira vez: faça login na FACEIT na janela do navegador dedicado que abriu (a sessão fica salva só nesse perfil do app; sua senha nunca passa pelo cs2-clipei). Depois do login, o download continua sozinho.")
 				}
-				buttonDeadline = time.Now().Add(s.cfg.buttonTimeout)
+			case p.Found && !p.Disabled:
+				return p, nil
+			default:
+				if phase != "" {
+					// Verificação/login resolvidos: a sala ainda está
+					// carregando, prazo do botão recomeça daqui.
+					phase = ""
+					buttonDeadline = time.Now().Add(s.cfg.buttonTimeout)
+				}
 			}
 		}
 		now := time.Now()
-		if announcedLogin && now.After(loginDeadline) {
-			return faceitPageProbe{}, fmt.Errorf("login não concluído na janela do navegador em %s — tente de novo ou use o fluxo manual", s.cfg.loginTimeout.Round(time.Minute))
+		if phase == "captcha" && now.After(phaseDeadline) {
+			return faceitPageProbe{}, fmt.Errorf("a verificação de segurança não foi concluída em %s — tente de novo ou use o fluxo manual abaixo (Prefiro clicar eu mesmo)", s.cfg.captchaTimeout.Round(time.Minute))
 		}
-		if !announcedLogin && !announcedCaptcha && now.After(buttonDeadline) {
-			return faceitPageProbe{}, fmt.Errorf("não achei o botão \"Watch demo\" na sala (a página pode ter mudado ou a demo ainda não está pronta) — use o fluxo manual abaixo")
+		if phase == "login" && now.After(phaseDeadline) {
+			return faceitPageProbe{}, fmt.Errorf("login não concluído na janela do navegador em %s — tente de novo ou use o fluxo manual abaixo (Prefiro clicar eu mesmo)", s.cfg.loginTimeout.Round(time.Minute))
+		}
+		if phase == "" && now.After(buttonDeadline) {
+			return faceitPageProbe{}, fmt.Errorf("não achei o botão \"Watch demo\" na sala (a página pode ter mudado ou a demo ainda não está pronta) — use o fluxo manual abaixo (Prefiro clicar eu mesmo)")
 		}
 		if !sleepCtx(ctx, s.cfg.pollInterval) {
 			return faceitPageProbe{}, ctx.Err()
