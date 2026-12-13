@@ -3,6 +3,7 @@ module github.com/yanwend11/cs2-clipei/app
 go 1.27.5
 
 require (
+	github.com/gorilla/websocket v1.5.3
 	github.com/klauspost/compress v1.20.5
 	github.com/markus-wa/demoinfocs-golang/v6 v6.0.0-rc.2
 	github.com/wailsapp/wails/v2 v2.17.2
@@ -20,7 +21,6 @@ require (
 	github.com/golang/geo v0.0.0-20230421003525-6adc56603217 // indirect
 	github.com/golang/snappy v1.0.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
-	github.com/gorilla/websocket v1.5.3 // indirect
 	github.com/jchv/go-winloader v0.0.0-20210711035445-715c2860da7e // indirect
 	github.com/labstack/echo/v4 v4.16.1 // indirect
 	github.com/labstack/gommon v0.5.0 // indirect

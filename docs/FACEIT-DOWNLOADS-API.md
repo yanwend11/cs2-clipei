@@ -44,10 +44,13 @@ Project: https://github.com/yanwend11/cs2-clipei
 - Enquanto não aprova, a Fase A (lista oficial + download pelo
   navegador + importação automática) já está no app.
 
-- Não automatizar o clique em "Watch demo" (WebView embutida, CDP
-  ou extensão): os Termos da FACEIT (User conduct) proíbem
+- Atualização v0.44.0: por decisão do dono do app, o clique em
+  "Watch demo" passou a ser automatizado via navegador dedicado
+  com perfil isolado (CDP local), sem extensão e sem contornar
+  login/CAPTCHA. Os Termos da FACEIT (User conduct) proíbem
   "use automated scripts to collect information from or otherwise
-  interact with the Service or the Site". Além do risco para a
-  conta do usuário, o fluxo esbarra em CAPTCHA/Cloudflare. O
-  caminho suportado é a Downloads API aprovada; até lá, um clique
-  manual + detecção/importação automáticas.
+  interact with the Service or the Site" na letra, embora
+  ferramentas que clicam pelo usuário sejam toleradas na prática
+  há anos — zona cinzenta assumida pelo usuário. A Downloads API
+  aprovada continua sendo o caminho 100% suportado e esta
+  aplicação segue valendo.

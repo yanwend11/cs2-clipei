@@ -5,6 +5,31 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.44.0] - 2026-12-13
+
+### Adicionado
+
+- **Download automático da demo da FACEIT** (aba Downloads): ao
+  clicar em "Baixar demo", o app abre o Microsoft Edge ou o Google
+  Chrome instalado com um **perfil dedicado e isolado** (pasta
+  própria do app — seu navegador pessoal não é tocado), entra na
+  sala da partida, clica em **"Watch demo"** após uma contagem
+  regressiva cancelável, baixa o arquivo compactado para uma pasta
+  controlada pelo app mostrando o progresso em MB, descompacta,
+  valida e importa para a Biblioteca sozinho. Sem extensão de
+  navegador. Na primeira vez você faz login na janela que abre — a
+  sessão fica salva só nesse perfil, sua senha nunca passa pelo
+  app e, se aparecer CAPTCHA/2FA, você resolve na janela e o app
+  continua (nada é contornado). A porta de depuração é local e
+  temporária e o navegador fecha ao terminar. Se algo falhar
+  (botão mudou, navegador ausente), o fluxo manual anterior
+  continua disponível no botão "Prefiro clicar eu mesmo" e a URL
+  assinada colada também. Aviso honesto: os Termos da FACEIT
+  proíbem scripts automatizados na letra, embora ferramentas que
+  clicam pelo usuário sejam toleradas na prática há anos — o uso
+  é por conta do usuário; a Downloads API oficial aprovada segue
+  sendo o caminho 100% suportado.
+
 ## [0.43.0] - 2026-12-13
 
 ### Melhorado

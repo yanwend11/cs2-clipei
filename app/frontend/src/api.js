@@ -121,6 +121,15 @@ export async function startFaceitWatch(matchId) {
   return backend().StartFaceitWatch(matchId)
 }
 
+export async function downloadFaceitDemoAuto(url, matchId) {
+  if (!isDesktop()) throw new Error('FACEIT disponível no app desktop.')
+  return backend().DownloadFaceitDemoAuto(url, matchId)
+}
+
+export async function cancelFaceitAutoDownload() {
+  if (isDesktop()) await backend().CancelFaceitAutoDownload()
+}
+
 export async function cancelFaceitWatch() {
   if (isDesktop()) await backend().CancelFaceitWatch()
 }

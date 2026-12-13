@@ -1,28 +1,22 @@
 package main
 
-// Downloads FACEIT — Fase A (caminho limpo, sem aprovação especial).
+// Downloads FACEIT.
 //
 // A Data API v4 oficial lista as partidas do usuário com a API key
 // client-side DELE (criada no Developer Portal; fica só nas settings
-// locais, nunca no repo nem em log). A demo em si é baixada pelo
-// próprio usuário no navegador, logado normalmente na sala da
-// partida ("Watch demo") — o app nunca automatiza login, guarda
-// senha ou reusa cookie de sessão.
+// locais, nunca no repo nem em log).
 //
-// Por que o clique em "Watch demo" continua manual: os Termos da
-// FACEIT (User conduct) proíbem "use automated scripts to collect
-// information from or otherwise interact with the Service or the
-// Site" — automatizar o clique (WebView embutida, CDP ou extensão)
-// colocaria a conta do usuário em risco, além de esbarrar em
-// CAPTCHA/Cloudflare. O caminho de 1 clique de verdade é a
-// Downloads API oficial aprovada (ver abaixo). Até lá, o app deixa
-// tudo pronto para um único clique manual: abre a sala, monitora as
-// pastas de download (inclusive o arquivo parcial do navegador,
-// com progresso), descompacta, valida e importa sozinho.
-// Alternativa: colar a URL assinada copiada do navegador.
+// "Baixar demo" (v0.44.0, decisão do usuário): o app abre o
+// Edge/Chrome instalado com perfil dedicado e isolado, entra na
+// sala da partida e clica em "Watch demo" via CDP local, baixa
+// para pasta controlada, descompacta, valida e importa. Ver
+// faceit_auto.go — login/CAPTCHA são do usuário na janela, senha
+// nunca passa pelo app. O fluxo manual deste arquivo (abrir a
+// sala no navegador padrão, usuário clica, app detecta/importa)
+// continua como alternativa, assim como colar a URL assinada.
 //
-// A Downloads API oficial (download em 1 clique) exige aplicação
-// aprovada pela FACEIT; o texto do caso de uso está em
+// A Downloads API oficial (download em 1 clique suportado) exige
+// aplicação aprovada pela FACEIT; o texto do caso de uso está em
 // docs/FACEIT-DOWNLOADS-API.md para o usuário colar no formulário.
 
 import (
@@ -680,7 +674,7 @@ func (a *App) StartFaceitWatch(matchID string) error {
 	faceitWatchMu.Unlock()
 	a.emit("faceit:progress", map[string]any{
 		"matchId": matchID, "status": "watching",
-		"message": "Sala da partida aberta no navegador — clique em \"Watch demo\" (é o único clique manual; o app não clica por você). O resto é automático: detecto o download, descompacto e importo para a Biblioteca.",
+		"message": "Fluxo manual: sala aberta no seu navegador — clique em \"Watch demo\". O resto é automático: detecto o download, descompacto e importo para a Biblioteca.",
 	})
 	go func() {
 		deadline := time.Now().Add(15 * time.Minute)
