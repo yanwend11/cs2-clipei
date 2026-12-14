@@ -187,11 +187,11 @@ func TestDrawThumbnail(t *testing.T) {
 	if img.Bounds().Dx() != thumbW || img.Bounds().Dy() != thumbH {
 		t.Fatalf("dimensões %v", img.Bounds())
 	}
-	// Play laranja no canto inferior direito e barra laranja.
-	if c := img.NRGBAAt(thumbW-118+40, thumbH-112); c != introOrange {
+	// Play esmeralda no canto inferior direito e barra esmeralda.
+	if c := img.NRGBAAt(thumbW-118+40, thumbH-112); c != introAccent {
 		t.Errorf("play: %v", c)
 	}
-	if c := img.NRGBAAt(70, thumbH-80); c != introOrange {
+	if c := img.NRGBAAt(70, thumbH-80); c != introAccent {
 		t.Errorf("barra: %v", c)
 	}
 }

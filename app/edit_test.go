@@ -139,7 +139,7 @@ func TestEditIntroOutroMusicDuckingProgress(t *testing.T) {
 	}
 	f := filterOf(t, args)
 	for _, want := range []string{
-		"color=c=0x12141a", "concat=n=3:v=1:a=1", "anullsrc",
+		"color=c=0x0a120e", "concat=n=3:v=1:a=1", "anullsrc",
 		"sidechaincompress=threshold=0.03", "volume=0.180",
 		"amix=inputs=2:duration=first:dropout_transition=0:normalize=0",
 		"drawbox=x=0:y=h-8:w='iw*min(t/8.000\\,1)'",

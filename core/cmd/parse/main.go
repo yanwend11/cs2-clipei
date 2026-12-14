@@ -32,12 +32,17 @@ type Round struct {
 }
 
 type Kill struct {
-	Tick            int    `json:"tick"`
-	AttackerSteamID string `json:"attackerSteamId"`
-	VictimSteamID   string `json:"victimSteamId"`
-	Weapon          string `json:"weapon"`
-	Headshot        bool   `json:"headshot"`
-	Round           int    `json:"round"`
+	Tick              int    `json:"tick"`
+	AttackerSteamID   string `json:"attackerSteamId"`
+	VictimSteamID     string `json:"victimSteamId"`
+	Weapon            string `json:"weapon"`
+	Headshot          bool   `json:"headshot"`
+	PenetratedObjects int    `json:"penetratedObjects"`
+	NoScope           bool   `json:"noScope"`
+	ThroughSmoke      bool   `json:"throughSmoke"`
+	AttackerBlind     bool   `json:"attackerBlind"`
+	Airborne          bool   `json:"airborne"` // inferido do estado no tick
+	Round             int    `json:"round"`
 }
 
 type DemoSummary struct {
@@ -147,9 +152,14 @@ func main() {
 		killer := ensure(e.Killer)
 		victim := ensure(e.Victim)
 		k := Kill{
-			Tick:     p.CurrentFrame(),
-			Headshot: e.IsHeadshot,
-			Round:    currentRound,
+			Tick:              p.CurrentFrame(),
+			Headshot:          e.IsHeadshot,
+			PenetratedObjects: e.PenetratedObjects,
+			NoScope:           e.NoScope,
+			ThroughSmoke:      e.ThroughSmoke,
+			AttackerBlind:     e.AttackerBlind,
+			Airborne:          e.Killer != nil && e.Killer.IsAirborne(),
+			Round:             currentRound,
 		}
 		if e.Weapon != nil {
 			k.Weapon = e.Weapon.String()

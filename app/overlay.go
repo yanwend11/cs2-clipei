@@ -397,8 +397,8 @@ var (
 	ovIdleBG     = color.NRGBA{18, 20, 26, 175}
 	ovIdleBorder = color.NRGBA{255, 255, 255, 95}
 	ovIdleText   = color.NRGBA{235, 238, 245, 255}
-	ovPressBG    = color.NRGBA{255, 122, 26, 240}
-	ovPressText  = color.NRGBA{24, 16, 8, 255}
+	ovPressBG    = color.NRGBA{15, 191, 122, 240}
+	ovPressText  = color.NRGBA{3, 19, 11, 255}
 )
 
 // glyphs 3x5 para os rótulos das teclas.

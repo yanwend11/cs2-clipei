@@ -13,7 +13,7 @@ package main
 //     (fecham, seguram, abrem revelando o clip), grão de filme
 //     como camada FFmpeg, título espaçado que respira.
 //   - tipografia: fundo quase preto com as letras RECORTADAS
-//     (alpha furado); o clip em duotone laranja (camada FFmpeg)
+//     (alpha furado); o clip em duotone esmeralda (camada FFmpeg)
 //     roda dentro das letras. No fim as letras crescem e o fundo
 //     some — o vídeo toma a tela.
 
@@ -134,10 +134,10 @@ func scaleNRGBA(src *image.NRGBA, w, h int) *image.NRGBA {
 func glowOf(outline *image.NRGBA) *image.NRGBA {
 	b := outline.Bounds()
 	small := scaleNRGBA(outline, maxInt(1, b.Dx()/4), maxInt(1, b.Dy()/4))
-	// Recolore para o laranja do app antes de desfocar.
+	// Recolore para o esmeralda do app antes de desfocar.
 	for i := 0; i+3 < len(small.Pix); i += 4 {
 		if small.Pix[i+3] > 0 {
-			small.Pix[i+0], small.Pix[i+1], small.Pix[i+2] = 255, 122, 26
+			small.Pix[i+0], small.Pix[i+1], small.Pix[i+2] = 15, 191, 122
 		}
 	}
 	blurred := boxBlur(small, 5)
@@ -245,13 +245,13 @@ func introFrameNeon(spec introSpec, layers *introLayers, t float64) *image.NRGBA
 	lineY := ty + title.Bounds().Dy() + H*26/1080
 	lineH := maxInt(2, H*3/1080)
 	la := uint8(255 * lineP * global)
-	fillRect(img, cx-lineW/2, lineY, lineW, lineH, color.NRGBA{255, 122, 26, la})
+	fillRect(img, cx-lineW/2, lineY, lineW, lineH, color.NRGBA{15, 191, 122, la})
 	dot := maxInt(4, H*9/1080)
 	if lineP > 0.05 {
 		fillRoundRect(img, cx-lineW/2-dot/2, lineY+lineH/2-dot/2, dot, dot, dot/2,
-			color.NRGBA{255, 122, 26, la})
+			color.NRGBA{15, 191, 122, la})
 		fillRoundRect(img, cx+lineW/2-dot/2, lineY+lineH/2-dot/2, dot, dot, dot/2,
-			color.NRGBA{255, 122, 26, la})
+			color.NRGBA{15, 191, 122, la})
 	}
 
 	subP := phase(t, 1.0, 1.7)
@@ -296,7 +296,7 @@ func introFrameCinematografico(spec introSpec, layers *introLayers, t float64) *
 	lineW := int(float64(W) * 0.19 * lineP)
 	lineY := cy + layers.title.Bounds().Dy()/2 + H*22/1080
 	fillRect(img, cx-lineW/2, lineY, lineW, maxInt(2, H*4/1080),
-		color.NRGBA{255, 122, 26, uint8(255 * lineP * textOut)})
+		color.NRGBA{15, 191, 122, uint8(255 * lineP * textOut)})
 
 	subP := phase(t, 1.45, 2.15)
 	blit(img, layers.subtitle, cx-layers.subtitle.Bounds().Dx()/2,
@@ -360,7 +360,7 @@ func introFrameTipografia(spec introSpec, layers *introLayers, t float64) *image
 		barW := int(float64(W) * 0.07 * phase(t, 0.8, 1.5))
 		fillRect(img, cx-barW/2, subY+layers.subtitle.Bounds().Dy()+H*18/1080,
 			barW, maxInt(3, H*5/1080),
-			color.NRGBA{255, 122, 26, uint8(255 * textAlpha)})
+			color.NRGBA{15, 191, 122, uint8(255 * textAlpha)})
 	}
 	return img
 }

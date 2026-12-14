@@ -5,6 +5,39 @@ versão a versão: o que foi **adicionado** e o que foi **corrigido**.
 O formato segue o [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/)
 e o versionamento é o [SemVer](https://semver.org/lang/pt-BR/).
 
+## [0.46.0] - 2026-12-14
+
+### Adicionado
+
+- **Selos do kill feed**: o parse da demo agora guarda as flags de
+  cada kill — varado (penetrou objeto), no scope, através da
+  smoke, atacante cego e assist de flash, além do headshot que já
+  existia. "No ar" entra como inferido do estado do atacante no
+  tick da kill (não há flag oficial no evento) e aparece marcado
+  com asterisco. Demos importadas antes desta versão mostram só
+  headshot até serem reimportadas.
+
+### Alterado
+
+- **Momentos de kill redesenhado** (preview aprovado): kill feed
+  compacto estilo CS2 — tempo, atacante + assist colados, ícone
+  da arma, selos discretos e vítima logo depois, em faixa inteira
+  com borda vermelha na kill do jogador selecionado. Só aparecem
+  os rounds selecionados (sem round selecionado, a tela orienta a
+  selecionar). O filtro "só do jogador" vale igual para a lista e
+  para o radar, e assistência do jogador aparece com selo claro
+  "assist seu", sem parecer kill de outro. Nome longo trunca com
+  reticências numa linha só — a vítima nunca quebra para baixo.
+  O radar fica alinhado à lista, perto e com os topos na mesma
+  linha; em janela estreita o mapa vai para cima (largura
+  limitada) e a lista para baixo, sem sumir.
+- **Tema verde esmeralda no app inteiro** (preview aprovado):
+  navegação em abas no topo, acento esmeralda nos tokens de cor,
+  sem o laranja antigo vazando — inclusive intro, thumbnail,
+  overlay de teclas e barra de progresso dos vídeos gerados.
+  Azul/amarelo ficam só como cores CT/T do jogo (placar, radar e
+  kill feed). Contraste do texto principal acima do AA.
+
 ## [0.45.1] - 2026-12-13
 
 ### Corrigido

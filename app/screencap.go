@@ -83,7 +83,7 @@ func timelapseFactor(durationSec float64) int {
 func timelapseArgs(input, output string, factor int, fontPath string) []string {
 	vf := fmt.Sprintf("setpts=PTS/%d,fps=30", factor)
 	if fontPath != "" {
-		vf += fmt.Sprintf(",drawtext=fontfile='%s':text='%dx':expansion=none:fontsize=36:fontcolor=white:borderw=2:bordercolor=0x12141a:x=w-text_w-24:y=20",
+		vf += fmt.Sprintf(",drawtext=fontfile='%s':text='%dx':expansion=none:fontsize=36:fontcolor=white:borderw=2:bordercolor=0x0a120e:x=w-text_w-24:y=20",
 			filterPathEscape(fontPath), factor)
 	}
 	return []string{

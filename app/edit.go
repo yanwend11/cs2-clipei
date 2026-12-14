@@ -239,8 +239,8 @@ func drawTextFilter(fontPath, textFile string, fontSize int, x, y, enable string
 	f := "drawtext=fontfile='" + filterPathEscape(fontPath) +
 		"':textfile='" + filterPathEscape(textFile) +
 		"':expansion=none:fontsize=" + strconv.Itoa(fontSize) +
-		":fontcolor=white:borderw=2:bordercolor=0x12141a" +
-		":box=1:boxcolor=0x12141a@0.78:boxborderw=14" +
+		":fontcolor=white:borderw=2:bordercolor=0x0a120e" +
+		":box=1:boxcolor=0x0a120e@0.78:boxborderw=14" +
 		":x=" + x + ":y=" + y
 	if enable != "" {
 		f += ":enable='" + enable + "'"
@@ -315,7 +315,7 @@ func editFilterComplex(s Settings, plan editPlan) string {
 	if s.EditProgressBar {
 		// Largura proporcional ao tempo do clip (t/duração).
 		vchain = append(vchain, fmt.Sprintf(
-			"drawbox=x=0:y=h-8:w='iw*min(t/%s\\,1)':h=8:color=0xff7a1a@0.95:t=fill",
+			"drawbox=x=0:y=h-8:w='iw*min(t/%s\\,1)':h=8:color=0x0fbf7a@0.95:t=fill",
 			fnum(dur)))
 	}
 	vchain = append(vchain, fmt.Sprintf("fps=%d,format=yuv420p%s", fps, vMain))
@@ -355,7 +355,7 @@ func editFilterComplex(s Settings, plan editPlan) string {
 		}
 		card := func(vLabel, aLabel string) {
 			g = append(g, fmt.Sprintf(
-				"color=c=0x12141a:s=%dx%d:r=%d:d=%s,drawbox=x=0:y=h*0.62:w=iw:h=6:color=0xff7a1a:t=fill,%s,format=yuv420p%s",
+				"color=c=0x0a120e:s=%dx%d:r=%d:d=%s,drawbox=x=0:y=h*0.62:w=iw:h=6:color=0x0fbf7a:t=fill,%s,format=yuv420p%s",
 				outW, outH, fps, fnum(s.EditCardSec),
 				drawTextFilter(plan.FontPath, plan.TitleFile, titleSize,
 					"(w-text_w)/2", "(h-text_h)/2", ""),

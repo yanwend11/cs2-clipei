@@ -6,15 +6,15 @@ package main
 // segundos do primeiro clip — nada de drawtext cru, que o Yan
 // rejeitou como básico/feio.
 //
-// Desenho (identidade do app: preto/neutro + laranja):
+// Desenho (identidade do app: preto/neutro + esmeralda):
 //   - scrim em gradiente escuro subindo da base e da esquerda,
 //     para o texto respirar sobre qualquer gameplay;
 //   - marca do app desenhada vetorialmente (quadrado arredondado
-//     quase preto, play laranja, ticks de mira) — sem depender de
+//     quase preto, play esmeralda, ticks de mira) — sem depender de
 //     asset binário no repo;
 //   - kicker pequeno com tracking largo ("CS2-CLIPEI APRESENTA"),
 //     título grande em caixa alta com peso (fonte bold/black do
-//     sistema), barra laranja vertical que cresce, subtítulo com
+//     sistema), barra esmeralda vertical que cresce, subtítulo com
 //     tracking ("FRAGMOVIE • N CLIPS");
 //   - animação com easing cúbico: elementos entram deslizando e
 //     com fade, o título entra com blur que resolve (camada
@@ -49,7 +49,7 @@ const (
 )
 
 var (
-	introOrange = color.NRGBA{255, 122, 26, 255}
+	introAccent = color.NRGBA{15, 191, 122, 255}
 	introWhite  = color.NRGBA{245, 246, 248, 255}
 	introMuted  = color.NRGBA{200, 204, 214, 255}
 )
@@ -90,7 +90,7 @@ type introSpec struct {
 	Height   int
 	// Style (v0.29.0): "classica" (a intro da v0.26.0, padrão),
 	// "minimalista" (centrada, só logo/título/linha/subtítulo) ou
-	// "impacto" (título gigante inclinado com sombra laranja e
+	// "impacto" (título gigante inclinado com sombra esmeralda e
 	// faixa diagonal). v0.42.0, escolhidos pelo Yan dos previews:
 	// "neon" (contorno brilhando como letreiro sobre gameplay
 	// desfocado), "cinematografico" (letterbox + grão + título
@@ -304,7 +304,7 @@ func boxBlur(src *image.NRGBA, radius int) *image.NRGBA {
 }
 
 // drawLogoMark desenha a marca do app: quadrado arredondado quase
-// preto com borda sutil, play laranja e ticks de mira nos cantos.
+// preto com borda sutil, play esmeralda e ticks de mira nos cantos.
 func drawLogoMark(size int) *image.NRGBA {
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 	r := size / 5
@@ -322,7 +322,7 @@ func drawLogoMark(size int) *image.NRGBA {
 				t := (fx - (cx - half*0.8)) / (half * 1.8)
 				span := half * (1 - t)
 				if math.Abs(fy-cy) <= span {
-					img.SetNRGBA(x, y, introOrange)
+					img.SetNRGBA(x, y, introAccent)
 				}
 			}
 		}
@@ -334,7 +334,7 @@ func drawLogoMark(size int) *image.NRGBA {
 	if w < 2 {
 		w = 2
 	}
-	c := color.NRGBA{255, 122, 26, 200}
+	c := color.NRGBA{15, 191, 122, 200}
 	fillRect(img, size/2-w/2, gap, w, tick, c)
 	fillRect(img, size/2-w/2, size-gap-tick, w, tick, c)
 	fillRect(img, gap, size/2-w/2, tick, w, c)
@@ -348,10 +348,10 @@ func drawLogoMark(size int) *image.NRGBA {
 // gradiente 102 vezes.
 type introLayers struct {
 	scrim       *image.NRGBA
-	kicker      *image.NRGBA // laranja (clássica)
-	kickerWhite *image.NRGBA // branco sobre placa laranja (impacto)
+	kicker      *image.NRGBA // esmeralda (clássica)
+	kickerWhite *image.NRGBA // branco sobre placa esmeralda (impacto)
 	title       *image.NRGBA
-	titleOrange *image.NRGBA // sombra deslocada do impacto
+	titleAccent *image.NRGBA // sombra deslocada do impacto
 	titleBlur   map[int]*image.NRGBA
 	subtitle    *image.NRGBA
 	logo        *image.NRGBA
@@ -452,10 +452,10 @@ func buildIntroLayers(spec introSpec, titleFace, smallFace font.Face) *introLaye
 	}
 	layers := &introLayers{
 		scrim:       scrim,
-		kicker:      renderText(smallFace, kickerText, H*10/1080+2, introOrange),
+		kicker:      renderText(smallFace, kickerText, H*10/1080+2, introAccent),
 		kickerWhite: renderText(smallFace, kickerText, H*8/1080+2, color.NRGBA{16, 10, 4, 255}),
 		title:       renderText(titleFace, titleText, titleTracking, introWhite),
-		titleOrange: renderText(titleFace, titleText, titleTracking, introOrange),
+		titleAccent: renderText(titleFace, titleText, titleTracking, introAccent),
 		titleBlur:   map[int]*image.NRGBA{},
 		subtitle:    renderText(smallFace, strings.ToUpper(spec.Subtitle), H*8/1080+2, introMuted),
 		logo:        drawLogoMark(logoSize),
@@ -514,7 +514,7 @@ func introFrame(spec introSpec, layers *introLayers, t float64) *image.NRGBA {
 }
 
 // introFrameMinimalista: centrada e quieta — logo pequeno, título
-// com tracking largo, linha laranja fina que cresce do centro e
+// com tracking largo, linha esmeralda fina que cresce do centro e
 // subtítulo. Só fade + subida curta, nada deslizando de lado.
 func introFrameMinimalista(spec introSpec, layers *introLayers, t float64) *image.NRGBA {
 	W, H := spec.Width, spec.Height
@@ -540,7 +540,7 @@ func introFrameMinimalista(spec introSpec, layers *introLayers, t float64) *imag
 	blit(img, title, cx-title.Bounds().Dx()/2,
 		centerY-H*62/1080+rise(titleP), titleP*globalAlpha)
 
-	// Linha laranja fina crescendo do centro para as bordas.
+	// Linha esmeralda fina crescendo do centro para as bordas.
 	lineP := phase(t, 0.8, 1.5)
 	lineW := int(float64(W) * 0.16 * lineP)
 	lineH := H * 3 / 1080
@@ -548,7 +548,7 @@ func introFrameMinimalista(spec introSpec, layers *introLayers, t float64) *imag
 		lineH = 2
 	}
 	fillRect(img, cx-lineW/2, centerY+H*52/1080, lineW, lineH,
-		color.NRGBA{255, 122, 26, uint8(255 * globalAlpha)})
+		color.NRGBA{15, 191, 122, uint8(255 * globalAlpha)})
 
 	subP := phase(t, 1.0, 1.7)
 	blit(img, layers.subtitle, cx-layers.subtitle.Bounds().Dx()/2,
@@ -556,8 +556,8 @@ func introFrameMinimalista(spec introSpec, layers *introLayers, t float64) *imag
 	return img
 }
 
-// introFrameImpacto: título gigante inclinado com sombra laranja
-// deslocada, kicker sobre placa laranja inclinada, faixa diagonal
+// introFrameImpacto: título gigante inclinado com sombra esmeralda
+// deslocada, kicker sobre placa esmeralda inclinada, faixa diagonal
 // no canto e entrada rápida com overshoot. Energia de fragmovie
 // clássico, sem virar bagunça: um acento por elemento.
 func introFrameImpacto(spec introSpec, layers *introLayers, t float64) *image.NRGBA {
@@ -577,12 +577,12 @@ func introFrameImpacto(spec introSpec, layers *introLayers, t float64) *image.NR
 	const skew = 0.16
 	slideOut := int(outP * float64(W) * 0.03)
 
-	// Faixas diagonais no canto superior direito (laranja + escura),
+	// Faixas diagonais no canto superior direito (esmeralda + escura),
 	// entrando de cima.
 	bandP := phase(t, 0.05, 0.55)
 	bandY := -H*40/1080 + int(bandP*float64(H)*0.055)
 	fillParallelogram(img, W-W*330/1920, bandY, W*260/1920, H*26/1080, -0.9,
-		color.NRGBA{255, 122, 26, uint8(235 * globalAlpha)})
+		color.NRGBA{15, 191, 122, uint8(235 * globalAlpha)})
 	fillParallelogram(img, W-W*300/1920, bandY+H*36/1080, W*200/1920, H*12/1080, -0.9,
 		color.NRGBA{245, 246, 248, uint8(200 * globalAlpha)})
 
@@ -593,7 +593,7 @@ func introFrameImpacto(spec introSpec, layers *introLayers, t float64) *image.NR
 	titleSize := H * 150 / 1080
 	baseY := H - H*120/1080
 
-	// Kicker sobre placa laranja inclinada.
+	// Kicker sobre placa esmeralda inclinada.
 	kickerP := phase(t, 0.2, 0.7)
 	kicker := layers.kickerWhite
 	platePadX, platePadY := W*18/1920, H*8/1080
@@ -601,26 +601,26 @@ func introFrameImpacto(spec introSpec, layers *introLayers, t float64) *image.NR
 	plateY := baseY - int(float64(titleSize)*1.92)
 	fillParallelogram(img, plateX, plateY,
 		kicker.Bounds().Dx()+platePadX*2, kicker.Bounds().Dy()+platePadY*2, skew,
-		color.NRGBA{255, 122, 26, uint8(255 * kickerP * globalAlpha)})
+		color.NRGBA{15, 191, 122, uint8(255 * kickerP * globalAlpha)})
 	blitSkew(img, kicker, plateX+platePadX, plateY+platePadY, kickerP*globalAlpha, skew)
 
 	// Título: entra rápido da esquerda com overshoot, sombra
-	// laranja deslocada atrás (o "eco" do impacto).
+	// esmeralda deslocada atrás (o "eco" do impacto).
 	titleP := easeOutBack(clamp01((t - 0.3) / 0.65))
 	titleX := margin - int((1-titleP)*float64(W)*0.22) - slideOut
 	titleY := baseY - int(float64(titleSize)*1.62)
 	shadowOff := H * 7 / 1080
-	blitSkew(img, layers.titleOrange, titleX+shadowOff, titleY+shadowOff,
+	blitSkew(img, layers.titleAccent, titleX+shadowOff, titleY+shadowOff,
 		math.Min(1, titleP)*0.9*globalAlpha, skew)
 	blitSkew(img, layers.title, titleX, titleY, math.Min(1, titleP)*globalAlpha, skew)
 
-	// Subtítulo com barrinha laranja antes.
+	// Subtítulo com barrinha esmeralda antes.
 	subP := phase(t, 0.75, 1.25)
 	subY := baseY - int(float64(titleSize)*0.22)
 	subX := margin + int((1-subP)*float64(W)*0.02) - slideOut
 	barW := int(float64(W) * 0.045 * subP)
 	fillRect(img, subX, subY+H*10/1080, barW, H*6/1080,
-		color.NRGBA{255, 122, 26, uint8(255 * globalAlpha)})
+		color.NRGBA{15, 191, 122, uint8(255 * globalAlpha)})
 	blit(img, layers.subtitle, subX+W*105/1920, subY, subP*globalAlpha)
 	return img
 }
@@ -657,7 +657,7 @@ func introFrameClassica(spec introSpec, layers *introLayers, t float64) *image.N
 	}
 	baseY := H - H*150/1080 + slideOut // linha de base do bloco
 
-	// Barra laranja vertical que cresce à esquerda do título.
+	// Barra esmeralda vertical que cresce à esquerda do título.
 	barP := phase(t, 0.15, 0.75)
 	titleSize := H * 108 / 1080
 	barH := int(float64(titleSize) * 2.05 * barP)
@@ -668,7 +668,7 @@ func introFrameClassica(spec introSpec, layers *introLayers, t float64) *image.N
 	barX := margin
 	barY := baseY - int(float64(titleSize)*1.72)
 	fillRect(img, barX, barY+(int(float64(titleSize)*2.05)-barH), barW, barH,
-		color.NRGBA{255, 122, 26, uint8(255 * globalAlpha)})
+		color.NRGBA{15, 191, 122, uint8(255 * globalAlpha)})
 
 	textX := margin + barW + W*28/1920
 

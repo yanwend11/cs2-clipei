@@ -445,9 +445,9 @@ func introFxFilter(style string, outH int) string {
 	case "cinematografico":
 		return "noise=alls=13:allf=t+u,eq=contrast=1.05:saturation=0.85:brightness=-0.03"
 	case "tipografia":
-		// Duotone: luminância mapeada para rampa laranja
-		// (R≈luma, G≈0,54·luma, B≈0,17·luma).
-		return "colorchannelmixer=rr=0.30:rg=0.59:rb=0.11:gr=0.16:gg=0.32:gb=0.06:br=0.05:bg=0.10:bb=0.02,eq=contrast=1.08:brightness=0.02"
+		// Duotone: luminância mapeada para rampa esmeralda
+		// (R≈0,08·luma, G≈0,75·luma, B≈0,48·luma).
+		return "colorchannelmixer=rr=0.024:rg=0.047:rb=0.009:gr=0.225:gg=0.443:gb=0.083:br=0.144:bg=0.283:bb=0.053,eq=contrast=1.08:brightness=0.02"
 	default:
 		return ""
 	}
@@ -622,7 +622,7 @@ func compilationFilterComplex(req CompilationRequest, s Settings, plan compilati
 	if plan.IntroPattern != "" {
 		// Estilos novos (v0.42.0) tratam o gameplay sob a intro:
 		// neon desfoca/escurece, cinematográfico põe grão,
-		// tipografia vira duotone laranja. É uma cópia dos
+		// tipografia vira duotone esmeralda. É uma cópia dos
 		// primeiros segundos com fade de alpha nas pontas sobre o
 		// vídeo normal — entra e sai sem corte seco de cor/blur.
 		if fx := introFxFilter(plan.IntroStyle, outH); fx != "" {

@@ -3,7 +3,7 @@ package main
 // Cartão por clip (v0.29.0, etapa 2 do fragmovie): lower-third
 // desenhado em Go (PNGs com alpha, mesma técnica da intro) no
 // início de cada clip da compilação, com o mapa e o round vindos
-// do metadado do clip — placa escura inclinada, barra laranja,
+// do metadado do clip — placa escura inclinada, barra esmeralda,
 // nome do mapa grande e detalhe com tracking ("ROUND 12 ·
 // 3 KILLS"). Nada de drawtext básico.
 //
@@ -102,7 +102,7 @@ func buildClipCardLayers(spec clipCardSpec, mapFace, smallFace font.Face) *clipC
 		mapText: renderText(mapFace, strings.ToUpper(spec.MapLabel), spec.Height*3/1080, introWhite),
 	}
 	if spec.Detail != "" {
-		l.detail = renderText(smallFace, strings.ToUpper(spec.Detail), spec.Height*7/1080+2, introOrange)
+		l.detail = renderText(smallFace, strings.ToUpper(spec.Detail), spec.Height*7/1080+2, introAccent)
 	}
 	return l
 }
@@ -151,9 +151,9 @@ func clipCardFrame(spec clipCardSpec, layers *clipCardLayers, t float64) *image.
 		color.NRGBA{8, 8, 10, uint8(205 * alpha)})
 	fillParallelogram(img, plateX, plateY, plateW, maxInt(2, H*2/1080), skew,
 		color.NRGBA{255, 255, 255, uint8(52 * alpha)})
-	// Barra laranja à esquerda.
+	// Barra esmeralda à esquerda.
 	fillParallelogram(img, plateX, plateY, barW, plateH, skew,
-		color.NRGBA{255, 122, 26, uint8(255 * alpha)})
+		color.NRGBA{15, 191, 122, uint8(255 * alpha)})
 
 	textX := plateX + barW + padX
 	textY := plateY + padY

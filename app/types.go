@@ -39,7 +39,18 @@ type Kill struct {
 	AssisterSteamID string `json:"assisterSteamId"`
 	AssistedFlash   bool   `json:"assistedFlash"`
 	Headshot        bool   `json:"headshot"`
-	Round           int    `json:"round"`
+	// Selos do kill feed (v0.46.0), do evento Kill da demo:
+	// PenetratedObjects > 0 = varado; NoScope, ThroughSmoke e
+	// AttackerBlind são flags oficiais do evento. Airborne é
+	// inferido do estado do atacante no tick (sem flag oficial
+	// no evento) — a UI marca "no ar*" como inferido. Summaries
+	// antigos têm tudo false (reimportar a demo preenche).
+	PenetratedObjects int  `json:"penetratedObjects"`
+	NoScope           bool `json:"noScope"`
+	ThroughSmoke      bool `json:"throughSmoke"`
+	AttackerBlind     bool `json:"attackerBlind"`
+	Airborne          bool `json:"airborne"`
+	Round             int  `json:"round"`
 	// Posições no mundo (unidades do jogo) no tick da kill, para o
 	// mapa de kills da Biblioteca. HasPos=false em summaries antigos
 	// (importados antes da v0.9.0) ou quando o pawn não existia —
@@ -185,7 +196,7 @@ type Settings struct {
 	EditMusicVolume  int     `json:"editMusicVolume"`  // volume da música em % (1..100)
 	EditMusicDucking bool    `json:"editMusicDucking"` // abaixa a música sob o áudio do jogo
 	EditKillTexts    bool    `json:"editKillTexts"`    // textos de kill sincronizados pelos ticks
-	EditProgressBar  bool    `json:"editProgressBar"`  // barra de progresso laranja na base
+	EditProgressBar  bool    `json:"editProgressBar"`  // barra de progresso esmeralda na base
 	// Compilação 16:9 (v0.20.0): preferências da aba Compilação
 	// (fragmovie longo de clips de várias partidas). A música e o
 	// volume reusam EditMusicPath/EditMusicVolume/EditMusicDucking.

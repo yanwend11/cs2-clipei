@@ -331,14 +331,14 @@ func TestOverlayFrameSyncQA(t *testing.T) {
 	frameBytes := 320 * 240 * 3
 	var lit []int
 	for i := 0; i+frameBytes <= len(data); i += frameBytes {
-		orange := 0
+		litPx := 0
 		for px := i; px < i+frameBytes; px += 3 {
 			r, g, b := data[px], data[px+1], data[px+2]
-			if r > 180 && g > 60 && g < 190 && b < 90 { // tecla pressionada #ff7a1a
-				orange++
+			if g > 140 && r < 90 && b > 60 && b < 190 { // tecla pressionada #0fbf7a
+				litPx++
 			}
 		}
-		if orange > 20 {
+		if litPx > 20 {
 			lit = append(lit, i/frameBytes)
 		}
 	}

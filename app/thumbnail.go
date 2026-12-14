@@ -4,7 +4,7 @@ package main
 // para o upload: ao terminar uma compilação, o app gera um PNG
 // 1280x720 ao lado do MP4 ("<video>-miniatura.png") no padrão da
 // miniatura do README — frame forte da melhor kill, tipografia
-// grande à esquerda com barra laranja, logo do app e play laranja
+// grande à esquerda com barra esmeralda, logo do app e play esmeralda
 // no canto — e grava um sidecar "<video>.compilacao.json" com os
 // dados reais dos clips (mapa, placar, jogador, K/D) para o
 // título/descrição automáticos do YouTube nascerem pré-preenchidos
@@ -260,10 +260,10 @@ func thumbnailTexts(pick bestKillPick, clipPath string) (kicker, line1, line2, s
 }
 
 // drawThumbnail compõe a miniatura sobre o frame (1280x720):
-// scrim à esquerda/base, barra laranja vertical, kicker com
-// tracking, destaque gigante (laranja quando é multi-kill/ace,
-// branco senão), jogador em branco/laranja, subtítulo, logo com
-// wordmark no topo e play laranja no canto inferior direito —
+// scrim à esquerda/base, barra esmeralda vertical, kicker com
+// tracking, destaque gigante (esmeralda quando é multi-kill/ace,
+// branco senão), jogador em branco/esmeralda, subtítulo, logo com
+// wordmark no topo e play esmeralda no canto inferior direito —
 // o padrão da miniatura do README.
 func drawThumbnail(frame image.Image, kicker, line1, line2, sub string) (*image.NRGBA, error) {
 	parsed, err := loadDrawFont()
@@ -345,11 +345,11 @@ func drawThumbnail(frame image.Image, kicker, line1, line2, sub string) (*image.
 	shadow(word, margin+72, 44+(56-word.Bounds().Dy())/2)
 
 	// Bloco principal ancorado na base, como no README.
-	kickLayer := text(30, kicker, 6, introOrange, maxTextW)
+	kickLayer := text(30, kicker, 6, introAccent, maxTextW)
 	line1Color := introWhite
-	line2Color := introOrange
+	line2Color := introAccent
 	if line1 == "ACE" || strings.HasSuffix(line1, "K") && len(line1) == 2 {
-		line1Color, line2Color = introOrange, introWhite
+		line1Color, line2Color = introAccent, introWhite
 	}
 	l1 := text(118, line1, 1, line1Color, maxTextW)
 	l2 := text(92, line2, 1, line2Color, maxTextW)
@@ -363,22 +363,22 @@ func drawThumbnail(frame image.Image, kicker, line1, line2, sub string) (*image.
 	l1Y := l2Y - 6 - l1.Bounds().Dy()
 	kickY := l1Y - 18 - kickLayer.Bounds().Dy()
 
-	// Barra laranja vertical acompanhando o bloco.
+	// Barra esmeralda vertical acompanhando o bloco.
 	barTop := kickY + 4
-	fillRect(img, margin, barTop, barW, baseY-barTop, introOrange)
+	fillRect(img, margin, barTop, barW, baseY-barTop, introAccent)
 
 	shadow(kickLayer, textX, kickY)
 	shadow(l1, textX, l1Y)
 	shadow(l2, textX, l2Y)
 	shadow(subLayer, textX, subY)
 
-	// Play laranja no canto inferior direito (README).
+	// Play esmeralda no canto inferior direito (README).
 	cx, cy, r := thumbW-118, thumbH-112, 62
 	for y := cy - r; y <= cy+r; y++ {
 		for x := cx - r; x <= cx+r; x++ {
 			dx, dy := float64(x-cx), float64(y-cy)
 			if dx*dx+dy*dy <= float64(r*r) && x >= 0 && x < thumbW && y >= 0 && y < thumbH {
-				img.SetNRGBA(x, y, introOrange)
+				img.SetNRGBA(x, y, introAccent)
 			}
 		}
 	}

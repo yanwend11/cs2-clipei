@@ -63,6 +63,43 @@ func TestParseRealDemo(t *testing.T) {
 			t.Fatalf("pseudo-jogador na lista: %q", pl.Name)
 		}
 	}
+	// Selos do kill feed (v0.46.0): flags oficiais + airborne
+	// inferido. Só plausibilidade: nenhuma flag em toda kill,
+	// e headshot existe numa partida real.
+	var hs, pen, ns, smoke, blind, air, flash int
+	for _, k := range s.Kills {
+		if k.Headshot {
+			hs++
+		}
+		if k.PenetratedObjects > 0 {
+			pen++
+		}
+		if k.NoScope {
+			ns++
+		}
+		if k.ThroughSmoke {
+			smoke++
+		}
+		if k.AttackerBlind {
+			blind++
+		}
+		if k.Airborne {
+			air++
+		}
+		if k.AssistedFlash {
+			flash++
+		}
+	}
+	t.Logf("selos: hs=%d varado=%d noscope=%d smoke=%d blind=%d noAr(inferido)=%d flashAssist=%d",
+		hs, pen, ns, smoke, blind, air, flash)
+	if hs == 0 {
+		t.Fatal("nenhum headshot numa partida real — flag quebrada")
+	}
+	for nome, n := range map[string]int{"varado": pen, "noscope": ns, "smoke": smoke, "blind": blind, "noAr": air} {
+		if n == len(s.Kills) {
+			t.Fatalf("flag %s em todas as kills — leitura errada", nome)
+		}
+	}
 	t.Logf("kills with position: %d/%d", withPos, len(s.Kills))
 	if withPos < len(s.Kills)*9/10 {
 		t.Fatalf("too few kills with position: %d/%d", withPos, len(s.Kills))

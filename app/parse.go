@@ -130,7 +130,10 @@ func parseDemo(path string) (DemoSummary, error) {
 	p.RegisterEventHandler(func(e events.Kill) {
 		killer := ensure(e.Killer)
 		victim := ensure(e.Victim)
-		k := Kill{Tick: p.CurrentFrame(), Headshot: e.IsHeadshot, Round: currentRound}
+		k := Kill{Tick: p.CurrentFrame(), Headshot: e.IsHeadshot, Round: currentRound,
+			PenetratedObjects: e.PenetratedObjects, NoScope: e.NoScope,
+			ThroughSmoke: e.ThroughSmoke, AttackerBlind: e.AttackerBlind,
+			Airborne: e.Killer != nil && e.Killer.IsAirborne()}
 		if e.Weapon != nil {
 			k.Weapon = e.Weapon.String()
 		}
